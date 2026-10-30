@@ -250,7 +250,19 @@ out: it is a jump-table `switch`, which the oracle and the cost-by-path tool do 
   function whose original makes calls without the graph that gives these prefixes. Production executables are
   unchanged today (none of the 64 enabled functions makes a call): same HLE hooks, and the title-boot scenario ends at
   the reference's exact cycle and tick counts in US and PAL. Not yet exercised in a production build, for the same
-  reason. Removed with the cycle clock at D3.
+  reason. Removed with the cycle clock at D3. Since batch 2 (part one), a call site is found by the edge of the
+  original's branch graph the walk is on, not only by the next branch (two calls to one function on two edges that
+  join the same branch have different prefixes); local tests show the difference, the test function's prefixes are
+  unchanged (0 different, US and PAL).
+- **Batch 2, part one (`decomp-hsd-tev`, not merged)**: decompiled code can now name the guest functions it calls
+  (GX library, `memcpy`) by identifier: rows of kind `function` in `games/chibi-robo/symbols/globals.tsv`, checked
+  in both versions against the original's branches. Four `tev.c` functions that call the GX library or `memcpy`
+  (`HSD_StateSetNumChans`, `HSD_StateSetNumTexGens`, `HSD_StateSetNumTevStages`,
+  `_HSD_StateInvalidateColorChannel`) match their originals in the oracle (no difference in values, path costs or
+  call prefixes, about 20 million calls each for three of them, US and PAL), but stay disabled: in 3 of 14 oracle
+  runs a thread switch became due while `HSD_StateSetNumTexGens` was calling the GX library, and the game stops
+  there by design (the switch cannot be made inside a host call). Frequent calls from decompiled code into guest code
+  need a different thread model before they can be enabled; the choice is open.
 - **Known limits of the call comparison**: only the argument registers of the decompiled call's C++ type are compared
   (an argument the decompiled version leaves out is not reported); calls with arguments on the stack cannot be written
   yet (refused at compile time); the address of a local variable passed to a callee (an output parameter) would show

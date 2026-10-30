@@ -85,8 +85,8 @@ struct HSD_TExpRes {
     be<s32> texmap;
     be<s32> cnst_remain;
     struct Register {
-        be<u8> color; // number of colour components used (3: the whole colour)
-        be<u8> alpha; // 1 once the alpha is used
+        be<u8> color; // number of colour components used (3: the whole colour) [hypothesis: from cbr_decomp's texp.c]
+        be<u8> alpha; // 1 once the alpha is used [hypothesis: from cbr_decomp's texp.c]
     };
     gc::array<Register, 8> reg;
 };

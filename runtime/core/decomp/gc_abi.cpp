@@ -357,7 +357,10 @@ bool match_call_site(path_walk& w, u32 target) noexcept {
     u32 best = path_no_call;
     for (u32 i = 0; i < w.graph->call_count; i++) {
         const path_call& c = w.graph->calls[i];
-        if (c.next != w.node || (c.target != target && c.target != 0))
+        // Same edge as the walk (issue #68 review: the next branch alone confuses two edges that join it), same
+        // target or an indirect call.
+        if (c.from != w.edge_from || c.taken != w.edge_taken || c.next != w.node ||
+            (c.target != target && c.target != 0))
             continue;
         if (w.call_after != path_no_call && c.after >= w.call_after)
             continue; // before the last call matched on this edge
