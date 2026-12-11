@@ -9,6 +9,9 @@ Expected format for the hardware access counter (milestone 10, provided by the e
 followed by `NAME n` or `NAME=n` pairs, for example:
     [ 61.500] [platform] hardware accesses (0xCC00xxxx) report: total 123456; CP=0/25 PE=4153/4157 WGPIPE=0/283875871
 The last such line in the file is authoritative (final report). `run.json["summary"]["hw_access"]` is its copy.
+
+Also reads which synthetic cases of the decompilation oracle a run executed (case_set, from run.json and stderr.log),
+so that compare_ab.py and cycle_parity.py refuse two runs whose case sets differ (issue #72).
 """
 
 from __future__ import annotations
@@ -127,3 +130,67 @@ def hw_total(hw: dict[str, int] | None) -> int | None:
     if "total" in hw:
         return hw["total"]
     return sum(hw.values())
+
+
+# --------------------------------------------------------------------------------------------------
+# Synthetic cases of the decompilation oracle (issue #72)
+# --------------------------------------------------------------------------------------------------
+# An oracle executable runs the synthetic cases of GCRT_DECOMP_ORACLE_SYNTHETIC inside the game process; the cases
+# restore registers and memory but not guest time, so two runs with different case sets differ in cycles and blocks
+# without any regression. Only the environment variable loads cases (runtime/core/decomp/gc_oracle.cpp, init), and
+# tools/run.py records every GCRT_* variable of the launch in run.json "environment".
+SYNTHETIC_ENV = "GCRT_DECOMP_ORACLE_SYNTHETIC"
+ORACLE_LINE_RE = re.compile(r"^gc_oracle: \d+ decompiled functions .*?, (\d+) synthetic cases"
+                            r"(?: \((\d+) skipped[^)]*\))?(?:, report (.+?))?\s*$")
+
+
+def case_set(run_dir: Path, run: dict | None = None) -> dict:
+    """Synthetic cases a run executed: {"state": "none"|"cases"|"unknown", "text": readable value, "loaded", "skipped",
+    "content"}. `cases`: loaded and skipped counts from the oracle's stderr.log line, content hash (header
+    synthetic_content of the result file that line names) or None when that file is gone or older than the field."""
+    import json
+    if run is None:
+        rj = run_dir / "run.json"
+        run = json.loads(rj.read_text(encoding="utf-8")) if rj.is_file() else {}
+    env = run.get("environment")
+    if env is None:
+        return {"state": "unknown", "text": "unknown (run.json has no environment: run older than the record)"}
+    if not env.get(SYNTHETIC_ENV):
+        return {"state": "none", "text": "none"}
+    log = run_dir / "stderr.log"
+    m = None
+    if log.is_file():
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = ORACLE_LINE_RE.match(line.strip()) or m
+    if m is None:
+        return {"state": "unknown", "text": f"unknown ({SYNTHETIC_ENV} set, no gc_oracle line in stderr.log)"}
+    loaded, skipped = int(m.group(1)), int(m.group(2) or 0)
+    if loaded == 0:
+        return {"state": "none", "text": f"none (0 cases loaded from {SYNTHETIC_ENV})"}
+    content = None
+    report = Path(m.group(3).strip()) if m.group(3) else None
+    if report is not None and report.is_file():
+        with report.open(encoding="utf-8", errors="replace") as f:
+            try:
+                head = json.loads(f.readline())
+            except ValueError:
+                head = {}
+        content = head.get("synthetic_content") if head.get("kind") == "header" else None
+    return {"state": "cases", "loaded": loaded, "skipped": skipped, "content": content,
+            "text": f"{loaded} cases ({skipped} skipped), content {content or 'unknown'}"}
+
+
+def compare_case_sets(a: dict, b: dict) -> str:
+    """'same', 'different' or 'unknown' for two case_set() values. Different counts are different even when a
+    content hash is missing; equal counts with a missing hash are unknown."""
+    if "unknown" in (a["state"], b["state"]):
+        return "unknown"
+    if a["state"] != b["state"]:
+        return "different"
+    if a["state"] == "none":
+        return "same"
+    if (a["loaded"], a["skipped"]) != (b["loaded"], b["skipped"]):
+        return "different"
+    if a["content"] is None or b["content"] is None:
+        return "unknown"
+    return "same" if a["content"] == b["content"] else "different"
