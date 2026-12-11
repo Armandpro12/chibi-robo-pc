@@ -496,13 +496,18 @@ static bool select_thread(GcrtCpu* g, bool yield, const Cont* cont) {
     const u32 cur = R32(g, LOW_CUR_THREAD);
     if (ctx != cur) /* &cur->context: interrupt handler (temporary context) or idle */
         return false;
+    /* The running thread stays the best one: SelectThread returns 0 there, before touching RunQueueHint (it stays set).
+     * Tested before the nested call check: no switch is due, so nothing is refused (issue #69). */
+    if (cur && !yield && R16(g, cur + TH_STATE) == ST_RUNNING &&
+        (s32)R32(g, cur + TH_PRIORITY) <= (s32)cntlzw(bits(g)))
+        return false;
     if (gcrt_guest_call_depth() > 0) {
         /* Nested call by the host: impossible to switch threads in the middle (as with a suspended scheduler). */
         /* During a call of decompiled code into guest code, the refusal is a deferred switch: the run stops when
          * the outermost nested call returns (native_irq.c, gcrt_guest_call_note_refused_switch). */
         s_os.refused_nested++;
         if (g_gcrt_nested_trace_on) {
-            /* What SelectThread would do outside a nested call (same tests as below, nothing changed). */
+            /* What SelectThread would do outside a nested call (nothing changed); always 1 since the test above. */
             const u32 best = cntlzw(bits(g));
             const u16 state = cur ? R16(g, cur + TH_STATE) : 0u;
             const s32 cur_prio = cur ? (s32)R32(g, cur + TH_PRIORITY) : -1;
@@ -521,11 +526,6 @@ static bool select_thread(GcrtCpu* g, bool yield, const Cont* cont) {
     }
     if (cur) {
         if (R16(g, cur + TH_STATE) == ST_RUNNING) {
-            if (!yield) {
-                const u32 prio = cntlzw(bits(g));
-                if ((s32)R32(g, cur + TH_PRIORITY) <= (s32)prio)
-                    return false;
-            }
             W16(g, cur + TH_STATE, ST_READY);
             set_run(g, cur);
         }
