@@ -84,6 +84,9 @@ agent before each merge, and the project owner's validation at the end of each s
 - [unplug](https://github.com/adierking/unplug) (MIT) — the stage numbers in `games/chibi-robo/game.toml`
   (`[stage.names]`), and the reference for the disc and stage formats.
 - [Ghidra](https://github.com/NationalSecurityAgency/ghidra) (Apache-2.0) — binary analysis.
+- [Ghidra GameCube Loader](https://github.com/Cuyler36/Ghidra-GameCube-Loader) (Apache-2.0) — loader used by
+  `tools/ghidra/`; the hardware register table of `tools/ghidra/extensions/GameCubeHardwareVolatile` is taken from its
+  `SystemMemorySections.java`, with attribution in the file.
 - [REA](https://github.com/morluto/rea) (MIT) — optional reverse-engineering assistant over Ghidra
   (`tools/rea.py`, see [technical.md](technical.md#optional-reverse-engineering-with-rea)); not shipped, installed in
   a local container image.
