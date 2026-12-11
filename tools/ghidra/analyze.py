@@ -2,6 +2,7 @@
 
 Usage:
   py -3 tools/ghidra/analyze.py <game> [--version ID] import [--force] [--map auto|none|<path>] [--rels]
+                                                         [--sda auto|none|R13,R2]
   py -3 tools/ghidra/analyze.py <game> [--version ID] export          # re-exports functions and registers
   py -3 tools/ghidra/analyze.py <game> [--version ID] attest [--dol file] [--language id]
   py -3 tools/ghidra/analyze.py <game> [--version ID] dump <target>... [-o file]
@@ -27,7 +28,12 @@ Technical choices (see notes/decisions.md):
     `pyghidra` + JPype in a Python environment, which the Java version avoids;
   - "GameCubeLoader" loader (Cuyler36 extension) forced, with `-loader-autoloadMaps false`
     (otherwise a "Load Symbols?" dialog box blocks the import);
-  - `stdin` closed: no prompt can wait for an answer.
+  - `stdin` closed: no prompt can wait for an answer;
+  - small-data bases r13 and r2 set before analysis (`import --sda`, default `[rea] sda` of game.toml, else `auto`:
+    the boot code scan of tools/dol2elf.py) by SetSmallDataBases.java over every executable block, DOL and RELs.
+    These are the values the REA route (tools/rea.py) gives Ghidra, so both see d(r13)/d(r2) at the same addresses.
+    The extension's own "(GameCube/Wii) Program Analyzer" does not leave them set in our projects
+    (notes/passations/pyghidra-trial.md). `--sda none` sets nothing (projects made before this option).
 """
 
 from __future__ import annotations
@@ -41,6 +47,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import dol2elf  # noqa: E402
 import ghidra_provenance as gp  # noqa: E402
 import toolchain as tc  # noqa: E402
 
@@ -76,6 +83,23 @@ def default_map(game: dict, vid: str) -> Path | None:
     rel = sym.get("map_dir", "symbols")
     candidate = game["_dir"] / rel / f"{vid}.map"
     return candidate if candidate.exists() else None
+
+
+def small_data_args(ns, game: dict, dol: Path) -> list:
+    """-preScript SetSmallDataBases.java r13 r2, from `--sda` or `[rea] sda` (auto: tools/dol2elf.py boot scan)."""
+    mode = dol2elf.parse_sda(ns.sda or game.get("rea", {}).get("sda", "auto"))
+    if mode == "none":
+        return []
+    if mode == "auto":
+        found = dol2elf.find_sda_bases(dol2elf.DolImage(dol.read_bytes()))
+        if set(found) != {2, 13}:
+            sys.exit(f"small-data bases not found in the boot code of {dol} (found: {found}); "
+                     "give them with --sda R13,R2, or --sda none")
+        r13, r2 = found[13], found[2]
+    else:
+        r13, r2 = mode
+    print(f"small-data bases: r13 = {r13:#010x}, r2 = {r2:#010x}")
+    return ["-preScript", "SetSmallDataBases.java", f"{r13:08X}", f"{r2:08X}"]
 
 
 def script_outputs(args: list, started: float) -> list[Path]:
@@ -166,16 +190,17 @@ def cmd_import(ns, game, vid, p) -> int:
         if map_path:
             print(f"symbol map: {map_path}")
             args += ["-preScript", "ApplySymbolMap.java", map_path]
+        args += small_data_args(ns, game, p["dol"])
         args += post_exports(p["out"])
         rc = headless(p["project_dir"], project, args, p["out"] / "import.log")
         if rc != 0:
             return rc
     if ns.rels:
-        return import_rels(ns, p, project, map_path)
+        return import_rels(ns, game, p, project, map_path)
     return 0
 
 
-def import_rels(ns, p, project, map_path: Path | None) -> int:
+def import_rels(ns, game, p, project, map_path: Path | None) -> int:
     """Imports the DOL + every REL into a single program `/rels/<first>.rel`."""
     rels = sorted(p["rel_dir"].glob("*.rel"))
     if not rels:
@@ -193,6 +218,7 @@ def import_rels(ns, p, project, map_path: Path | None) -> int:
     if map_path:
         # The DOL addresses are the same in this program: the DOL map applies as is.
         args += ["-preScript", "ApplySymbolMap.java", map_path]
+    args += small_data_args(ns, game, p["dol"])
     args += ["-postScript", "ExportFunctions.java", p["out"] / "functions-rels.tsv"]
     return headless(p["project_dir"], f"{project}/rels", args, p["out"] / "import-rels.log")
 
@@ -241,6 +267,8 @@ def main() -> int:
     imp.add_argument("--force", action="store_true", help="imports again even if the project exists")
     imp.add_argument("--map", default="auto", help="auto (games/<game>/symbols/<ID>.map), none, or a path")
     imp.add_argument("--rels", action="store_true", help="also imports DOL + REL into /rels/")
+    imp.add_argument("--sda", help="small-data bases set before analysis: auto (boot code scan), none, or R13,R2 "
+                     "(default: [rea] sda of game.toml, else auto)")
     sub.add_parser("export", help="re-exports functions.tsv and mmio.tsv")
     att = sub.add_parser("attest", help="compares the imported program with the DOL")
     att.add_argument("--dol", help="another DOL to compare with")
