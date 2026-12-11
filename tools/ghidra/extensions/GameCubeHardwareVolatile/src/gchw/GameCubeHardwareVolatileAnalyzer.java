@@ -8,6 +8,10 @@
  * dead stores and hardware polling loops lost their reads. The GameCube loader extension creates these blocks volatile
  * (its SystemMemorySections); this analyzer gives ELF programs the same blocks: same names, addresses and sizes.
  *
+ * Attribution: the block table below (names, addresses, sizes, descriptions) is taken from SystemMemorySections.java of
+ * Ghidra GameCube Loader by Cuyler36 (https://github.com/Cuyler36/Ghidra-GameCube-Loader, release 1.3.1), licensed
+ * under the Apache License, Version 2.0. Only that table is reused; the rest of this file is original.
+ *
  * Runs at import (byte analyzer, format priority) on programs whose executable format is ELF and whose language is
  * PowerPC:BE:32:Gekko_Broadway. A range that already intersects a memory block is left alone (logged).
  */
