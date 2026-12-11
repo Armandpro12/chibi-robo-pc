@@ -281,7 +281,11 @@ a batch.
   change, both are delivered within one tick of the fully recompiled run in oracle builds, in US and PAL, and the oracle still finds
   no difference on that function (18 calls in PAL, 176 in US). A thread switch cannot happen during such a call (the
   decompiled caller is on the host stack): one that falls due is counted and the game stops with a clear message
-  (none in these runs). The build refuses a decompiled function whose calls lead to an SDK function that can
+  (none in these runs). A switch only falls due when the console would make it: a ready thread of the same priority
+  as the running one is not one (issue #69; before the fix, the PAL `new-game` run of that test function stopped on
+  such a case; it now finishes with the same thread switches, at the same ticks, as the fully recompiled run; in US it
+  finishes too, with the same thread switch and tick counts; production counters unchanged in US and PAL). The build
+  refuses a decompiled function whose calls lead to an SDK function that can
   switch threads (list in `runtime/core/hle/thread_switching_natives.txt`; proven jump tables are followed, and a
   function with an indirect call in the way is listed as `partial`, a warning and not a refusal, never as free of
   callees that wait: all 64 enabled functions are `complete` in US and PAL), and a

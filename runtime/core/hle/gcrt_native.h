@@ -101,6 +101,26 @@ void gcrt_timeline(const char* fmt, ...)
             gcrt_timeline(__VA_ARGS__);                                                                                \
     } while (0)
 
+/* Diagnostic trace of the thread switches around calls of decompiled code into guest code
+ * (GCRT_TRACE_NESTED_SWITCH=file, issue #69 measurements): one line per event delivered during such a call, per thread
+ * made ready, per thread switch refused or made, "ticks cycles pc irq_depth call_depth interruptible_depth message",
+ * and a summary in gcrt_nirq_report. Observation only (reads the CPU state and guest memory, never writes them); zero
+ * cost when it is off (one test). */
+extern bool g_gcrt_nested_trace_on;
+void gcrt_nested_trace(const char* fmt, ...)
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((format(printf, 1, 2)))
+#endif
+    ;
+#define GCRT_NESTED_TRACE(...)                                                                                          \
+    do {                                                                                                               \
+        if (g_gcrt_nested_trace_on)                                                                                    \
+            gcrt_nested_trace(__VA_ARGS__);                                                                            \
+    } while (0)
+/* Refused thread switch during a nested call (native_os.c, trace on only): would_switch = the switch would have been
+ * made outside a nested call (a better thread ready, or the current one no longer running). */
+void gcrt_nested_trace_refusal(bool would_switch);
+
 /* ------------------------------------------------------------------------------------------------
  * Calls of guest functions from native code
  * ---------------------------------------------------------------------------------------------- */

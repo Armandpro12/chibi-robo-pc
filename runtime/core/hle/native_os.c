@@ -138,6 +138,7 @@ static struct {
     bool idle;
     Cont conts[MAX_CONTS];
     u64 switches, idles, idle_waits, yields, yield_waits, fpu_switches, syscalls, saves, loads, refused_nested;
+    bool in_interrupt_exit; /* select_thread called by gcrt_os_interrupt_exit (nested switch trace only) */
     u64 cb_calls;
     char missing[512];
     unsigned replaced;
@@ -236,6 +237,10 @@ static u32 bits(GcrtCpu* g) { return R32(g, s_os.a_bits); }
 
 static void set_run(GcrtCpu* g, u32 t) {
     const u32 prio = R32(g, t + TH_PRIORITY);
+    /* TH_QUEUE still holds the queue the thread waited on (OSWakeupThread) or its old run queue. */
+    GCRT_NESTED_TRACE("ready %08X prio %u from %08X cur %08X cur_prio %d lr %08X", t, prio, R32(g, t + TH_QUEUE),
+                      R32(g, LOW_CUR_THREAD),
+                      R32(g, LOW_CUR_THREAD) ? (int)R32(g, R32(g, LOW_CUR_THREAD) + TH_PRIORITY) : -1, g->state.lr);
     const u32 q = s_os.run_queue + 8u * prio;
     W32(g, t + TH_QUEUE, q);
     q_add_tail(g, q, t, TH_LINK);
@@ -472,6 +477,10 @@ static void finish_select(GcrtCpu* g) {
     if (prev != next)
         s_os.switches++;
     GCRT_TIMELINE("thread %08X -> %08X", prev, next); /* diagnostic timeline only (issue #65 measurements) */
+    /* srr0: where the previous thread was interrupted, when the switch is made at the end of an interrupt. */
+    GCRT_NESTED_TRACE("switch %08X -> %08X prio %u%s srr0 %08X", prev, next, prio,
+                      s_os.in_interrupt_exit ? " at-interrupt-exit" : "",
+                      prev && s_os.in_interrupt_exit ? R32(g, prev + CTX_SRR0) : 0u);
     reset_spin();
     GCRT_TRACE(GCRT_TRACE_OS, "thread %08X -> %08X (priority %u)", prev, next, prio);
     load_context(g, next);
@@ -487,11 +496,28 @@ static bool select_thread(GcrtCpu* g, bool yield, const Cont* cont) {
     const u32 cur = R32(g, LOW_CUR_THREAD);
     if (ctx != cur) /* &cur->context: interrupt handler (temporary context) or idle */
         return false;
+    /* The running thread stays the best one: SelectThread returns 0 there, before touching RunQueueHint (it stays set).
+     * Tested before the nested call check: no switch is due, so nothing is refused (issue #69). */
+    if (cur && !yield && R16(g, cur + TH_STATE) == ST_RUNNING &&
+        (s32)R32(g, cur + TH_PRIORITY) <= (s32)cntlzw(bits(g)))
+        return false;
     if (gcrt_guest_call_depth() > 0) {
         /* Nested call by the host: impossible to switch threads in the middle (as with a suspended scheduler). */
         /* During a call of decompiled code into guest code, the refusal is a deferred switch: the run stops when
          * the outermost nested call returns (native_irq.c, gcrt_guest_call_note_refused_switch). */
         s_os.refused_nested++;
+        if (g_gcrt_nested_trace_on) {
+            /* What SelectThread would do outside a nested call (nothing changed); always 1 since the test above. */
+            const u32 best = cntlzw(bits(g));
+            const u16 state = cur ? R16(g, cur + TH_STATE) : 0u;
+            const s32 cur_prio = cur ? (s32)R32(g, cur + TH_PRIORITY) : -1;
+            const bool would = !cur || state != ST_RUNNING || yield || (best < 32u && cur_prio > (s32)best);
+            gcrt_nested_trace_refusal(would);
+            gcrt_nested_trace("refuse cur %08X state %u prio %d best_ready_prio %u head %08X yield %d would %d "
+                              "interrupt_exit %d lr %08X",
+                              cur, state, cur_prio, best, best < 32u ? R32(g, s_os.run_queue + 8u * best) : 0u,
+                              yield ? 1 : 0, would ? 1 : 0, s_os.in_interrupt_exit ? 1 : 0, g->state.lr);
+        }
         gcrt_guest_call_note_refused_switch(cur);
         GCRT_TIMELINE("thread switch refused nested %08X", cur);
         GCRT_TRACE(GCRT_TRACE_OS, "thread switch refused during a nested call (thread %08X, pc %08X, lr %08X)", cur,
@@ -500,11 +526,6 @@ static bool select_thread(GcrtCpu* g, bool yield, const Cont* cont) {
     }
     if (cur) {
         if (R16(g, cur + TH_STATE) == ST_RUNNING) {
-            if (!yield) {
-                const u32 prio = cntlzw(bits(g));
-                if ((s32)R32(g, cur + TH_PRIORITY) <= (s32)prio)
-                    return false;
-            }
             W16(g, cur + TH_STATE, ST_READY);
             set_run(g, cur);
         }
@@ -1104,7 +1125,10 @@ static bool hle_idle(GcrtCpu* g, u32 address) {
 void gcrt_os_load_context(GcrtCpu* g, u32 context) { load_context(g, context); }
 
 void gcrt_os_interrupt_exit(GcrtCpu* g, u32 context) {
-    if (R32(g, s_os.a_hint) && select_thread(g, false, NULL))
+    s_os.in_interrupt_exit = true; /* read by the nested switch trace only */
+    const bool switched = R32(g, s_os.a_hint) && select_thread(g, false, NULL);
+    s_os.in_interrupt_exit = false;
+    if (switched)
         return;
     load_context(g, context);
 }
