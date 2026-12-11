@@ -483,6 +483,11 @@ def cmd_check(args) -> int:
             rows.append((sc.name, "-", "preparation", "run to serve as a starting point (no reference)", ""))
             continue
         crc = compare(ref_run, out, out, cmp_extra)
+        if crc not in (0, 1) or not (out / "ab-report.json").exists():
+            # compare_ab.py refused the pair (e.g. different oracle synthetic cases, issue #72): no report.
+            rows.append((sc.name, label_kind, "REFUSED", f"compare_ab.py exit code {crc}, no report (message above)", ""))
+            worst = 1
+            continue
         st = stats_of(out / "ab-report.json")
         verdict = "REGRESSION" if crc else "ok"
         worst = max(worst, 1 if crc else 0)
