@@ -122,5 +122,5 @@ hsd_channel_to_num	dol	801B89EC	801BB2E8	0xB0	unverified	-
 hsd_tev_stage_to_index	dol	801B8A9C	801BB398	0xD0	unverified	-
 hsd_tev_stage_to_num	dol	801B8B6C	801BB468	0xD0	unverified	-
 hsd_tex_coord_id_to_num	dol	801B8CFC	801BB5F8	0xC8	unverified	-
-hsd_state_register_tex_gen	dol	801B86E8	801BAFE4	0x30	unverified	-
-hsd_state_assign_tev	dol	801B875C	801BB058	0x2C	unverified	-
+hsd_state_register_tex_gen	dol	801B86E8	801BAFE4	0x30	disabled	-
+hsd_state_assign_tev	dol	801B875C	801BB058	0x2C	disabled	-
