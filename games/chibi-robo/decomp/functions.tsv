@@ -118,3 +118,9 @@ ps_setup_tev_invalid_state	dol	801E4F30	801E782C	0xC	verified	yes
 ps_alloc_particle	dol	801E5BEC	801E84E8	0x8C	disabled	-
 hsd_synth_is_stream_started	dol	801F28FC	801F52F0	0x14	verified	yes
 oracle_test_request_animation_all	dol	801C4A78	801C7374	0x24	disabled	-
+hsd_channel_to_num	dol	801B89EC	801BB2E8	0xB0	unverified	-
+hsd_tev_stage_to_index	dol	801B8A9C	801BB398	0xD0	unverified	-
+hsd_tev_stage_to_num	dol	801B8B6C	801BB468	0xD0	unverified	-
+hsd_tex_coord_id_to_num	dol	801B8CFC	801BB5F8	0xC8	unverified	-
+hsd_state_register_tex_gen	dol	801B86E8	801BAFE4	0x30	unverified	-
+hsd_state_assign_tev	dol	801B875C	801BB058	0x2C	unverified	-

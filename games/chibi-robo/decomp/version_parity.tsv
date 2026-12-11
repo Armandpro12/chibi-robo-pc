@@ -77,3 +77,13 @@ ps_setup_tev_invalid_state	1b	-
 ps_alloc_particle	1b	-
 hsd_synth_is_stream_started	1b	-
 oracle_test_request_animation_all	oracle-test	-
+hsd_state_set_num_chans	2a	-
+hsd_state_set_num_tex_gens	2a	-
+hsd_state_set_num_tev_stages	2a	-
+hsd_state_invalidate_color_channel	2a	-
+hsd_channel_to_num	2b	-
+hsd_tev_stage_to_index	2b	-
+hsd_tev_stage_to_num	2b	-
+hsd_tex_coord_id_to_num	2b	-
+hsd_state_register_tex_gen	2b	-
+hsd_state_assign_tev	2b	-

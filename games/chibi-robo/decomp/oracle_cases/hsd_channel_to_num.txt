@@ -1,0 +1,53 @@
+# Synthetic cases of the decompilation oracle for hsd_channel_to_num (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# One case per leaf of the original's binary search: identifiers 0 to 5 and 0xFF, and the three assertion blocks
+# (negative, 6 to 0xFE, above 0xFF): each ends at the __assert call on both sides
+# (one `call` line: the original makes that call, whose callee a synthetic case never runs).
+
+case hsd_channel_to_num color0
+r3 = 0
+end
+
+case hsd_channel_to_num color1
+r3 = 1
+end
+
+case hsd_channel_to_num alpha0
+r3 = 2
+end
+
+case hsd_channel_to_num alpha1
+r3 = 3
+end
+
+case hsd_channel_to_num color0a0
+r3 = 4
+end
+
+case hsd_channel_to_num color1a1
+r3 = 5
+end
+
+case hsd_channel_to_num null
+r3 = FF
+end
+
+case hsd_channel_to_num assert_negative
+r3 = FFFFFFFF
+call
+end
+
+case hsd_channel_to_num assert_zero_channel
+r3 = 6
+call
+end
+
+case hsd_channel_to_num assert_below_null
+r3 = FE
+call
+end
+
+case hsd_channel_to_num assert_above_null
+r3 = 100
+call
+end
