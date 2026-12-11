@@ -119,9 +119,10 @@ Performance in the heaviest scene measured so far (the birthday party), as frame
 
 ### Optional tooling (outside the milestones)
 
-- **Reverse engineering with REA** (`tools/rea.py`, `tools/dol2elf.py`): REA over Ghidra on the main executable of
-  both versions, from the command line or as an MCP server, in a container with no network that runs as a non-root
-  user. Not needed to build or play; see [Technical notes](guide/technical.md#optional-reverse-engineering-with-rea).
+- **Reverse engineering with REA** (`tools/rea.py`, `tools/dol2elf.py`): REA over Ghidra on the main executable and
+  the REL modules of both versions, from the command line or as an MCP server, in a container with no network that runs as a non-root
+  user. One `decompile-all` exports the pseudo-C of a batch or of the whole executable in a single import. Not needed
+  to build or play; see [Technical notes](guide/technical.md#optional-reverse-engineering-with-rea).
 
 ## Stage 2 — Full decompilation 🟡
 
@@ -149,7 +150,8 @@ request, sound-stream and particle state; and two that use the floating-point un
 `hsd_mtx_get_translation`, enabled again once the gateway handled a call made while the unit is off; see "Follow-ups
 from D1" below). The particle allocation (`ps_alloc_particle`) is written but stays disabled (the original runs): one
 block (no free particle) depends only on a global that synthetic oracle cases cannot set yet. `HSD_Index2LightID` was left
-out: it is a jump-table `switch`, which the oracle and the cost-by-path tool do not follow yet.
+out then, as a jump-table `switch`; the tools now follow those tables ("Jump tables" below), the function itself waits for
+a batch.
 
 - **Memory type layer** (D1 started 2026-10-27): `runtime/core/decomp/gc_mem.h` (big-endian scalars, 32-bit guest
   pointers, bit-fields, per-version globals, native-memory switch), checked by unit and compile-refusal tests in the
@@ -174,6 +176,15 @@ out: it is a jump-table `switch`, which the oracle and the cost-by-path tool do 
   the non-IEEE mode off and on (no difference on 2.66 million cases per mode, at two optimization levels). Equal to
   DolRecomp is what the oracle needs; that every result equals the console is not proven (DolRecomp's `fmadds`, for
   example, does not flush tiny results in the non-IEEE mode, while Dolphin's interpreter does).
+- **Jump tables** (`tools/decomp_functions.py` `jump_analysis`, `tools/decomp_path_cost.py`, not yet exercised by an enabled
+  function): a dense `switch` ends in a `bctr` through a table in the data. The tools follow it only on a proof made on the
+  code (unsigned bound on the very value that indexes the table, no other way in, exact entry count read from the
+  image, every target inside the function); anything else is refused with its reason, and a function holding a refused
+  table cannot be enabled. In both versions: 178 such sites, 174 tables proved, all 145 tables of functions to
+  decompile among them; the 4 refused are in libraries that are not decompiled. Ghidra's decompiler
+  (`tools/ghidra/scripts/ExportJumpTables.java`) agrees on all 174 (on 3 of them it keeps a sub-range, the entries it
+  leaves out holding the default target), and each table shifted by one entry is refused. Basic blocks, oracle block
+  hooks and path graphs now see the cases; a table read at tool run time is never written to Git.
 - **Oracle** (`tools/build.py --oracle`, `tools/decomp_oracle.py`, `runtime/core/decomp/gc_oracle.cpp`; not in the
   normal build): on every call of a decompiled function, an oracle build runs the recompiled original and then the
   decompiled version from the same state and compares the result registers, the registers the PowerPC EABI preserves
@@ -185,6 +196,46 @@ out: it is a jump-table `switch`, which the oracle and the cost-by-path tool do 
   edge or path coverage), not a proof on states that were never compared. Results from a run that did not finish,
   from a failing bench run, from other sources than the current ones, or from an oracle whose settings are not the
   defaults are refused, as are accidental copies of a run (forged evidence is out of scope: results are not signed).
+- **Mutants** (`tools/decomp_oracle.py mutate`, `tools/decomp_mutants.py`; experimental, blocks nothing, never in
+  a build): small deliberate errors in the decompiled sources (a branch, a bound, a constant, a store, a type, a
+  store moved above a load) are replayed offline on the captured cases, under `build/`, to measure whether the
+  cases tell them from the right code. Current run, on the 64 verified functions in US and PAL, with the cases of
+  one oracle run over the five reference scenarios: 865 mutants, of which 382 killed, 170 detected without a proven
+  difference, 67 survivors, 102 with the same machine code as the source and 144 that do not compile. The survivors
+  are all sorted (`games/chibi-robo/decomp/oracle_mutants/triage.tsv`). It found test gaps, not code errors: 13
+  synthetic cases closed 16 survivors, with no difference from the originals. Of the 67 survivors, 43 are equivalent
+  and 24 stay open. Five on three functions need a state held in a global, which synthetic cases cannot set, and the
+  five scenarios never reach it. Nineteen are unproven: objects assumed not to overlap, or an index assumed valid by
+  callers that are not decompiled.
+  The tool is on trial, not validated. Its first prediction failed: it expected swapped stores to reproduce a real
+  bug, and that bug was a read after a write, which the oracle's final bytes do not show as an order of stores. The
+  operator for that shape was defined after the failure, so its results on that bug prove nothing. Each batch of the
+  trial writes a figure before the run; two batches in a row with no real gap and the tool is dropped.
+- **Value grids** (`tools/decomp_oracle.py cases --grid`, `tools/decomp_grid.py`; never in a build, generated under
+  `build/`, never tracked): the machine code of each original gives the shape of a leaf function, and the shape gives
+  the kinds of case it requires: null for a pointer tested first, N-1, N and N+1 for a compare with N, plus or minus
+  zero, denormals, infinities and quiet and signaling NaNs for a float, and overlap before and after for two pointers
+  with a store. The values are invented or come from the compare instructions, on top of the hand-written cases. The
+  grid applies to 35 of the 64 verified functions, with the same 7,741 cases in US and PAL. No difference from the
+  originals on any value a single-precision load can give, nor on any overlap, bound or null. The only 36 differences
+  are NaNs that only a double can hold, in one function whose three direct callers load those arguments with single
+  precision: an impossible state, listed apart with its evidence (`games/chibi-robo/decomp/grid_triage.tsv`). A line of
+  that table names what may differ (here two registers and their low 29 bits, on a NaN in both versions, nothing
+  written), so anything else on the same case is reported as a real difference; a difference planted in a real
+  executable on those cases was. The report also counts the real calls left uncompared, not only the cases. With the
+  hand-written overlap cases removed, the grid alone kills the 12 mutants those cases killed, chosen without reading
+  the list of mutants; with them, it kills none of the 67 survivors: 43 are equivalent, and the 24 open ones are not
+  proven out of its reach. The prediction written before the measure was wrong on two figures: about 2,000 cases and
+  4 survivors killed were expected, 7,741 and 0 were measured. `report` warns about a required kind that no case
+  shows: 3 functions today, for states a generated case does not reach (earlier registers already taken). A warning
+  only: refusing a promotion for that would change what "verified" means, and that is the owner's call. A grid run
+  takes no time that can be told from the noise of one scenario (about 90 s in US), and adds about 30 MB of local
+  results per scenario. Grids run under their own label, so they never change the hash of the cases and never promote,
+  but a grid given to `report` can refuse: an open difference refuses a promotion of that function, and only that one,
+  and the exit code is non-zero; a sorted difference refuses nothing. It blocks a new promotion but does not demote a
+  function already verified. A grid is not required, so a report without one
+  checks none of this: making it mandatory is the owner's call too. Paired singles have a shape, but no paired-single
+  function has run on a grid yet.
 - **Results** (at D1): over the five reference scenarios, the twelve verified functions were compared 7,402,837 times in US
   and 7,774,037 in PAL (every call compared), without a difference, together with their synthetic cases; all their
   blocks were covered (some branches only by the synthetic cases). The oracle also checks that every byte stored by
@@ -230,8 +281,10 @@ out: it is a jump-table `switch`, which the oracle and the cost-by-path tool do 
   change, both are delivered within one tick of the fully recompiled run in oracle builds, in US and PAL, and the oracle still finds
   no difference on that function (18 calls in PAL, 176 in US). A thread switch cannot happen during such a call (the
   decompiled caller is on the host stack): one that falls due is counted and the game stops with a clear message
-  (none in these runs). The build refuses a decompiled function whose direct calls lead to an SDK function that can
-  switch threads (list in `runtime/core/hle/thread_switching_natives.txt`; indirect calls are not followed), and a
+  (none in these runs). The build refuses a decompiled function whose calls lead to an SDK function that can
+  switch threads (list in `runtime/core/hle/thread_switching_natives.txt`; proven jump tables are followed, and a
+  function with an indirect call in the way is listed as `partial`, a warning and not a refusal, never as free of
+  callees that wait: all 64 enabled functions are `complete` in US and PAL), and a
   nested call that keeps an interrupt waiting for more than one guest second stops with a message (the limit is set
   in production builds too). Production executables are unchanged today: none of the 64 enabled functions calls
   recompiled code (same HLE hooks; the five bench scenarios identical with the same guest cycle and tick counts, US
@@ -263,6 +316,16 @@ out: it is a jump-table `switch`, which the oracle and the cost-by-path tool do 
   runs a thread switch became due while `HSD_StateSetNumTexGens` was calling the GX library, and the game stops
   there by design (the switch cannot be made inside a host call). Frequent calls from decompiled code into guest code
   need a different thread model before they can be enabled; the choice is open.
+- **False "block without progress" stop**: that charge left the chassis's stuck-block check blind. A block entered at
+  the return address of a call, which loops back to the same call inside its recompiled range, ends in the compiled
+  hook of the decompiled function: same `pc` as on entry, and a `downcount` of 0 because the gateway has charged the
+  cycles itself. The chassis took it for a block that ran nothing and stopped the game. The 64 enabled functions never
+  reached that shape on the bench's scenarios; a test function on `HSD_Index2LightID` did (its second call in a light
+  loop), with or without the oracle, and without any jump table running. The check now reads the cycle counter, which sees both ways of counting
+  (test on hand-written blocks: the old check stops, the new one does not, and a block that really ran nothing still
+  stops). A block that counts cycles without moving `pc` is no longer reported: like a `b .` loop, only the run limits
+  or closing the window stop it. With the fix, the production path of that test function ends title-boot at the reference's exact cycle and
+  tick counts in US and PAL.
 - **Known limits of the call comparison**: only the argument registers of the decompiled call's C++ type are compared
   (an argument the decompiled version leaves out is not reported); calls with arguments on the stack cannot be written
   yet (refused at compile time); the address of a local variable passed to a callee (an output parameter) would show
@@ -359,6 +422,27 @@ out: it is a jump-table `switch`, which the oracle and the cost-by-path tool do 
   code): 64 verified (1.69 %; 3,388 bytes, 0.17 %; DOL 64 of 3,297, 1.94 %), on both US and PAL. Left out: 1,209 DOL functions (14 of the
   `.init` start-up section and 1,195 of the libraries: native replacement, or decision pending for THP) and 20 REL
   functions (the Metrowerks runtime's global destructor chain, in 10 modules).
+  `--parity` (`tools/decomp_proof.py`, also `tools/decomp_functions.py check --parity`) says, per batch, whether each
+  row's code is the same in US and PAL once addresses are masked, and warns on a difference with no version condition and
+  no stated reason; every row is the same today, because the batches were chosen that way, so that 0 % says nothing of the
+  game. Over the 3,708 functions still to decompile, 449 differ between US and PAL (12.1 %, and 42.4 % of their code
+  bytes: 809,236 of 1,907,608), 3,249 are the same and 10 cannot be compared; game code 438 of 2,549, HSD 0 of 684, RELs
+  11 of 475. Both shares are a floor: `same` ignores callees and taken addresses, writable data, indexed accesses, values
+  reached through a `lis` on any path, and a field offset folded into the low half of an address, and a wrong address on a function
+  with the same compared code reads `same` too. 42 of the 449 differ in size, which the table of functions cannot state
+  with its single size column: enabling them takes a change of format as well as version conditions. The decision on
+  keeping the US version at D3 rests on these figures. `--proof` tells a verified row
+  whose code changed since its promotion: each promotion records a digest of the function's source unit in a local file,
+  and a row with no digest (a fresh clone has none) reads as unknown, never as fresh. `fresh` does not cover callees in
+  other units or the oracle's cases: the oracle report stays the gate. `check --parity --strict` refuses an enabled row
+  that differs with no stated reason, and `--proof --require-fresh` refuses a row whose code changed since its promotion.
+  Two planning views come with it, on both US and PAL: `--routes` gives, for each function no test run reached, the
+  shortest static path from a reached function, the call site to take and whether the search was exhaustive, on static
+  evidence only: it cannot see code outside a version's inventory or addresses computed in another way (1,208 DOL
+  functions are reached in neither version; the 475 REL functions are not measured, which is not the same as not
+  reached; a coverage file cut by under about 1 % goes unnoticed); `--closure` gives the share of functions with every
+  transitive callee decompiled or native (an upper bound: 30.40 % US, 30.32 % PAL, mostly functions with no call at
+  all) and what to decompile next.
 - **PAL addresses**: 97 of the functions to decompile have no established PAL address yet, so they cannot count as
   decompiled in PAL: in the DOL, 22 placed by position only and 65 whose PAL size comes only from the code partition
   (both enabled per version, once the oracle has passed on PAL), and 1 ambiguous match; 9 in the RELs. The other PAL
