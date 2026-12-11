@@ -308,6 +308,10 @@ language = "PowerPC:BE:32:Gekko_Broadway"
 # the same and the import may be a little shorter (not separable from the machine's load), but the stack variables
 # are lost (auStack_28 for local_28, no stack references or locals in `function`): they matter more to a reader.
 disabled_analyzers = []
+# Ghidra extensions REA needs (tools/rea.py refuses to run without them): GameCubeHardwareVolatile marks the hardware
+# registers 0xCC00xxxx volatile in the ELF, so the pseudo-C keeps every pipe write and polling read (issue 71).
+# Installed by tools/bootstrap.py --only ghidra_gc_hw.
+ghidra_extensions = ["GameCubeHardwareVolatile"]
 # The REL modules of [code] rel_dir go in the ELF too, at the addresses of a recompiled build ([recomp] rel_base):
 # `--no-rels` of tools/rea.py leaves them out.
 rels = true
