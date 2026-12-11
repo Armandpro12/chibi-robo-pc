@@ -478,15 +478,20 @@ def _locate(f: Function, addr: int, dol, rels: dict) -> tuple[list[tuple[int, by
 
 
 def code_blocks(ranges: list[tuple[int, bytes]], address: int, size: int,
-                tables: dict[int, JumpTable] | None = None) -> tuple[list[int], list[int]]:
+                tables: dict[int, JumpTable] | None = None,
+                no_return: set[int] | None = None) -> tuple[list[int], list[int]]:
     """Basic blocks of the function [address, address + size) of `ranges`, from its own code: (start addresses of
     the blocks reachable from the entry, start addresses of the blocks no path from the entry reaches). A block
     starts at the entry, at every branch target inside the function and after every branch. Edges: a conditional
     branch goes to its target and to the next instruction; `b` (without link) to its target; blr, bctr, rfi and the
     always-taken forms of bclr/bcctr end the path, except the bctr of a table of `tables` (jump_analysis), which goes to
-    every entry of its table; a call (link bit) goes on to the next instruction; a branch out of the function ends the
-    path. BO & 0x14 == 0x14 is "branch always" (PowerPC UISA, bc: neither CTR nor condition tested)."""
+    every entry of its table; a call (link bit) goes on to the next instruction, except an always-taken call to a
+    function of `no_return` (no_return_addresses: the oracle ends a case there, convention A4, so the block after it
+    runs only if it has another predecessor; same edge as tools/decomp_graph.py control_flow); a branch out of the
+    function ends the path. BO & 0x14 == 0x14 is "branch always" (PowerPC UISA, bc: neither CTR nor condition
+    tested)."""
     tables = tables or {}
+    no_return = no_return or set()
     blob = base = None
     for b, data in ranges:
         if b <= address < b + len(data):
@@ -513,7 +518,8 @@ def code_blocks(ranges: list[tuple[int, bytes]], address: int, size: int,
             always = op == 18 or ((w >> 21) & 0x14) == 0x14
             edges = [target] if target is not None else []
             if lk:
-                edges = nxt  # a call comes back to the next instruction
+                # A call comes back to the next instruction, unless it is a call that does not return.
+                edges = [] if (always and _branch_target(w, address + 4 * i) in no_return) else nxt
             elif not always:
                 edges = edges + nxt
             succ.append(edges)
@@ -966,7 +972,7 @@ def assertion_blocks(ranges: list[tuple[int, bytes]], address: int, size: int, n
     lists them apart (tools/decomp_oracle.py): no scenario reaches them without stopping the game, so synthetic cases,
     whose calls the oracle simulates, cover them."""
     tables = tables or {}
-    reach, _ = code_blocks(ranges, address, size, tables)
+    reach, _ = code_blocks(ranges, address, size, tables, no_return)
     base, blob = _code_of(ranges, address)
     if blob is None or not no_return:
         return []
@@ -1021,6 +1027,16 @@ def assertion_blocks(ranges: list[tuple[int, bytes]], address: int, size: int, n
                 found.add(s)
                 changed = True
     return sorted(found)
+
+
+def after_no_return_blocks(ranges: list[tuple[int, bytes]], address: int, size: int, no_return: set[int],
+                           tables: dict[int, JumpTable] | None = None) -> list[int]:
+    """Blocks that code_blocks calls unreachable only because of `no_return`: reached from the entry when every call
+    returns, not when a call to a function of `no_return` ends the path (the fall-through after such a call, and what
+    only it leads to). A block that has another predecessor (a branch, a table entry) stays reachable, so required."""
+    plain, _ = code_blocks(ranges, address, size, tables)
+    reach, _ = code_blocks(ranges, address, size, tables, no_return)
+    return sorted(set(plain) - set(reach))
 
 
 def no_return_addresses(game_cfg: dict, version: str) -> set[int]:
@@ -1388,9 +1404,12 @@ def resolve(game_cfg: dict, version: str, disc_root: Path, layout: list[dict],
             blocks: dict[int, tuple[list[int], list[int]]] | None = None,
             fpu: dict[int, list[int]] | None = None, calls: dict[int, list[int]] | None = None,
             asserts: dict[int, list[int]] | None = None,
-            words: dict[int, list[int]] | None = None) -> list[tuple[int, Function]]:
+            words: dict[int, list[int]] | None = None,
+            after_no_return: dict[int, list[int]] | None = None) -> list[tuple[int, Function]]:
     """Enabled functions of `version` with their guest address, after the code checks. `layout`: tools/build.py
-    rel_layout (virtual addresses of the RELs). `blocks`: if given, filled with {guest address: code_blocks()}.
+    rel_layout (virtual addresses of the RELs). `blocks`: if given, filled with {guest address: code_blocks()}, with
+    the functions of [decomp.no_return] (a block reached only after a call to one of them is unreachable, not
+    required; `after_no_return`, if given, is filled with {guest address: after_no_return_blocks()}).
     `fpu`: if given, filled with {guest address: fpu_instructions()} (empty list: no floating-point instruction).
     `calls`, `asserts`: if given, filled with {guest address: call_sites()} and {guest address: assertion_blocks()}
     (oracle builds). `words`: if given, filled with {guest address: instruction words of the original} (FunctionWords,
@@ -1406,6 +1425,7 @@ def resolve(game_cfg: dict, version: str, disc_root: Path, layout: list[dict],
     errors: list[str] = []
     known = known_entries(game_cfg, version) if any(f.enabled for f in functions) else None
     forced = forced_entries(game_cfg, version)
+    no_return = no_return_addresses(game_cfg, version)
     memories: dict[str, object] = {}
     for f in functions:
         if not f.enabled:
@@ -1438,14 +1458,15 @@ def resolve(game_cfg: dict, version: str, disc_root: Path, layout: list[dict],
         if reason:
             errors.append(f"{f.name} ({version} {f.module} {addr:08X}, size 0x{f.size:X}): {reason}")
         if blocks is not None:
-            blocks[guest] = code_blocks(ranges, guest, f.size, analysis.tables)
+            blocks[guest] = code_blocks(ranges, guest, f.size, analysis.tables, no_return)
+        if after_no_return is not None:
+            after_no_return[guest] = after_no_return_blocks(ranges, guest, f.size, no_return, analysis.tables)
         if fpu is not None:
             fpu[guest] = fpu_instructions(ranges, guest, f.size)
         if calls is not None:
             calls[guest] = call_sites(ranges, guest, f.size)
         if asserts is not None:
-            asserts[guest] = assertion_blocks(ranges, guest, f.size, no_return_addresses(game_cfg, version),
-                                              analysis.tables)
+            asserts[guest] = assertion_blocks(ranges, guest, f.size, no_return, analysis.tables)
         if words is not None and not reason:
             base, blob = _code_of(ranges, guest)
             words[guest] = FunctionWords([_word(blob, guest - base + 4 * i) for i in range(f.size // 4)], analysis)
@@ -1526,7 +1547,7 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
             lines.append("const char* const k_names[] = {" + ", ".join(f'"{f.name}"' for _, f in entries) + "};")
             # Basic blocks of each function (code_blocks): k_blocks[k_block_first[i] .. k_block_first[i + 1]), the
             # starts of the reachable blocks (bit 1 set for an assertion block), then the unreachable ones with bit 0
-            # set.
+            # set (those reached only after a call that does not return among them: the oracle refuses one that runs).
             flat: list[int] = []
             first = []
             for a, _ in entries:

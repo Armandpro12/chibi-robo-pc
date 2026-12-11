@@ -1,10 +1,12 @@
 """Installs the missing tools into `external/` (portable archives, no change to the system).
 
-Usage: py -3 tools/bootstrap.py [--only ninja,llvm,ghidra,jdk21,ghidra_gc_loader,dolrecomp,aurora]
+Usage: py -3 tools/bootstrap.py [--only ninja,llvm,ghidra,jdk21,ghidra_gc_loader,ghidra_gc_hw,dolrecomp,aurora]
 
 Versions are pinned here so that two machines get the same result.
 Installed by this script, into external/: Ninja, clang/LLVM, Ghidra, a portable JDK 21 (used by Ghidra), the
-GameCube loader extension for Ghidra, DolRecomp (cloned and built) and Aurora (cloned, then built once to check
+GameCube loader extension for Ghidra, our own GameCubeHardwareVolatile extension for Ghidra (compiled here from
+tools/ghidra/extensions/ with the JDK 21: volatile hardware registers in ELF programs, see its source), DolRecomp
+(cloned and built) and Aurora (cloned, then built once to check
 the toolchain; that build downloads Aurora's own dependencies, such as Dawn and SDL3).
 To install yourself (required): Git, Python 3.11+, CMake 3.25+, Visual Studio 2022 (MSVC and the Windows SDK).
 Optional, not installed either: Dolphin and its DolphinTool (comparisons with the original behavior, conversion of
@@ -14,6 +16,7 @@ disc images that are not .iso/.gcm).
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 import tarfile
@@ -140,6 +143,43 @@ def install_ghidra_gc_loader() -> None:
         print("ghidra_gc_loader: present")
 
 
+GC_HW_EXTENSION = Path(__file__).resolve().parent / "ghidra" / "extensions" / "GameCubeHardwareVolatile"
+
+
+def install_ghidra_gc_hw() -> None:
+    """Compiles tools/ghidra/extensions/GameCubeHardwareVolatile against the installed Ghidra and installs it into
+    external/ghidra/Ghidra/Extensions (seen by every Ghidra run of this installation, REA's container included).
+    Rebuilt when a source is newer than the installed jar."""
+    ghidra = tc.find_ghidra_root()
+    if not ghidra:
+        raise SystemExit("ghidra_gc_hw: run the ghidra step first")
+    src = GC_HW_EXTENSION
+    dest = ghidra / "Ghidra" / "Extensions" / src.name
+    jar = dest / "lib" / f"{src.name}.jar"
+    inputs = [p for p in src.rglob("*") if p.is_file()]
+    if jar.exists() and jar.stat().st_mtime >= max(p.stat().st_mtime for p in inputs):
+        print("ghidra_gc_hw: present")
+        return
+    jdk = tc.EXTERNAL / "jdk21" / "bin"
+    javac, jar_tool = jdk / f"javac{tc.EXE}", jdk / f"jar{tc.EXE}"
+    if not javac.exists():
+        raise SystemExit("ghidra_gc_hw: run the jdk21 step first")
+    classpath = [str(j) for pattern in ("Ghidra/Framework/*/lib/*.jar", "Ghidra/Features/Base/lib/*.jar")
+                 for j in sorted(ghidra.glob(pattern)) if not j.name.endswith("-src.zip")]
+    classes = dest / "build"
+    if classes.exists():
+        shutil.rmtree(classes)
+    classes.mkdir(parents=True)
+    tc.run([javac, "--release", "21", "-proc:none", "-d", classes, "-cp", os.pathsep.join(classpath),
+            *sorted(src.rglob("*.java"))])
+    (dest / "lib").mkdir(parents=True, exist_ok=True)
+    tc.run([jar_tool, "--create", "--file", jar, "-C", classes, "."])
+    shutil.rmtree(classes)
+    for name in ("extension.properties", "Module.manifest"):
+        shutil.copy2(src / name, dest / name)
+    print(f"ghidra_gc_hw: installed {dest}")
+
+
 def install_dolrecomp() -> None:
     repo = tc.EXTERNAL / "DolRecomp"
     git = tc.find_git()
@@ -179,7 +219,8 @@ def install_aurora() -> None:
 
 
 STEPS = {"ninja": install_ninja, "llvm": install_llvm, "ghidra": install_ghidra, "jdk21": install_jdk21,
-         "ghidra_gc_loader": install_ghidra_gc_loader, "dolrecomp": install_dolrecomp, "aurora": install_aurora}
+         "ghidra_gc_loader": install_ghidra_gc_loader, "ghidra_gc_hw": install_ghidra_gc_hw,
+         "dolrecomp": install_dolrecomp, "aurora": install_aurora}
 
 
 def main() -> int:

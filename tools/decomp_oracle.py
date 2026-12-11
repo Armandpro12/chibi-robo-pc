@@ -72,7 +72,10 @@ Promotion rule (report). A row of the game's functions table is proposed `verifi
     (gc_float.h, "fmadds_dolphin_divergent");
   * block coverage: every basic block of the original reachable from its entry (tools/decomp_functions.py
     code_blocks) ran during at least one compared call or synthetic case; a block the analysis calls unreachable must
-    never run (it would prove the analysis wrong);
+    never run (it would prove the analysis wrong). A block reached only by the fall-through after an always-taken call
+    to a function of [decomp.no_return] (the same list that ends a case at that call, convention A4) is unreachable:
+    not required, and refused if it runs; the report counts these blocks per function (read from the disc of the
+    manifest; a block that also has a branch or a table entry leading to it stays required);
   * at least --min-cases distinct real starting states (default 10; a distinct state = argument registers + bytes the
     decompiled version read), or fewer when they are saturated: at least --saturation comparisons (default 1000),
     all on those few states [hypothesis: heuristic thresholds, notes/decomp.md D1.3].
@@ -640,6 +643,36 @@ def coverage(a: dict) -> tuple[list[str], list[str], list[str]]:
     return blocks, missed, dead_run
 
 
+def after_no_return(game: str, game_cfg: dict, version: str) -> dict[str, list[str]] | str:
+    """{function name: blocks reached only after a call that does not return (tools/decomp_functions.py
+    after_no_return_blocks)} of the enabled rows in `version`, read from the disc of the manifest, or why not."""
+    manifest = tc.GENERATED / game / version / "manifest.json"
+    if not manifest.exists():
+        return f"not extracted ({manifest})"
+    disc_root = Path(json.loads(manifest.read_text(encoding="utf-8"))["disc_root"])
+    found: dict[int, list[int]] = {}
+    try:
+        entries = df.resolve(game_cfg, version, disc_root, df._layout(game_cfg, disc_root), after_no_return=found)
+    except SystemExit as exc:  # a table the build would refuse too
+        return f"functions table refused: {str(exc).splitlines()[0]}"
+    return {f.name: [f"{b:08X}" for b in found[a]] for a, f in entries}
+
+
+def check_after_no_return(results: dict[str, dict], after: dict[str, list[str]], version: str) -> list[str]:
+    """Problems: a block the analysis calls reached only after a call that does not return that the executable
+    requires (listed in its reachable blocks) or does not list as unreachable: results of another block rule."""
+    out = []
+    for name, listed in after.items():
+        a = results.get(name)
+        if not a or a.get("blocks") is None or not listed:
+            continue
+        wrong = [b for b in listed if b in a["blocks"] or b not in (a.get("dead_blocks") or [])]
+        if wrong:
+            out.append(f"{version} {name}: blocks reached only after a call that does not return, not unreachable in "
+                       f"the results: {', '.join(wrong)} (executable built with another block rule: rebuild and rerun)")
+    return out
+
+
 def verdict(a: dict | None, min_cases: int, saturation: int = 0, problems: list[str] | None = None,
             max_not_compared: int = DEFAULT_MAX_NOT_COMPARED) -> tuple[bool, str]:
     if problems:
@@ -804,10 +837,23 @@ def cmd_report(args) -> int:
         skipped[v] = {}
         results[v], p = read_results(bench, game, labels, v, current, seen, addresses, kinds, skipped[v])
         problems += p
+    after = {v: after_no_return(game, game_cfg, v) for v in versions}
+    for v in versions:
+        if isinstance(after[v], dict):
+            problems += check_after_no_return(results[v], after[v], v)
     print(f"Oracle report, labels {', '.join(labels)}; thresholds: --min-cases {args.min_cases} distinct cases per "
           f"version (or fewer, saturated, after --saturation {args.saturation} comparisons), --max-not-compared "
           f"{args.max_not_compared}; every reachable block of the original compared (basic-block coverage, not edge "
           f"or path coverage)")
+    for v in versions:
+        if isinstance(after[v], str):
+            print(f"Blocks after a call that does not return, {v}: not computed: {after[v]}")
+        else:
+            counted = {n: len(b) for n, b in after[v].items() if b}
+            print(f"Blocks after a call that does not return ([decomp.no_return], reached only by the fall-through: "
+                  f"unreachable, not required), {v}: {sum(counted.values())} in {len(counted)} of {len(after[v])} "
+                  f"enabled functions" + (f" ({', '.join(f'{n} {k}' for n, k in sorted(counted.items()))})"
+                                          if counted else ""))
     print(f"{'function':34} {'version':8} {'calls':>9} {'compared':>9} {'notcmp':>6} {'diff':>6} {'cases':>6} "
           f"{'blocks':>7} {'synth':>6} {'results':>7}  verdict")
     proposed: dict[str, tuple[bool, list[str]]] = {}
@@ -827,8 +873,13 @@ def cmd_report(args) -> int:
                       f"{a['synthetic_compared']:>6} {a['results_count']:>7}  {'pass' if ok else 'refused'}: {why}")
                 hits = ", ".join(f"{b}:{a['block_hits'].get(b, 0)}" for b in blocks)
                 print(f"{'':44}blocks (compared calls + synthetic cases that ran each): {hits or '-'}")
-                if a.get("dead_blocks"):
-                    print(f"{'':44}unreachable blocks: {', '.join(a['dead_blocks'])}")
+                listed = after[v].get(f.name, []) if isinstance(after[v], dict) else []
+                dead = [b for b in a.get("dead_blocks") or [] if b not in listed]
+                if dead:
+                    print(f"{'':44}unreachable blocks: {', '.join(dead)}")
+                if listed:
+                    print(f"{'':44}unreachable after a call that does not return (not required; refused if one ran): "
+                          f"{len(listed)}: {', '.join(listed)}")
                 if a.get("assert_blocks"):
                     sh = a.get("synthetic_block_hits", {})
                     listed = ", ".join(f"{b}:{sh.get(b, 0)} synthetic" for b in a["assert_blocks"])

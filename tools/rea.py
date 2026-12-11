@@ -35,6 +35,13 @@ the symbol map, r13/r2 and the Gekko language, so it is kept. Hence:
     REA_GHIDRA_LANGUAGE_ID). It must be declared by an installed `.ldefs` file of the Ghidra installation and
     `--env` cannot replace it: `run` and `mcp` refuse otherwise, because REA's default PowerPC language does
     not decode paired singles, which would come out wrong without any error;
+  - `[rea] ghidra_extensions` of game.toml: Ghidra extensions that must be installed (a `lib/*.jar` under the
+    installation's Ghidra/Extensions/<name>); `run` and `mcp` refuse otherwise. GameCubeHardwareVolatile
+    (tools/ghidra/extensions/, installed by tools/bootstrap.py --only ghidra_gc_hw) makes the hardware registers
+    volatile: Ghidra's ELF loader never marks a block volatile, and without it the decompiler drops back-to-back
+    writes to the write-gather pipe and the reads of hardware polling loops (issue 71). Control run (`--env` goes
+    before the game name): `--env "REA_GHIDRA_DISABLED_ANALYZERS=GameCube Hardware Registers Volatile"` (REA only
+    accepts letters, digits, spaces, periods, underscores and hyphens in analyzer names);
   - `[rea] disabled_analyzers` of game.toml (a list of Ghidra analyzer names) is passed as
     REA_GHIDRA_DISABLED_ANALYZERS, to shorten the import; `--env REA_GHIDRA_DISABLED_ANALYZERS=` runs them all.
 
@@ -213,6 +220,11 @@ class Context:
             env["REA_GHIDRA_LANGUAGE_ID"] = lang
             if self.rea_cfg.get("compiler_spec"):
                 env["REA_GHIDRA_COMPILER_SPEC_ID"] = self.rea_cfg["compiler_spec"]
+        for ext in self.rea_cfg.get("ghidra_extensions", []):
+            if not any((ghidra / "Ghidra" / "Extensions" / ext / "lib").glob("*.jar")):
+                sys.exit(f"Ghidra extension {ext} ([rea] ghidra_extensions of games/{self.slug}/game.toml) is not "
+                         f"installed in {ghidra}: refusing to run REA without it (install it: tools/bootstrap.py "
+                         "--only ghidra_gc_hw)")
         if self.rea_cfg.get("disabled_analyzers"):
             env["REA_GHIDRA_DISABLED_ANALYZERS"] = ",".join(self.rea_cfg["disabled_analyzers"])
         for item in self.extra_env:

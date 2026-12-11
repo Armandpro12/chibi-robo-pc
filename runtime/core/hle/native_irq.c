@@ -177,6 +177,90 @@ void gcrt_timeline(const char* fmt, ...) {
     fputc('\n', s_timeline);
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * Diagnostic trace of thread switches around nested calls (GCRT_TRACE_NESTED_SWITCH, see gcrt_native.h)
+ * ------------------------------------------------------------------------------------------- */
+
+bool g_gcrt_nested_trace_on;
+static FILE* s_nested_trace;
+static GcrtCpu* s_nested_trace_cpu;
+static int s_interruptible_depth; /* calls of decompiled code into guest code in progress (see below) */
+#define NESTED_TRACE_STACK 16
+static u32 s_nt_stack[NESTED_TRACE_STACK]; /* functions of the nested calls in progress, outermost first */
+/* Outermost interruptible call in progress: events delivered, refusals, refusals that would have switched; ticks and
+ * cycles at its start and at its first refusal. */
+static unsigned s_nt_events, s_nt_refusals, s_nt_would;
+static u64 s_nt_begin_ticks, s_nt_begin_cycles, s_nt_refusal_ticks, s_nt_refusal_cycles;
+/* Totals: outermost interruptible calls, those that saw an event, a refusal, a refusal that would have switched. */
+static u64 s_nt_calls, s_nt_calls_event, s_nt_calls_refusal, s_nt_calls_would, s_nt_events_total;
+
+static void nested_trace_open(GcrtCpu* g) {
+    s_nested_trace_cpu = g;
+    char path[4096];
+    if (!gcrt_getenv_utf8("GCRT_TRACE_NESTED_SWITCH", path, sizeof(path)) || s_nested_trace)
+        return;
+    s_nested_trace = gcrt_fopen_utf8(path, "w");
+    if (!s_nested_trace) {
+        fprintf(stderr, "gcrt native: cannot write the nested switch trace %s\n", path);
+        return;
+    }
+    setvbuf(s_nested_trace, NULL, _IOFBF, 1u << 20);
+    g_gcrt_nested_trace_on = true;
+}
+
+void gcrt_nested_trace(const char* fmt, ...) {
+    if (!s_nested_trace)
+        return;
+    const GcrtCpu* g = s_nested_trace_cpu;
+    fprintf(s_nested_trace, "%llu %llu %08X %d %d %d ", g ? (unsigned long long)g->ticks : 0ull,
+            g ? (unsigned long long)g->cycles : 0ull, g ? g->state.pc : 0u, s_interrupt_depth, s_guest_call_depth,
+            s_interruptible_depth);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(s_nested_trace, fmt, ap);
+    va_end(ap);
+    fputc('\n', s_nested_trace);
+}
+
+void gcrt_nested_trace_refusal(bool would_switch) {
+    if (s_interruptible_depth <= 0)
+        return;
+    if (!s_nt_refusals) {
+        s_nt_refusal_ticks = s_nested_trace_cpu->ticks;
+        s_nt_refusal_cycles = s_nested_trace_cpu->cycles;
+    }
+    s_nt_refusals++;
+    s_nt_would += would_switch ? 1u : 0u;
+}
+
+/* Begin and end of a nested call (trace on only). */
+static void nested_trace_begin(GcrtCpu* g, u32 function, bool interruptible) {
+    if (s_guest_call_depth >= 1 && s_guest_call_depth <= NESTED_TRACE_STACK)
+        s_nt_stack[s_guest_call_depth - 1] = function;
+    if (interruptible && s_interruptible_depth == 1) {
+        s_nt_events = s_nt_refusals = s_nt_would = 0;
+        s_nt_begin_ticks = g->ticks;
+        s_nt_begin_cycles = g->cycles;
+    }
+}
+
+static void nested_trace_end(GcrtCpu* g, u32 function, bool interruptible) {
+    if (!interruptible || s_interruptible_depth != 1)
+        return;
+    s_nt_calls++;
+    s_nt_calls_event += s_nt_events ? 1u : 0u;
+    s_nt_calls_refusal += s_nt_refusals ? 1u : 0u;
+    s_nt_calls_would += s_nt_would ? 1u : 0u;
+    if (s_nt_events)
+        gcrt_nested_trace("call-end %08X events %u refusals %u would %u in_call %llu ticks %llu cycles; after the first "
+                          "refusal %llu ticks %llu cycles",
+                          function, s_nt_events, s_nt_refusals, s_nt_would,
+                          (unsigned long long)(g->ticks - s_nt_begin_ticks),
+                          (unsigned long long)(g->cycles - s_nt_begin_cycles),
+                          (unsigned long long)(s_nt_refusals ? g->ticks - s_nt_refusal_ticks : 0u),
+                          (unsigned long long)(s_nt_refusals ? g->cycles - s_nt_refusal_cycles : 0u));
+}
+
 static bool in_ram(const CPUState* c, u32 address, u32 size) {
     return address >= GC_RAM_BASE && address - GC_RAM_BASE <= c->ram_size && c->ram_size - (address - GC_RAM_BASE) >= size;
 }
@@ -268,7 +352,6 @@ static GcrtStopReason run_nested(GcrtCpu* g, u32 function) {
  * refused switch) and the run stops when the outermost nested call returns. Making the switch at that point instead
  * would run the threads in another order than the game: a difference of behavior that must not pass unnoticed.
  * Counted for every refusal while such a call runs. */
-static int s_interruptible_depth;
 static bool s_switch_deferred;
 static u32 s_deferred_thread;
 static u64 s_deferred_switches;
@@ -369,8 +452,12 @@ static bool prepared_call(GcrtCpu* g, u32 function, bool interruptible) {
     s_interruptible_depth += interruptible ? 1 : 0;
     GCRT_TIMELINE("nested begin %08X depth %d ee %d%s", function, s_guest_call_depth, (msr & MSR_EE) ? 1 : 0,
                   interruptible ? " interruptible" : "");
+    if (g_gcrt_nested_trace_on)
+        nested_trace_begin(g, function, interruptible);
     GcrtStopReason reason = run_nested(g, function);
     GCRT_TIMELINE("nested end %08X depth %d", function, s_guest_call_depth);
+    if (g_gcrt_nested_trace_on)
+        nested_trace_end(g, function, interruptible);
     s_interruptible_depth -= interruptible ? 1 : 0;
     s_guest_call_depth--;
     c->pc = pc;
@@ -538,6 +625,15 @@ static void enter_interrupt(GcrtCpu* g, const Event* e, u32 context) {
     s_delivered++;
     s_delivered_by_irq[e->interrupt < CLASS_COUNT ? e->interrupt : CLASS_COUNT - 1u]++;
     GCRT_TIMELINE("nirq delivered %u n%u due %llu", e->interrupt, e->id, (unsigned long long)e->due);
+    if (g_gcrt_nested_trace_on && s_interruptible_depth > 0) {
+        s_nt_events++;
+        s_nt_events_total++;
+        const int d = s_guest_call_depth;
+        gcrt_nested_trace("deliver %s %u n%u due %llu late %llu at %08X outer %08X inner %08X thread %08X",
+                          decrementer ? "alarm" : "irq", e->interrupt, e->id, (unsigned long long)e->due,
+                          (unsigned long long)(g->ticks - e->due), pc, d >= 1 ? s_nt_stack[0] : 0u,
+                          d >= 1 && d <= NESTED_TRACE_STACK ? s_nt_stack[d - 1] : 0u, mem_read32(c, 0x800000E4u));
+    }
     GCRT_TRACE(GCRT_TRACE_NIRQ, "native interrupt %u delivered (#%u): pc=%08X, context %08X, delay %llu ticks",
                e->interrupt, e->id, pc, context, (unsigned long long)(g->ticks - e->due));
 
@@ -634,6 +730,7 @@ static void irq_hook(GcrtCpu* g) {
 
 void gcrt_nirq_init(GcrtCpu* g) {
     timeline_open(g);
+    nested_trace_open(g);
     if (s_initialized)
         return;
     static const char* const names[GCRT_OSFN_COUNT] = {
@@ -667,6 +764,19 @@ void gcrt_nirq_report(FILE* out) {
                  "switches %llu\n",
             s_event_count, (unsigned long long)s_guest_calls, (unsigned long long)s_guest_call_failures,
             (unsigned long long)s_deferred_reschedules, (unsigned long long)s_deferred_switches);
+    if (g_gcrt_nested_trace_on) {
+        fprintf(out, "nested switch trace: %llu outermost calls of decompiled code into guest code, %llu with an event "
+                     "delivered (%llu events), %llu with a refused switch, %llu with a refused switch that would have "
+                     "been made\n",
+                (unsigned long long)s_nt_calls, (unsigned long long)s_nt_calls_event,
+                (unsigned long long)s_nt_events_total, (unsigned long long)s_nt_calls_refusal,
+                (unsigned long long)s_nt_calls_would);
+        gcrt_nested_trace("summary calls %llu event %llu events %llu refusal %llu would %llu",
+                          (unsigned long long)s_nt_calls, (unsigned long long)s_nt_calls_event,
+                          (unsigned long long)s_nt_events_total, (unsigned long long)s_nt_calls_refusal,
+                          (unsigned long long)s_nt_calls_would);
+        fflush(s_nested_trace);
+    }
 }
 
 /* ---------------------------------------------------------------------------------------------
