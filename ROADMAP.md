@@ -191,7 +191,10 @@ a batch.
   and the bytes written, keeping the original's results. It also records which basic blocks of the recompiled
   original ran, and runs hand-written synthetic cases (`games/chibi-robo/decomp/oracle_cases/`, invented values) to
   reach branches the scenarios do not. A function is **verified** when, in every version, it showed no difference on
-  every compared call and synthetic case, every basic block of the original reachable from its entry was exercised,
+  every compared call and synthetic case, every basic block of the original reachable from its entry was exercised
+  (a block reached only by falling through after a call to a function that never returns, such as a failed
+  assertion, counts as unreachable: the oracle ends a case at that call, so no run reaches it; it is not required,
+  the report counts these blocks per function, and a run that reached one would be refused),
   and enough distinct real starting states were seen (and every call was compared). This is basic-block coverage (not
   edge or path coverage), not a proof on states that were never compared. Results from a run that did not finish,
   from a failing bench run, from other sources than the current ones, or from an oracle whose settings are not the
