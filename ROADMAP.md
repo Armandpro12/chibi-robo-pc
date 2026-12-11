@@ -315,7 +315,7 @@ a batch.
   call prefixes, about 20 million calls each for three of them, US and PAL), but stay disabled: in 3 of 14 oracle
   runs a thread switch became due while `HSD_StateSetNumTexGens` was calling the GX library, and the game stops
   there by design (the switch cannot be made inside a host call). Frequent calls from decompiled code into guest code
-  need a different thread model before they can be enabled; the choice is open.
+  need a different thread model before they can be enabled. Until then (decision of 2026-12-11, issue #69: measure, then fibers), only functions that run no guest code are enabled. Part two: four conversions of tev.c (`HSD_Channel2Num`, `HSD_TevStage2Index`, `HSD_TevStage2Num`, `HSD_TexCoordID2Num`) match their originals in the oracle (no difference, US and PAL) but are not promoted yet: the block after their failed-assertion call can never be compared, and the promotion rule still asks for it (tool fix pending). `HSD_StateRegisterTexGen` and `HSD_StateAssignTev` stay disabled: the oracle runs their originals' callees nested, which the same thread issue can stop.
 - **False "block without progress" stop**: that charge left the chassis's stuck-block check blind. A block entered at
   the return address of a call, which loops back to the same call inside its recompiled range, ends in the compiled
   hook of the decompiled function: same `pc` as on entry, and a `downcount` of 0 because the gateway has charged the
