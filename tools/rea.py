@@ -39,8 +39,9 @@ the symbol map, r13/r2 and the Gekko language, so it is kept. Hence:
     installation's Ghidra/Extensions/<name>); `run` and `mcp` refuse otherwise. GameCubeHardwareVolatile
     (tools/ghidra/extensions/, installed by tools/bootstrap.py --only ghidra_gc_hw) makes the hardware registers
     volatile: Ghidra's ELF loader never marks a block volatile, and without it the decompiler drops back-to-back
-    writes to the write-gather pipe and the reads of hardware polling loops (issue 71). Control run:
-    `--env "REA_GHIDRA_DISABLED_ANALYZERS=GameCube Hardware Registers (volatile)"`;
+    writes to the write-gather pipe and the reads of hardware polling loops (issue 71). Control run (`--env` goes
+    before the game name): `--env "REA_GHIDRA_DISABLED_ANALYZERS=GameCube Hardware Registers Volatile"` (REA only
+    accepts letters, digits, spaces, periods, underscores and hyphens in analyzer names);
   - `[rea] disabled_analyzers` of game.toml (a list of Ghidra analyzer names) is passed as
     REA_GHIDRA_DISABLED_ANALYZERS, to shorten the import; `--env REA_GHIDRA_DISABLED_ANALYZERS=` runs them all.
 

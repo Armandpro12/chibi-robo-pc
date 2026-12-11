@@ -33,7 +33,7 @@ import ghidra.util.task.TaskMonitor;
 
 public class GameCubeHardwareVolatileAnalyzer extends AbstractAnalyzer {
 
-	static final String NAME = "GameCube Hardware Registers (volatile)";
+	static final String NAME = "GameCube Hardware Registers Volatile";
 	static final String LANGUAGE = "PowerPC:BE:32:Gekko_Broadway";
 
 	/** Name, start, size, description: the hardware register blocks of the GameCube loader extension. */
