@@ -1,0 +1,51 @@
+# Byte-matching check of decompiled units with the original compiler (tools/mwcc_match.py), local only.
+# Human decision of 2026-12-13 (matching pilot P1): CodeWarrior is used locally only, never in CI or in the
+# repository; the copy already on disk is used as is. No game data here: paths, compiler options, unit bounds and
+# function addresses only.
+#
+# Paths are relative to the repository root. The compilers and dtk are not in Git (external/ is ignored); the
+# environment variables GC_MWCC_COMPILERS and GC_DTK override them.
+
+[toolchain]
+# Copy downloaded on 2026-10-21 by cbr_decomp's build (decisions.md, 2026-12-13): GC/<version>/mwcceppc.exe.
+compilers = "external/cbr_decomp.off/decomp_dtk_main/build/compilers"
+# decomp-toolkit 0.6.2, same copy: splits the reference objects out of the user's DOL.
+dtk = "external/cbr_decomp.off/decomp_dtk_main/build/tools/dtk.exe"
+# Output folder (ignored by Git): split reference objects, compiled objects, reports.
+out = "build/matching"
+
+[versions.GGTE01]
+dol = "generated/chibi-robo/GGTE01/disc/sys/main.dol"
+# dtk symbols of the whole DOL: cbr_decomp's configuration (CC0 1.0, https://github.com/eavpsp/cbr_decomp,
+# folder decomp_dtk_main/config/GGTE01). The unit functions below are renamed in the copy given to dtk.
+symbols = "external/cbr_decomp.off/decomp_dtk_main/config/GGTE01/symbols.txt"
+version_number = 0
+
+[versions.GGTP01]
+dol = "generated/chibi-robo/GGTP01/disc/sys/main.dol"
+# No dtk configuration exists for this version: dtk analyses the DOL itself, with the unit functions given.
+symbols = ""
+version_number = 1
+
+# Compiler options. "base" and "runtime" are the flag lists of cbr_decomp's configure.py (cflags_base,
+# cflags_runtime; dtk-template, CC0 1.0), without its include paths and -DVERSION (added by the tool).
+[flags]
+base = ["-nodefaults", "-proc gekko", "-align powerpc", "-enum int", "-fp hardware", "-Cpp_exceptions off",
+        "-use_lmw_stmw on", "-O4,p", "-inline auto", "-pragma \"cats off\"", "-pragma \"warn_notinlined off\"",
+        "-maxerrors 1", "-nosyspath", "-RTTI on", "-char signed", "-fp_contract on", "-str reuse", "-multibyte",
+        "-DNDEBUG=1"]
+runtime = ["-use_lmw_stmw on", "-str reuse,pool,readonly", "-gccinc", "-common off", "-inline auto"]
+
+[[unit]]
+name = "sysdolphin/baselib/tev.c"
+# Relative to the repository root. Include folders: the source's own folder and the decomp include folder.
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/tev.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# .text bounds [start, end) in each version: from HSD_RenderInitAllocData to the first function of mobj.c
+# (HSD_MObjSetCurrent), the same 0xD20 bytes in both versions (GGTE01-to-GGTP01.tsv).
+text = { GGTE01 = [0x801B8134, 0x801B8E54], GGTP01 = [0x801BAA30, 0x801BB750] }
+# Function symbol of the source -> [GGTE01 address, GGTP01 address]. Names: cbr_decomp's tev.c (CC0 1.0) and
+# doldecomp/melee (names only). Five of them are [hypothesis] on the identity (notes/decomp.md).
+functions = { HSD_RenderInitAllocData = [0x801B8134, 0x801BAA30], HSD_SetupChannel = [0x801B8190, 0x801BAA8C], HSD_StateDisableChannelLighting = [0x801B8534, 0x801BAE30], HSD_StateSetNumChans = [0x801B862C, 0x801BAF28], HSD_SetupChannelAll = [0x801B866C, 0x801BAF68], HSD_StateRegisterTexGen = [0x801B86E8, 0x801BAFE4], HSD_StateSetNumTexGens = [0x801B8718, 0x801BB014], HSD_StateInitTev = [0x801B8748, 0x801BB044], HSD_StateGetNumTevStages = [0x801B8754, 0x801BB050], HSD_StateAssignTev = [0x801B875C, 0x801BB058], HSD_StateSetNumTevStages = [0x801B8788, 0x801BB084], HSD_SetupTevStage = [0x801B87B8, 0x801BB0B4], HSD_SetupTevStageAll = [0x801B88B0, 0x801BB1AC], HSD_Channel2Num = [0x801B89EC, 0x801BB2E8], HSD_TevStage2Index = [0x801B8A9C, 0x801BB398], HSD_TevStage2Num = [0x801B8B6C, 0x801BB468], HSD_SetTevRegAll = [0x801B8C3C, 0x801BB538], HSD_TexCoordID2Num = [0x801B8CFC, 0x801BB5F8], HSD_StateInvalidateColorChannel = [0x801B8DC4, 0x801BB6C0], HSD_StateInvalidateTevStage = [0x801B8E1C, 0x801BB718], HSD_StateInvalidateTevRegister = [0x801B8E28, 0x801BB724], HSD_StateInvalidateTexCoordGen = [0x801B8E48, 0x801BB744] }
