@@ -37,6 +37,8 @@ typedef double f64;
 #define GC_PATH_SWITCH(value, replay) (value)
 /* switch lowered to a bound check and a jump table of `count` entries. */
 #define GC_PATH_JUMP_TABLE(value, count) (value)
+/* Call of another decompiled function where the original makes a call (not where it inlines the callee). */
+#define GC_CALL(function) function
 
 #ifndef NULL
 #define NULL 0
@@ -67,6 +69,8 @@ using f64 = double;
 /* `replay(value)` marks every branch the original takes to reach the case of `value`, and returns `value`. */
 #define GC_PATH_SWITCH(value, replay) replay(value)
 #define GC_PATH_JUMP_TABLE(value, count) ::gcsrc::bounded_jump_table((value), (count))
+/* Through the ABI gateway (gc::abi::call), as the oracle expects a call the original makes: counted, with its cost. */
+#define GC_CALL(function) ::gcsrc::decompiled_call<&function>{}
 
 namespace gcsrc {
 /* The original's unsigned bound check (taken when `value` is past the last entry), then its jump table. */
@@ -75,6 +79,10 @@ inline u32 bounded_jump_table(u32 value, u32 count) noexcept {
         return value;
     return ::gc::path::jump_table(value, count);
 }
+
+template <auto Function> struct decompiled_call {
+    template <class... A> auto operator()(A... args) const { return ::gc::abi::call<Function>(args...); }
+};
 } // namespace gcsrc
 
 #endif

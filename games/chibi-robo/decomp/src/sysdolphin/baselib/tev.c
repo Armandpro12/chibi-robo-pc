@@ -199,10 +199,10 @@ void HSD_SetupChannelAll(PTR(HSD_Chan) chan)
 {
     s32 count = 0;
     while (GC_FALLS_THROUGH(chan != NULL)) {
-        s32 channel_count = HSD_Channel2Num(chan->chan);
+        s32 channel_count = GC_CALL(HSD_Channel2Num)(chan->chan);
         if (GC_FALLS_THROUGH(channel_count > count))
             count = channel_count;
-        HSD_SetupChannel(chan);
+        GC_CALL(HSD_SetupChannel)(chan);
         chan = chan->next;
     }
     HSD_StateSetNumChans((u8)count);
@@ -212,7 +212,7 @@ void HSD_SetupChannelAll(PTR(HSD_Chan) chan)
  * coordinates up to it. */
 void HSD_StateRegisterTexGen(s32 coord)
 {
-    s32 count = HSD_TexCoordID2Num(coord);
+    s32 count = GC_CALL(HSD_TexCoordID2Num)(coord);
     if (GC_FALLS_THROUGH(count > num_tex_gens))
         num_tex_gens = count;
 }
@@ -239,7 +239,7 @@ s32 HSD_StateGetNumTevStages(void)
 /* Assigns the next TEV stage: counts it and returns its stage identifier. */
 u32 HSD_StateAssignTev(void)
 {
-    return HSD_TevStage2Index(current_tev++);
+    return GC_CALL(HSD_TevStage2Index)(current_tev++);
 }
 
 /* Gives the GX library the number of TEV stages assigned, then counts again from zero. */
@@ -278,7 +278,7 @@ void HSD_SetupTevStageAll(PTR(HSD_TevDesc) desc)
 {
     s32 count = 0;
     while (GC_FALLS_THROUGH(desc != NULL)) {
-        s32 stage_count = HSD_TevStage2Num(desc->stage);
+        s32 stage_count = GC_CALL(HSD_TevStage2Num)(desc->stage);
         if (GC_FALLS_THROUGH(stage_count > count))
             count = stage_count;
         HSD_SetupTevStage(desc);
