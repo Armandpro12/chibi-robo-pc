@@ -644,12 +644,16 @@ template <class T> ptr<T> frame_argument(guest_frame& frame, T* object) {
     u32 address = 0;
     if (::gc::detail::guest_of(object, ::gc::detail::object_size<T>(), &address))
         return ptr_from_guest_address<T>(address);
-    static_assert(sizeof(T) % 4 == 0 && sizeof(T) <= guest_frame::max_slot_size,
-                  "gc_abi: a host object given to guest code is copied by words into a slot of at most 0x40 bytes");
-    void* out = nullptr;
-    if constexpr (!std::is_const_v<T>)
-        out = object;
-    return ptr_from_guest_address<T>(frame.place(object, sizeof(T), out));
+    // A host object goes into a slot, copied by words: at most 0x40 bytes, a multiple of 4 (any other type passed by
+    // a host pointer must designate guest memory, as before the frame: a fault otherwise).
+    if constexpr (sizeof(T) % 4 == 0 && sizeof(T) <= guest_frame::max_slot_size) {
+        void* out = nullptr;
+        if constexpr (!std::is_const_v<T>)
+            out = object;
+        return ptr_from_guest_address<T>(frame.place(object, sizeof(T), out));
+    } else {
+        return address_of(*object);
+    }
 }
 template <class T>
     requires detail::is_aggregate_argument_v<T>
