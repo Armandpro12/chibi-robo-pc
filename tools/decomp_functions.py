@@ -1385,13 +1385,95 @@ def _site_load(prog, site: int, window: int = 8) -> tuple[int, int] | None:
     return None
 
 
+_NOT_CODE = re.compile(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"", re.S)
+VIRTUAL_DECL_RE = re.compile(r"\bGC_VIRTUAL\s*\(\s*(\w+)\s*,\s*(\d+)\s*\)")
+VIRTUAL_CALL_RE = re.compile(r"\bGC_VIRTUAL_CALL\s*\(\s*([A-Za-z_]\w*)\s*,\s*(\w+)\s*\)")
+EXPORT_RE = re.compile(r"\bGC_DECOMP_EXPORT\s*\(\s*(\w+)\s*,\s*([^,]+),")
+
+
+def _closing(text: str, start: int, opening: str, closing: str) -> int:
+    """Index just past the bracket that closes the one at `start` (len(text) when it is not closed)."""
+    depth = 0
+    for i in range(start, len(text)):
+        depth += (text[i] == opening) - (text[i] == closing)
+        if depth == 0:
+            return i + 1
+    return len(text)
+
+
+class VirtualSources:
+    """What the decompiled source says of a virtual call site (P2 follow-up of the guardian, lot 3 M0): the static
+    type of the object of every GC_VIRTUAL_CALL of a given slot in the function that holds the site. Read from
+    games/<game>/decomp/src with comments and string literals blanked. The function is the row of the functions table
+    whose range holds the site; its source is the definition named by its GC_DECOMP_EXPORT (a member function through
+    method_entry<&Class::Method>, or a free function); the slot of a method name is its GC_VIRTUAL(name, slot); the
+    static type of `this` is the class of the member function, of another object its declaration `Type* name`,
+    `PTR(Type) name` or `ptr<Type> name` in the function or its file. [hypothesis: one declaration per name in a file;
+    a name declared twice with two types refuses, as an ambiguous site does.]"""
+
+    def __init__(self, game_cfg: dict):
+        src = game_cfg["_dir"] / "decomp" / "src"
+        self.files = {p: _NOT_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), p.read_text(encoding="utf-8"))
+                      for p in files_below(src) if p.suffix in (".c", ".cpp", ".h")} if src.is_dir() else {}
+        self.rows = [f for f in read_table(game_cfg) if f.module == "dol"]
+        self.slots: dict[str, set[int]] = {}
+        self.exports: dict[str, str] = {}
+        for text in self.files.values():
+            for name, slot in VIRTUAL_DECL_RE.findall(text):
+                self.slots.setdefault(name, set()).add(int(slot))
+            for name, expr in EXPORT_RE.findall(text):
+                self.exports[name] = expr.strip()
+
+    def classes(self, version: str, site: int, slot: int) -> tuple[set[str], str]:
+        """(static types of the objects of the calls of `slot`, where) or (empty set, why none could be read)."""
+        holder = [f for f in self.rows if f.addresses.get(version) is not None
+                  and f.addresses[version] <= site < f.addresses[version] + f.size]
+        if len(holder) != 1:
+            return set(), f"{len(holder)} rows of the functions table hold the site (one expected)"
+        name = holder[0].name
+        expr = self.exports.get(name)
+        if expr is None:
+            return set(), f"{name}: no GC_DECOMP_EXPORT"
+        m = re.search(r"method_entry<\s*&\s*(?:\w+::)*?(\w+)::(\w+)\s*>", expr)
+        owner, func = (m.group(1), m.group(2)) if m else (None, expr.split("::")[-1])
+        head = re.compile((rf"\b{owner}::" if owner else r"(?<![\w:])") + rf"{func}\s*\(")
+        found = []
+        for path, text in self.files.items():
+            for h in head.finditer(text):
+                close = _closing(text, h.end() - 1, "(", ")")
+                brace = re.match(r"\s*(?:const\s*)?\{", text[close:])
+                if brace:
+                    body_start = close + brace.end() - 1
+                    found.append((path, text, text[h.end():close] + text[body_start:_closing(text, body_start, "{", "}")]))
+        if len(found) != 1:
+            return set(), f"{name}: {len(found)} definitions of {owner + '::' if owner else ''}{func} (one expected)"
+        path, text, body = found[0]
+        where = f"{name} ({path.name}, {owner + '::' if owner else ''}{func})"
+        types = set()
+        for obj, method in VIRTUAL_CALL_RE.findall(body):
+            if slot not in self.slots.get(method, ()):
+                continue
+            if obj == "this":
+                types.add(owner or "?this outside a member function")
+                continue
+            decl = {d for scope in (body, text) for d in re.findall(
+                rf"(?:\b(\w+)\s*\*\s*|\b(?:PTR|ptr)\s*[(<]\s*(\w+)\s*[)>]\s*){obj}\b(?!\s*\()", scope)}
+            names = {a or b for a, b in decl}
+            types.add(names.pop() if len(names) == 1 else f"?{obj} declared as {sorted(names) or 'nothing found'}")
+        if not types:
+            return set(), f"{where}: no GC_VIRTUAL_CALL of a method of slot {slot}"
+        return types, where
+
+
 def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[dict]) -> dict[int, tuple[int, ...]]:
     """{site: targets} of the indirect calls of [decomp] indirect_calls for `version`, each proven from the program
     (DOL and RELs, tools/gcimage.py) or refused with its reason (SystemExit), never taken on trust:
     - `virtual`: the site loads slot k of a vtable (`_site_load`, D = 8 + 4k: word 0 is the type descriptor, word 1
       the `this` offset); the targets are slot k of every vtable of `class` and of the classes whose base list holds
       it (tools/rtti_scan.py). Refused: the code is not that sequence, the class is unknown, a vtable has no slot k, or
-      a target is outside the DOL (the RELs are placed by tools/gcimage.py, not by this build's layout).
+      a target is outside the DOL (the RELs are placed by tools/gcimage.py, not by this build's layout). Refused too
+      when `class` is not the static type of the object of the calls of slot k in the decompiled source of the
+      function holding the site (VirtualSources): a class too narrow would leave targets out.
     - `unset`: the site loads a pointer from a global G relative to r13/r2; every instruction of the program that forms
       G is a `lwz` (no store, no address taken: gcimage.code_references), and G's initial word is 0. Then the pointer
       is always null and the call never runs. [hypothesis: an address built another way (ori, a computed offset) is
@@ -1405,6 +1487,7 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
     prog = gcimage.Program.load(dol, [m["path"] for m in layout], int(str(rel_base), 0))
     sda = rtti_scan.sda_bases(prog)
     scan = None
+    sources = None
     refs: dict[int, list[int]] | None = None
     out: dict[int, tuple[int, ...]] = {}
     errors = []
@@ -1423,6 +1506,13 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
                 errors.append(f"{where}: class {row['class']} not found, or displacement {d} is not a vtable slot")
                 continue
             slot = (d - 8) // 4
+            if sources is None:
+                sources = VirtualSources(game_cfg)
+            types, said = sources.classes(version, site, slot)
+            if types != {row["class"]}:
+                errors.append(f"{where}: class {row['class']}, but the source gives "
+                              f"{sorted(types) or 'nothing'} for slot {slot}: {said}")
+                continue
             family = [n for n, c in scan.classes.items() if n == row["class"] or row["class"] in c["bases"]]
             vtables = [a for n in family for a in scan.classes[n]["vtables"]]
             short = [f"{a:08X}" for a in vtables if len(scan.vtables[a]["slots"]) <= slot]
