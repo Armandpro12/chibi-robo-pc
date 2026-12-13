@@ -124,6 +124,10 @@ and string literals left out, and in the names of the table, and (2) among the f
 from the symbol maps (<ID>.map, <ID>-rel.tsv) and the dtk names (also with the dtk filter of tools/symbols.py).
 Read-only: the script writes nothing.
 
+Twins: the verified functions that have the same machine code as another function of the scope (tools/decomp_twins.py,
+levels N1c and N1) are counted again apart, per version and module (JSON key "twins"): they count as decompiled, but
+were written once. Needs the extracted discs under --root; a version without one says so instead of a figure.
+
 Routes (--routes): what to aim for so that a scenario reaches a function no run reached. The tool says what to aim for,
 not how to get there: the real cost stays the scenario. Static call graph of tools/decomp_graph.py, in each version from
 that version's own code, with the REL relocations applied.
@@ -869,6 +873,33 @@ def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict
     return res
 
 
+def twins_summary(cfg: dict, fns: list[Fn] | None, versions: list[str], modules: set[str] | None) -> dict:
+    """Verified functions that have a twin (same machine code as another function of the scope, tools/decomp_twins.py):
+    still counted as decompiled above, but written once. Per version and module, at the levels N1c (strict) and N1."""
+    import decomp_twins as dtw  # noqa: E402
+    res = {"tool": "tools/decomp_twins.py", "levels": ["N1c", "N1"], "versions": {}}
+    work = [f for f in fns or [] if f.category not in cfg["excluded"] and f.category != "rel-excluded"]
+    for vid in versions:
+        done = [f for f in work if vid in f.done and (not modules or f.module in modules)]
+        if not done:
+            continue
+        try:
+            groups, _missing = dtw.version_groups(cfg, fns, vid, version_sizes(cfg, vid))
+        except FileNotFoundError as e:
+            res["versions"][vid] = {"error": str(e)}
+            continue
+        members = dtw.twin_members(groups)
+        per = {}
+        for f in done:
+            m = per.setdefault(f.module, {"verified": 0, "N1c": 0, "N1": 0})
+            m["verified"] += 1
+            for lv in ("N1c", "N1"):
+                m[lv] += (f.module, f.ref) in members[lv]
+        res["versions"][vid] = {"modules": per, "total": {k: sum(m[k] for m in per.values())
+                                                          for k in ("verified", "N1c", "N1")}}
+    return res
+
+
 def print_text(out: dict, want_list: bool) -> None:
     print(f"Decompilation progress: {out['game']} (reference {out['reference']}; bytes = sizes of the "
           f"{out['reference']} functions)")
@@ -907,6 +938,18 @@ def print_text(out: dict, want_list: bool) -> None:
         print(f"\nMatched with the original compiler ({mc['path']}; counted apart, not as decompiled):")
         for vid, v in sorted(mc["versions"].items()):
             print(f"  {vid}: {v['matched']} of {v['rows']} functions checked, {v['matched_bytes']} B")
+    tw = out.get("twins", {}).get("versions", {})
+    if tw:
+        print("\nVerified functions that are twins of another function (tools/decomp_twins.py; counted above, "
+              "but written once):")
+        for vid, v in tw.items():
+            if "error" in v:
+                print(f"  {vid}: not measured ({v['error']})")
+                continue
+            tot = v["total"]
+            print(f"  {vid}: N1c (strict) {tot['N1c']} of {tot['verified']}, N1 {tot['N1']} of {tot['verified']}; "
+                  + ", ".join(f"{m} {s['N1c']}/{s['N1']}/{s['verified']}" for m, s in v["modules"].items())
+                  + " (N1c/N1/verified)")
     c = out["auto_names"]["decomp_dir"]
     print(f"\nAutomatic names in {c['path']}" + ("" if c["present"] else " (folder missing)") + f": {c['count']}"
           + (" (" + ", ".join(f"{k} {n}" for k, n in c["by_kind"].items()) + ")" if c["by_kind"] else ""))
@@ -1467,6 +1510,7 @@ def main() -> int:
     table = apply_table(cfg, fns, rows, warnings) if rows is not None else None
     code = scan_code(cfg, table["names"] if table else [])
     out = report(cfg, fns, versions, modules, ns.list, table, code, warnings)
+    out["twins"] = twins_summary(cfg, fns, versions, modules)
     if ns.routes or ns.closure:
         if fns is None:
             print("error: --routes and --closure need the function inventory (see the warnings)", file=sys.stderr)
