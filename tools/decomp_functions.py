@@ -1227,7 +1227,8 @@ def _local_scan(ranges: list[tuple[int, bytes]], entry: int, rel_bases: set[int]
 
 def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: dict[int, str],
                     switching: set[str], rel_bases: set[int] | None = None, tables: ProvenTables | None = None,
-                    observed: dict[int, set[int]] | None = None) -> dict[int, dict]:
+                    observed: dict[int, set[int]] | None = None,
+                    declared: dict[int, tuple[int, ...]] | None = None) -> dict[int, dict]:
     """For each entry, the static closure of its calls (issue #65). "No callee that waits" is true or unknown, never
     assumed: `closure` is "complete" when every transitive call is known, "partial(n)" with n the distinct places
     where it is not ("sites": indirect calls and bctr without a proven table, plus addresses that are not readable
@@ -1246,9 +1247,12 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
     run a guest callback before they return. A decompiled function is followed through its original (functional
     decompilation: the same calls). `tables`: bctr whose table is proven are followed, without it they stay unknown.
     `observed`: {site: targets seen at run time}, followed too, but what was seen is not all that can happen: the site
-    stays unknown and the function partial, and a path through one is reported as such (`observed_path`)."""
+    stays unknown and the function partial, and a path through one is reported as such (`observed_path`).
+    `declared`: {site: targets} proven by indirect_call_targets: followed like direct calls, the site is known
+    ("declared": the declared sites met)."""
     rel_bases = rel_bases or set()
     observed = observed or {}
+    declared = declared or {}
     followed = ("decomp", "game", "oracle-block", "oracle-call", "extra")
     natives = frozenset(a for a, name in hooks.items() if name not in followed)
     cache: dict[int, LocalScan] = {}
@@ -1263,6 +1267,7 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
         unresolved: dict[int, None] = {}
         table_sites: dict[int, None] = {}
         seen_at: dict[int, list[int]] = {}
+        declared_sites: dict[int, None] = {}
         while queue:
             f = queue.pop(0)
             if f != entry and f in natives:
@@ -1272,7 +1277,14 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
             if f not in cache:
                 cache[f] = _local_scan(ranges, f, rel_bases, natives, tables)
             scan = cache[f]
-            indirect.update(dict.fromkeys(scan.indirect))
+            for site in scan.indirect:
+                if site in declared:
+                    declared_sites[site] = None
+                    for c in declared[site]:
+                        if c not in parent:
+                            parent[c] = f
+                            queue.append(c)
+            indirect.update(dict.fromkeys(x for x in scan.indirect if x not in declared))
             other.update(dict.fromkeys(scan.outside))
             unresolved.update(dict.fromkeys(scan.unresolved))
             table_sites.update(dict.fromkeys(scan.tables))
@@ -1280,7 +1292,7 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
                 if c not in parent:
                     parent[c] = f
                     queue.append(c)
-            for site in scan.indirect:
+            for site in (x for x in scan.indirect if x not in declared):
                 seen_at[site] = sorted(observed.get(site, ()))
                 for c in seen_at[site]:
                     if c not in parent:
@@ -1303,7 +1315,141 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
         out[entry] = {"path": path, "closure": f"partial({unknown})" if unknown else "complete",
                       "indirect": len(indirect), "sites": sites, "unresolved": list(unresolved),
                       "tables": len(table_sites), "observed": {s: t for s, t in seen_at.items() if t},
-                      "observed_path": observed_path}
+                      "observed_path": observed_path, "declared": sorted(declared_sites)}
+    return out
+
+
+INDIRECT_KINDS = ("virtual", "unset")
+
+
+def read_indirect_calls(game_cfg: dict) -> list[dict]:
+    """Rows of [decomp] indirect_calls (relative to games/<game>/; missing key or file = no row): one indirect call
+    site whose targets are declared, its address in each version ([decomp.columns]), `kind` and `class`. Columns:
+    name, the address columns, kind, class, reason. Kinds: `virtual` (a virtual call on an object whose static type is
+    `class`: the targets are the slot read at the site in the vtables of that class and of every class derived from
+    it, tools/rtti_scan.py); `unset` (class "-": a call through a function pointer read from a global that no code
+    stores to, so the call never happens: no target)."""
+    rel = game_cfg.get("decomp", {}).get("indirect_calls")
+    path = game_cfg["_dir"] / rel if rel else None
+    if path is None or not path.exists():
+        return []
+    _, columns = config(game_cfg)
+    header, out, errors = None, [], []
+    for n, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        cells = raw.split("\t")
+        if header is None:
+            header = cells
+            missing = [c for c in ["name", *columns.values(), "kind", "class", "reason"] if c not in header]
+            if missing:
+                raise SystemExit(f"{path}:{n}: missing columns {missing} (header: {header})")
+            continue
+        row = dict(zip(header, cells))
+        if len(cells) != len(header):
+            errors.append(f"{path}:{n}: {len(cells)} cells, {len(header)} columns")
+        elif row["kind"] not in INDIRECT_KINDS:
+            errors.append(f"{path}:{n}: kind {row['kind']!r}, expected one of {INDIRECT_KINDS}")
+        elif (row["class"] == "-") != (row["kind"] == "unset"):
+            errors.append(f"{path}:{n}: class {row['class']!r}: a class for `virtual`, '-' for `unset`")
+        else:
+            try:
+                row["sites"] = {v: int(row[c], 16) for v, c in columns.items()}
+            except ValueError:
+                errors.append(f"{path}:{n}: an address is not hexadecimal")
+                continue
+            out.append(row)
+    if errors:
+        raise SystemExit("indirect calls table:\n  " + "\n  ".join(errors))
+    return out
+
+
+def _site_load(prog, site: int, window: int = 8) -> tuple[int, int] | None:
+    """(base register, displacement) of the `lwz r12,D(rB)` that feeds `mtctr r12; bctrl` at `site`, the sequence the
+    original compiler emits for a call through a pointer it has just loaded; None for any other code. The load is
+    searched at most `window` instructions back; no instruction in between may name r12 in a register field or be a
+    branch (conservative: one that only reads r12 refuses too). [hypothesis: no branch lands between the load and the
+    call; the compiler's sequence is one basic block]."""
+    move, call = prog.word(site - 4), prog.word(site)
+    if move != 0x7D8903A6 or call != 0x4E800421:                                    # mtctr r12, bctrl
+        return None
+    for at in range(site - 8, site - 8 - 4 * window, -4):
+        w = prog.word(at)
+        if w is None or w >> 26 in (16, 18, 19):
+            return None
+        if w >> 26 == 32 and (w >> 21) & 31 == 12:                                   # lwz r12, D(rB)
+            d = w & 0xFFFF
+            return (w >> 16) & 31, d - 0x10000 if d & 0x8000 else d
+        if 12 in ((w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31):
+            return None
+    return None
+
+
+def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[dict]) -> dict[int, tuple[int, ...]]:
+    """{site: targets} of the indirect calls of [decomp] indirect_calls for `version`, each proven from the program
+    (DOL and RELs, tools/gcimage.py) or refused with its reason (SystemExit), never taken on trust:
+    - `virtual`: the site loads slot k of a vtable (`_site_load`, D = 8 + 4k: word 0 is the type descriptor, word 1
+      the `this` offset); the targets are slot k of every vtable of `class` and of the classes whose base list holds
+      it (tools/rtti_scan.py). Refused: the code is not that sequence, the class is unknown, a vtable has no slot k, or
+      a target is outside the DOL (the RELs are placed by tools/gcimage.py, not by this build's layout).
+    - `unset`: the site loads a pointer from a global G relative to r13/r2; every instruction of the program that forms
+      G is a `lwz` (no store, no address taken: gcimage.code_references), and G's initial word is 0. Then the pointer
+      is always null and the call never runs. [hypothesis: an address built another way (ori, a computed offset) is
+      not seen by code_references]."""
+    rows = read_indirect_calls(game_cfg)
+    if not rows:
+        return {}
+    import gcimage  # noqa: E402
+    import rtti_scan  # noqa: E402
+    rel_base = game_cfg.get("recomp", {}).get("rel_base", gcimage.DEFAULT_REL_BASE)
+    prog = gcimage.Program.load(dol, [m["path"] for m in layout], int(str(rel_base), 0))
+    sda = rtti_scan.sda_bases(prog)
+    scan = None
+    refs: dict[int, list[int]] | None = None
+    out: dict[int, tuple[int, ...]] = {}
+    errors = []
+    for row in rows:
+        site = row["sites"][version]
+        where = f"{row['name']} at {site:08X} ({row['kind']})"
+        load = _site_load(prog, site)
+        if load is None:
+            errors.append(f"{where}: not `lwz r12,D(rB); mtctr r12; bctrl`")
+            continue
+        base, d = load
+        if row["kind"] == "virtual":
+            if scan is None:
+                scan = rtti_scan.Scan(prog, sda)
+            if row["class"] not in scan.classes or d < 8 or d % 4:
+                errors.append(f"{where}: class {row['class']} not found, or displacement {d} is not a vtable slot")
+                continue
+            slot = (d - 8) // 4
+            family = [n for n, c in scan.classes.items() if n == row["class"] or row["class"] in c["bases"]]
+            vtables = [a for n in family for a in scan.classes[n]["vtables"]]
+            short = [f"{a:08X}" for a in vtables if len(scan.vtables[a]["slots"]) <= slot]
+            targets = {scan.vtables[a]["slots"][slot] for a in vtables if len(scan.vtables[a]["slots"]) > slot}
+            outside = [t for t in targets if not t or prog.seg(t) is None or prog.seg(t).module != 0]
+            if not vtables or short or outside:
+                errors.append(f"{where}: slot {slot} of {', '.join(family)}: vtables {len(vtables)}, without the slot "
+                              f"{short}, targets outside the DOL or pure {[f'{t:08X}' for t in outside]}")
+                continue
+            out[site] = tuple(sorted(targets))
+        else:
+            if base not in sda:
+                errors.append(f"{where}: r{base} is not a small-data base register")
+                continue
+            if refs is None:
+                refs = {}
+                gcimage.code_references(prog, sda, sites=refs)
+            g = (sda[base] + d) & 0xFFFFFFFF
+            other = [a for a in refs.get(g, []) if prog.word(a) >> 26 != 32]
+            if other or prog.word(g):
+                errors.append(f"{where}: global {g:08X} is stored to or its address taken at "
+                              f"{[f'{a:08X}' for a in other]}, or its initial word is not 0")
+                continue
+            out[site] = ()
+    if errors:
+        raise SystemExit(f"indirect calls of {version} not proven (keep the rows that reach them disabled):\n  "
+                         + "\n  ".join(errors))
     return out
 
 
