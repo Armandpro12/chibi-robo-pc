@@ -2,6 +2,36 @@
 # --record), local check only: never a merge condition (the oracle is). Read by tools/decomp_progress.py.
 # Columns: symbol, version, address, status (matched or the % of equal words), compiler, flag groups.
 symbol	version	address	status	compiler	flags
+ReadEx__12CFileArchiveFPCcUiUi	GGTE01	8019F40C	matched	GC/1.3.2	base+system
+ReadCheck__12CFileArchiveFv	GGTE01	8019F594	matched	GC/1.3.2	base+system
+ReadAsync__12CFileArchiveFPCcUiUii	GGTE01	8019F668	matched	GC/1.3.2	base+system
+ReadEx__5CFileFPCcUiUi	GGTE01	8019F6EC	matched	GC/1.3.2	base+system
+Close__5CFileFv	GGTE01	8019F804	matched	GC/1.3.2	base+system
+Read__5CFileFPCcUiUi	GGTE01	8019F878	matched	GC/1.3.2	base+system
+ReadCheck__5CFileFv	GGTE01	8019F8D8	matched	GC/1.3.2	base+system
+ReadAsync__5CFileFPCcUiUii	GGTE01	8019F91C	55.6%	GC/1.3.2	base+system
+ConvertPathToEntrynum__5CFileFPCc	GGTE01	8019FC50	matched	GC/1.3.2	base+system
+Free__6CFileAFv	GGTE01	8019FCA0	matched	GC/1.3.2	base+system
+Alloc__6CFileAFUi	GGTE01	8019FCE4	matched	GC/1.3.2	base+system
+Free__5CFileFv	GGTE01	8019FD08	matched	GC/1.3.2	base+system
+Alloc__5CFileFUi	GGTE01	8019FD4C	matched	GC/1.3.2	base+system
+ReadDoneCallback__FiP11DVDFileInfoPvi	GGTE01	8019FD78	matched	GC/1.3.2	base+system
+CloseHandle__5CFileFv	GGTE01	8019FD9C	matched	GC/1.3.2	base+system
+ReadEx__12CFileArchiveFPCcUiUi	GGTP01	801A1C84	matched	GC/1.3.2	base+system
+ReadCheck__12CFileArchiveFv	GGTP01	801A1E0C	matched	GC/1.3.2	base+system
+ReadAsync__12CFileArchiveFPCcUiUii	GGTP01	801A1EE0	matched	GC/1.3.2	base+system
+ReadEx__5CFileFPCcUiUi	GGTP01	801A1F64	matched	GC/1.3.2	base+system
+Close__5CFileFv	GGTP01	801A207C	matched	GC/1.3.2	base+system
+Read__5CFileFPCcUiUi	GGTP01	801A20F0	matched	GC/1.3.2	base+system
+ReadCheck__5CFileFv	GGTP01	801A2150	matched	GC/1.3.2	base+system
+ReadAsync__5CFileFPCcUiUii	GGTP01	801A2194	55.6%	GC/1.3.2	base+system
+ConvertPathToEntrynum__5CFileFPCc	GGTP01	801A24C8	matched	GC/1.3.2	base+system
+Free__6CFileAFv	GGTP01	801A2518	matched	GC/1.3.2	base+system
+Alloc__6CFileAFUi	GGTP01	801A255C	matched	GC/1.3.2	base+system
+Free__5CFileFv	GGTP01	801A2580	matched	GC/1.3.2	base+system
+Alloc__5CFileFUi	GGTP01	801A25C4	matched	GC/1.3.2	base+system
+ReadDoneCallback__FiP11DVDFileInfoPvi	GGTP01	801A25F0	matched	GC/1.3.2	base+system
+CloseHandle__5CFileFv	GGTP01	801A2614	matched	GC/1.3.2	base+system
 HSD_RenderInitAllocData	GGTE01	801B8134	matched	GC/1.3.2	base
 HSD_SetupChannel	GGTE01	801B8190	5.3%	GC/1.3.2	base
 HSD_StateDisableChannelLighting	GGTE01	801B8534	matched	GC/1.3.2	base

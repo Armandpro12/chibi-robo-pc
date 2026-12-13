@@ -39,6 +39,10 @@ base = ["-nodefaults", "-proc gekko", "-align powerpc", "-enum int", "-fp hardwa
         "-maxerrors 1", "-nosyspath", "-RTTI on", "-char signed", "-fp_contract on", "-str reuse", "-multibyte",
         "-DNDEBUG=1"]
 runtime = ["-use_lmw_stmw on", "-str reuse,pool,readonly", "-gccinc", "-common off", "-inline auto"]
+# The game's "system" C++ units (exception tables 80150E78-801B7988): exceptions on and read-only strings, added after
+# base (later options win). Found by the reverse agent's probes before the unit was compiled, then frozen: matching
+# pilot P2, decisions.md 2026-12-13 ("P2 : second jeu d'options figÃ©"); no other option may be tried.
+system = ["-Cpp_exceptions on", "-str reuse,readonly"]
 
 [[unit]]
 name = "sysdolphin/baselib/tev.c"
@@ -58,6 +62,26 @@ functions = { HSD_RenderInitAllocData = [0x801B8134, 0x801BAA30], HSD_SetupChann
 # [hypothesis]). A name found nowhere is unresolved: the relocation then differs.
 externals = { HSD_ObjAllocInit = [0x801D0B5C, 0x801D3458], tev_reg = [0x80259320, 0x8025FE40], prev_ch = [0x80259350, 0x8025FE70], invalid_prev_ch = [0x80259490, 0x8025FFB0], num_tex_gens = [0x8065B978, 0x80662818], prev_num_chans = [0x8065B97C, 0x8066281C], prev_mat_invalid = [0x8065B980, 0x80662820], prev_amb_invalid = [0x8065B988, 0x80662828], current_tev = [0x8065B990, 0x80662830] }
 # Where the original placed the data our object defines itself -> [GGTE01, GGTP01] (notes/passations/
-# matching-pilot-reverse.md, "Données"): .data = the two switch jump tables after prev_ch, .bss = the three
+# matching-pilot-reverse.md, "DonnÃƒÂ©es"): .data = the two switch jump tables after prev_ch, .bss = the three
 # allocation records, .sdata = the two __assert strings.
 sections = { ".data" = [0x80259410, 0x8025FF30], ".bss" = [0x8064ADC0, 0x80651C40], ".sdata" = [0x8065AE28, 0x80661CC0] }
+
+[[unit]]
+name = "game/system/cfile.cpp"
+source = "games/chibi-robo/decomp/src/game/system/cfile.cpp"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base", "system"]
+# [CFileArchive::ReadEx, first function of the CTpl unit): the same 0x9FC bytes in both versions (notes/passations/
+# matching-p2-reverse.md).
+text = { GGTE01 = [0x8019F40C, 0x8019FE08], GGTP01 = [0x801A1C84, 0x801A2680] }
+functions = { ReadEx__12CFileArchiveFPCcUiUi = [0x8019F40C, 0x801A1C84], ReadCheck__12CFileArchiveFv = [0x8019F594, 0x801A1E0C], ReadAsync__12CFileArchiveFPCcUiUii = [0x8019F668, 0x801A1EE0], ReadEx__5CFileFPCcUiUi = [0x8019F6EC, 0x801A1F64], Close__5CFileFv = [0x8019F804, 0x801A207C], Read__5CFileFPCcUiUi = [0x8019F878, 0x801A20F0], ReadCheck__5CFileFv = [0x8019F8D8, 0x801A2150], ReadAsync__5CFileFPCcUiUii = [0x8019F91C, 0x801A2194], ConvertPathToEntrynum__5CFileFPCc = [0x8019FC50, 0x801A24C8], Free__6CFileAFv = [0x8019FCA0, 0x801A2518], Alloc__6CFileAFUi = [0x8019FCE4, 0x801A255C], Free__5CFileFv = [0x8019FD08, 0x801A2580], Alloc__5CFileFUi = [0x8019FD4C, 0x801A25C4], ReadDoneCallback__FiP11DVDFileInfoPvi = [0x8019FD78, 0x801A25F0], CloseHandle__5CFileFv = [0x8019FD9C, 0x801A2614] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01]: callees named after the Dolphin SDK's
+# ARC and OS libraries and the C library [hypothesis on the identity: role read from the calls, notes/decomp.md], the
+# game's allocator and file heap [hypothesis on the names], and the three destructors the vtables point to (weak:
+# our object defines them too, the original kept another unit's copy).
+externals = { strcpy = [0x80158E9C, 0x8015B74C], OSAllocFromHeap = [0x801626A0, 0x80164F50], OSFreeToHeap = [0x8016279C, 0x8016504C], ARCInitHandle = [0x8018D0D0, 0x8018F938], ARCFastOpen = [0x8018D174, 0x8018F9DC], ARCConvertPathToEntrynum = [0x8018D1D8, 0x8018FA40], ARCGetStartOffset = [0x8018D3EC, 0x8018FC54], ARCGetLength = [0x8018D3F4, 0x8018FC5C], ARCClose = [0x8018D3FC, 0x8018FC64], HeapFreeBlock = [0x80191D00, 0x80194568], HeapAllocNamed = [0x80191E04, 0x8019466C], gFileHeap = [0x8065ABB8, 0x80661A50], __dt__5CFileFv = [0x80008D38, 0x80008D58], __dt__12CFileArchiveFv = [0x8001B844, 0x8001BB04], __dt__6CFileAFv = [0x8006FC08, 0x80071A50] }
+# Where the original placed the data our object defines itself -> [GGTE01, GGTP01] (cfile_data.tsv of the reverse
+# agent): exception tables, strings and type names, base lists and vtables, __FUNCTION__ and type descriptors, the
+# current archive (.sbss), short strings and type names (.sdata2).
+sections = { "extab" = [0x80005F10, 0x80005F10], "extabindex" = [0x80006DC4, 0x80006DC4], ".rodata" = [0x8020EE38, 0x80215540], ".data" = [0x80258708, 0x8025F228], ".sdata" = [0x8065AD70, 0x80661C08], ".sbss" = [0x8065B878, 0x80662718], ".sdata2" = [0x8065F6A8, 0x806667F0] }
