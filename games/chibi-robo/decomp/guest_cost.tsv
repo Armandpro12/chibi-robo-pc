@@ -87,6 +87,11 @@ hsd_render_init_alloc_data	24	24
 hsd_state_disable_channel_lighting	26.6445	26.6452
 hsd_setup_tev_stage	55	55
 hsd_setup_tev_stage_all	46.3582	46.4017
+cfile_read_check	15.0008	15.0009
+cfile_convert_path_to_entrynum	19.6207	19.6207
+cfile_a_free	-	-
+cfile_a_alloc	-	-
+cfile_read_done_callback	6	6
 # Path-dependent originals (charge exact only on average):
 #   state_cell_is_state_active GGTP01: 6..9 cycles per call, mean 6.0280 over 848130 calls
 #   state_cell_is_state_active GGTE01: 6..9 cycles per call, mean 6.0318 over 775258 calls
@@ -122,3 +127,7 @@ hsd_setup_tev_stage_all	46.3582	46.4017
 #   hsd_state_disable_channel_lighting GGTE01: 23..42 cycles per call, mean 26.6452 over 46850594 calls
 #   hsd_setup_tev_stage_all GGTP01: 46..74 cycles per call, mean 46.3582 over 1473864 calls
 #   hsd_setup_tev_stage_all GGTE01: 46..74 cycles per call, mean 46.4017 over 1362933 calls
+#   cfile_read_check GGTP01: 15..18 cycles per call, mean 15.0008 over 4330234 calls
+#   cfile_read_check GGTE01: 15..18 cycles per call, mean 15.0009 over 3975511 calls
+#   cfile_convert_path_to_entrynum GGTP01: 19..21 cycles per call, mean 19.6207 over 58 calls
+#   cfile_convert_path_to_entrynum GGTE01: 19..21 cycles per call, mean 19.6207 over 58 calls
