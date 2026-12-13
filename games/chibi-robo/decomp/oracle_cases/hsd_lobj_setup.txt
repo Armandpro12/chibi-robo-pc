@@ -1,7 +1,7 @@
 # Synthetic cases of the decompilation oracle for hsd_lobj_setup (format: runtime/core/decomp/gc_oracle.cpp,
 # "Synthetic cases"). Hand-written starting states with invented values (no game data).
 # Light at S: flags (u16) at +8, colour last given at +14, specular light at +90. Colour argument at S+E0.
-# Only cases without a GX load: a changed colour or a dirty light loads a GX light, which is not undone.
+# The GX functions do not run in a synthetic case: one `call` line each (GXInitLightColor, GXLoadLightObjImm).
 
 case hsd_lobj_setup hidden
 r3 = S
@@ -31,4 +31,36 @@ f1 = 4000000000000000
 mem S+8 2 0005
 mem S+14 4 11223344
 mem S+E0 4 11223344
+end
+
+case hsd_lobj_setup alpha_changed
+r3 = S
+r4 = S+E0
+f1 = 4000000000000000
+mem S+8 2 0005
+mem S+14 4 11223344
+mem S+E0 4 11223355
+call
+call
+end
+
+case hsd_lobj_setup red_changed
+r3 = S
+r4 = S+E0
+f1 = 4000000000000000
+mem S+8 2 0005
+mem S+14 4 11223344
+mem S+E0 4 99223344
+call
+call
+end
+
+case hsd_lobj_setup dirty_same_colour
+r3 = S
+r4 = S+E0
+f1 = 4000000000000000
+mem S+8 2 0085
+mem S+14 4 11223344
+mem S+E0 4 11223344
+call
 end
