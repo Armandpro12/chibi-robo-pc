@@ -1,0 +1,12 @@
+# Synthetic cases of the decompilation oracle for hsd_lobj_get_position_wobj (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# Light at S: position object at +0x18.
+
+case hsd_lobj_get_position_wobj no_light
+r3 = 0
+end
+
+case hsd_lobj_get_position_wobj light
+r3 = S
+mem S+18 4 S+80
+end

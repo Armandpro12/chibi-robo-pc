@@ -1,0 +1,19 @@
+# Synthetic cases of the decompilation oracle for hsd_lobj_set_dist_attn (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# Light at S: reference brightness (f32) at +0x28, reference distance at +0x2C, distance function at +0x30.
+
+case hsd_lobj_set_dist_attn no_light
+r3 = 0
+f1 = 3FF0000000000000
+f2 = 3FE0000000000000
+r4 = 1
+end
+
+case hsd_lobj_set_dist_attn set
+r3 = S
+f1 = 4059000000000000
+p1 = 4059000000000000
+f2 = 3FE0000000000000
+p2 = 3FE0000000000000
+r4 = 2
+end

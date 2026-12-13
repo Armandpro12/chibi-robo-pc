@@ -94,7 +94,6 @@ LOBJ_GUEST(PTR(HSD_SList), HSD_SListRemove, global_id::hsd_slist_remove)
 LOBJ_GUEST(PTR(HSD_SList), HSD_SListAllocAndPrepend, global_id::hsd_slist_alloc_and_prepend)
 LOBJ_GUEST(PTR(HSD_ClassInfo), hsdSearchClassInfo, global_id::hsd_search_class_info)
 LOBJ_GUEST(PTR(HSD_Class), hsdNew, global_id::hsd_new)
-LOBJ_GUEST(void, hsdInitClassInfo, global_id::hsd_init_class_info)
 LOBJ_GUEST(void, PSVECAdd, global_id::ps_vec_add)
 LOBJ_GUEST(void, PSVECSubtract, global_id::ps_vec_subtract)
 LOBJ_GUEST(void, PSVECNormalize, global_id::ps_vec_normalize)
@@ -106,6 +105,16 @@ LOBJ_GUEST(void, GXInitLightSpot, global_id::gx_init_light_spot)
 LOBJ_GUEST(void, GXLoadLightObjImm, global_id::gx_load_light_obj_imm)
 LOBJ_GUEST(void, OSReport, global_id::os_report)
 #undef LOBJ_GUEST
+
+// hsdInitClassInfo with its own parameter types: the two sizes are words (the source passes sizeof, a 64-bit size_t
+// here, which the gateway would pass as a register pair).
+constexpr gc::guest_function<global_id::hsd_init_class_info> hsd_init_class_info_function{};
+template <class L, class C>
+static void hsdInitClassInfo(PTR(HSD_ClassInfo) info, PTR(HSD_ClassInfo) parent, const L& library_name,
+                             const C& class_name, s32 info_size, s32 object_size) {
+    gcsrc::call_guest<void>(hsd_init_class_info_function.address(), info, parent, library_name, class_name, info_size,
+                            object_size);
+}
 
 // The matrix functions take the matrix as the address of its first element.
 constexpr gc::guest_function<global_id::ps_mtx_mult_vec> ps_mtx_mult_vec{};
