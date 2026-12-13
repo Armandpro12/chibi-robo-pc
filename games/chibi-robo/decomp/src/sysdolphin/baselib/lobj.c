@@ -158,7 +158,7 @@ static inline f32 HSD_ClampUnit(f32 value)
 
 void HSD_LObjSetFlags(PTR(HSD_LObj) lobj, u32 flags)
 {
-    if (lobj == NULL)
+    if (GC_TAKEN(lobj == NULL))
         return;
     lobj->flags |= flags;
 }
@@ -320,31 +320,31 @@ void HSD_LObjSetup(PTR(HSD_LObj) lobj, GXColor color, f32 shininess)
 {
     u32 flags = lobj->flags;
 
-    if ((flags & LOBJ_HIDDEN) || HSD_LObjGetType(lobj) == LOBJ_AMBIENT)
+    if (GC_TAKEN(flags & LOBJ_HIDDEN) || GC_FALLS_THROUGH(HSD_LObjGetType(lobj) == LOBJ_AMBIENT))
         return;
 
-    if (flags & (LOBJ_DIFFUSE | LOBJ_ALPHA)) {
-        if (lobj->hw_color.r != color.r || lobj->hw_color.g != color.g || lobj->hw_color.b != color.b
-            || lobj->hw_color.a != color.a) {
+    if (GC_FALLS_THROUGH(flags & (LOBJ_DIFFUSE | LOBJ_ALPHA))) {
+        if (GC_TAKEN(lobj->hw_color.r != color.r) || GC_TAKEN(lobj->hw_color.g != color.g)
+            || GC_TAKEN(lobj->hw_color.b != color.b) || GC_FALLS_THROUGH(lobj->hw_color.a != color.a)) {
             GXInitLightColor(&lobj->lightobj, color);
             lobj->hw_color = color;
             lobj->flags |= LOBJ_DIFF_DIRTY;
         }
-        if (lobj->flags & LOBJ_DIFF_DIRTY) {
+        if (GC_FALLS_THROUGH(lobj->flags & LOBJ_DIFF_DIRTY)) {
             GXLoadLightObjImm(&lobj->lightobj, lobj->id);
             lobj->flags &= ~LOBJ_DIFF_DIRTY;
         }
     }
 
-    if (lobj->spec_id != GX_LIGHT_NULL) {
-        if (lobj->shininess != shininess) {
+    if (GC_FALLS_THROUGH(lobj->spec_id != GX_LIGHT_NULL)) {
+        if (GC_FALLS_THROUGH(lobj->shininess != shininess)) {
             f32 half_shininess = GC_FMULS(shininess, 0.5F);
             lobj->shininess = shininess;
             GXInitLightAttn(&lobj->spec_lightobj, 0.0F, 0.0F, 1.0F, half_shininess, 0.0F,
                             GC_FSUBS(1.0F, half_shininess));
             lobj->flags |= LOBJ_SPEC_DIRTY;
         }
-        if (lobj->flags & LOBJ_SPEC_DIRTY) {
+        if (GC_FALLS_THROUGH(lobj->flags & LOBJ_SPEC_DIRTY)) {
             GXLoadLightObjImm(&lobj->spec_lightobj, lobj->spec_id);
             lobj->flags &= ~LOBJ_SPEC_DIRTY;
         }
@@ -733,9 +733,9 @@ PTR(HSD_LObj) HSD_LObjGetCurrentByType(u16 flags)
     u32 type = flags & LOBJ_TYPE_MASK;
     PTR(HSD_SList) node = current_lights;
 
-    while (node != NULL) {
+    while (GC_TAKEN(node != NULL)) { /* original: tested at the bottom, bne back to the body */
         PTR(HSD_LObj) lobj = GC_PTR_CAST(HSD_LObj, node->data);
-        if (type == (lobj->flags & LOBJ_TYPE_MASK))
+        if (GC_TAKEN(type == (lobj->flags & LOBJ_TYPE_MASK)))
             return lobj;
         node = node->next;
     }
@@ -822,7 +822,7 @@ void HSD_LObjGetColor(PTR(HSD_LObj) lobj, PTR(GXColor) color)
 
 void HSD_LObjSetSpot(PTR(HSD_LObj) lobj, f32 cutoff, s32 spot_func)
 {
-    if (lobj != NULL) {
+    if (GC_FALLS_THROUGH(lobj != NULL)) {
         lobj->u.point.cutoff = cutoff;
         lobj->u.point.point_func = spot_func;
     }
@@ -830,7 +830,7 @@ void HSD_LObjSetSpot(PTR(HSD_LObj) lobj, f32 cutoff, s32 spot_func)
 
 void HSD_LObjSetDistAttn(PTR(HSD_LObj) lobj, f32 ref_dist, f32 ref_br, s32 dist_func)
 {
-    if (lobj != NULL) {
+    if (GC_FALLS_THROUGH(lobj != NULL)) {
         lobj->u.point.ref_dist = ref_dist;
         lobj->u.point.ref_br = ref_br;
         lobj->u.point.dist_func = dist_func;
@@ -925,14 +925,14 @@ static inline PTR(HSD_LObj) HSD_LObjAlloc(void)
 
 PTR(HSD_WObj) HSD_LObjGetPositionWObj(PTR(HSD_LObj) lobj)
 {
-    if (lobj != NULL)
+    if (GC_FALLS_THROUGH(lobj != NULL))
         return lobj->position;
     return NULL;
 }
 
 PTR(HSD_WObj) HSD_LObjGetInterestWObj(PTR(HSD_LObj) lobj)
 {
-    if (lobj != NULL)
+    if (GC_FALLS_THROUGH(lobj != NULL))
         return lobj->interest;
     return NULL;
 }
@@ -1053,9 +1053,9 @@ void LObjRelease(PTR(HSD_Class) object)
  * light list for the light class itself; then the parent class's. */
 void LObjAmnesia(PTR(HSD_ClassInfo) info)
 {
-    if (info == GC_PTR_CAST(HSD_ClassInfo, default_class))
+    if (GC_FALLS_THROUGH(info == GC_PTR_CAST(HSD_ClassInfo, default_class)))
         default_class = NULL;
-    if (info == GC_ADDRESS_OF(hsdLObj.parent))
+    if (GC_FALLS_THROUGH(info == GC_ADDRESS_OF(hsdLObj.parent)))
         current_lights = NULL;
     hsdLObj.parent.head.parent->amnesia(info);
 }
