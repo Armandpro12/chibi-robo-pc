@@ -128,6 +128,15 @@ __assert = { GGTE01 = "801DD248", GGTP01 = "801DFB44" }
 HSD_Panic = { GGTE01 = "801DD2A4", GGTP01 = "801DFBA0" }
 OSPanic = { GGTE01 = "80163F80", GGTP01 = "80166830" }
 
+# Class tables for the `class_table` indirect calls of [decomp] indirect_calls (tools/decomp_functions.py): the
+# function named in the row's class column (looked up in symbols/<ID>.map) registers one table per call, with the
+# table, its parent and the table's size in bytes in these argument registers. Verified on the disassembly of the
+# registering calls (constant table, parent and size, GGTE01 and GGTP01); names from doldecomp/melee (names only).
+[decomp.class_tables.hsdInitClassInfo]
+table = "r3"
+parent = "r4"
+size = "r7"
+
 # Column of the table holding each version's address (other accepted spellings: see the header of
 # tools/decomp_progress.py). One [decomp] section only, and the columns always as this sub-table, never as an
 # inline "columns = { ... }" key (TOML refuses a table declared twice).

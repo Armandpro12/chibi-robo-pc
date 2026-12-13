@@ -1319,7 +1319,8 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
     return out
 
 
-INDIRECT_KINDS = ("virtual", "unset")
+INDIRECT_KINDS = ("virtual", "unset", "class_table", "stored")
+NO_CLASS_KINDS = ("unset", "stored")
 
 
 def read_indirect_calls(game_cfg: dict) -> list[dict]:
@@ -1328,7 +1329,9 @@ def read_indirect_calls(game_cfg: dict) -> list[dict]:
     name, the address columns, kind, class, reason. Kinds: `virtual` (a virtual call on an object whose static type is
     `class`: the targets are the slot read at the site in the vtables of that class and of every class derived from
     it, tools/rtti_scan.py); `unset` (class "-": a call through a function pointer read from a global that no code
-    stores to, so the call never happens: no target)."""
+    stores to, so the call never happens: no target); `class_table` (class = the function that registers the class
+    tables, [decomp.class_tables.<name>]: a call through a word of a registered table); `stored` (class "-": a call
+    through the pointer of a global word, whose targets are every value the program stores there)."""
     rel = game_cfg.get("decomp", {}).get("indirect_calls")
     path = game_cfg["_dir"] / rel if rel else None
     if path is None or not path.exists():
@@ -1350,8 +1353,9 @@ def read_indirect_calls(game_cfg: dict) -> list[dict]:
             errors.append(f"{path}:{n}: {len(cells)} cells, {len(header)} columns")
         elif row["kind"] not in INDIRECT_KINDS:
             errors.append(f"{path}:{n}: kind {row['kind']!r}, expected one of {INDIRECT_KINDS}")
-        elif (row["class"] == "-") != (row["kind"] == "unset"):
-            errors.append(f"{path}:{n}: class {row['class']!r}: a class for `virtual`, '-' for `unset`")
+        elif (row["class"] == "-") != (row["kind"] in NO_CLASS_KINDS):
+            errors.append(f"{path}:{n}: class {row['class']!r}: a class for `virtual` (the registering function for "
+                          f"`class_table`), '-' for {', '.join(f'`{k}`' for k in NO_CLASS_KINDS)}")
         else:
             try:
                 row["sites"] = {v: int(row[c], 16) for v, c in columns.items()}
@@ -1383,6 +1387,14 @@ def _site_load(prog, site: int, window: int = 8) -> tuple[int, int] | None:
         if 12 in ((w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31):
             return None
     return None
+
+
+def _site_load_address(prog, site: int, window: int = 8) -> int | None:
+    """Address of the `lwz r12` that _site_load finds for the call at `site`."""
+    if _site_load(prog, site, window) is None:
+        return None
+    return next(at for at in range(site - 8, site - 8 - 4 * window, -4)
+                if prog.word(at) >> 26 == 32 and (prog.word(at) >> 21) & 31 == 12)
 
 
 _NOT_CODE = re.compile(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"", re.S)
@@ -1465,6 +1477,483 @@ class VirtualSources:
         return types, where
 
 
+# Data flow of one function, for the `class_table` and `stored` indirect calls (lot 3 M1). Values of the general
+# registers: ("c", v) a constant (r2 and r13 hold their small-data bases); ("in", r, k) the value register r had at the
+# entry, plus k (r1: the stack pointer; r3..r10: the arguments); ("mem", r, k) the word at the entry value of r plus k
+# (r other than r1), read before any store whose address is unknown or relative to an argument. A stack word of the
+# function (address ("in", 1, k)) keeps the value last stored there. Anything else is unknown (absent). Direct
+# branches and proven jump tables (jump_analysis) are followed; at a join a value is kept only when every way in
+# agrees. A call (bl, bctrl, blrl) forgets r0 and r3..r12 (volatile in the PowerPC EABI) and keeps the stack words.
+# [hypothesis: a callee does not write the caller's stack frame; a store to a constant address never reaches an
+# argument structure (the callers checked by the `stored` kind pass stack structures).]
+@dataclass
+class Flow:
+    stores: list[tuple[int, tuple | None, tuple | None]] = field(default_factory=list)  # (at, address, value)
+    calls: list[tuple[int, int | None, dict, dict]] = field(default_factory=list)      # (at, target, regs, stack)
+    loads: dict[int, tuple | None] = field(default_factory=dict)  # lwz, lwzu -> address read
+    bases: dict[int, tuple | None] = field(default_factory=dict)  # lwz, lwzu -> value of the base register
+    reached: set[int] = field(default_factory=set)      # instructions reached from the entry
+    refused: str = ""                                   # why the flow is not complete ("" = complete)
+
+
+_FLOW_VOLATILE = (0, *range(3, 13))
+_FLOW_STORE_OTHER = {38, 39, 44, 45, 52, 53, 54, 55}    # stb(u), sth(u), stfs(u), stfd(u)
+_FLOW_X31_STORES = frozenset({150, 151, 183, 215, 247, 407, 439, 661, 662, 663, 695, 725, 727, 759, 918, 983})
+
+
+def _flow_add(v: tuple | None, k: int) -> tuple | None:
+    if v is None or v[0] == "mem":
+        return None
+    return ("c", (v[1] + k) & 0xFFFFFFFF) if v[0] == "c" else ("in", v[1], v[2] + k)
+
+
+def function_flow(prog, address: int, size: int, sda: dict[int, int], entry: dict | None = None,
+                  prune: Callable | None = None) -> Flow:
+    """Flow of the function [address, address + size) of `prog` (word(a) -> word or None). `entry`: register values at
+    the entry (default: r1 and the arguments as ("in", r, 0), r2/r13 their bases). `prune(site, table, regs)`, with the
+    registers at the compare of the table's index: None to follow every entry of a proven table and its bound branch,
+    or (entries, bound branch too). Every store and call is
+    recorded with the values known there. A refused flow (unproven table, unmodelled instruction) proves nothing."""
+    out = Flow()
+    end = address + size
+    try:
+        jumps = jump_analysis(prog, address, size)
+    except ValueError as e:
+        out.refused = str(e)
+        return out
+    if entry is None:
+        entry = {r: ("in", r, 0) for r in (1, *range(3, 11))} | {r: ("c", b) for r, b in sda.items()}
+    states: dict[int, tuple[dict, dict, bool]] = {address: (dict(entry), {}, False)}
+    work = [address]
+
+    def flow_to(at: int, regs: dict, stack: dict, clob: bool) -> None:
+        old = states.get(at)
+        new = (regs, stack, clob) if old is None else (
+            {r: v for r, v in old[0].items() if regs.get(r) == v},
+            {k: v for k, v in old[1].items() if stack.get(k) == v}, old[2] or clob)
+        if new != old:
+            states[at] = (dict(new[0]), dict(new[1]), new[2])
+            work.append(at)
+
+    while work:
+        at = work.pop()
+        regs, stack, clob = dict(states[at][0]), dict(states[at][1]), states[at][2]
+        out.reached.add(at)
+        w = prog.word(at)
+        if w is None or not address <= at < end:
+            out.refused = f"{at:08X} is outside the function or the image"
+            return out
+        op, rs, ra, rb, xo = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, (w >> 1) & 0x3FF
+        imm = w & 0xFFFF
+        simm = imm - 0x10000 if imm & 0x8000 else imm
+        nexts: list[int] = [at + 4]
+        if op == 18:                                                    # b, bl
+            t = _branch_target(w, at)
+            if w & 1:
+                out.calls.append((at, t, dict(regs), dict(stack)))
+                for r in _FLOW_VOLATILE:
+                    regs.pop(r, None)
+            elif address <= t < end:
+                nexts = [t]
+            else:
+                out.calls.append((at, t, dict(regs), dict(stack)))      # tail call
+                nexts = []
+        elif op == 16:                                                  # bc
+            if w & 1:
+                out.refused = f"conditional call at {at:08X}"
+                return out
+            t = _branch_target(w, at)
+            nexts = [t] if (w >> 21) & 0x14 == 0x14 else [t, at + 4]
+        elif op == 19 and xo in (16, 528):                              # bclr, bcctr
+            always = (w >> 21) & 0x14 == 0x14
+            if w & 1:                                                   # bctrl, blrl
+                out.calls.append((at, None, dict(regs), dict(stack)))
+                for r in _FLOW_VOLATILE:
+                    regs.pop(r, None)
+            elif xo == 528 and at in jumps.tables:
+                table = jumps.tables[at]
+                chosen = prune(at, table, states[table.compare][0]) if prune and table.compare in states else None
+                nexts = list(table.entries if chosen is None else chosen[0])
+                if (chosen is None or chosen[1]) and table.default is not None:
+                    nexts.append(table.default)
+                always = False
+                nexts = sorted(set(nexts))
+            elif xo == 528 and at in jumps.refused:
+                out.refused = f"jump table at {at:08X} not proven: {jumps.refused[at]}"
+                return out
+            elif xo == 528:
+                out.calls.append((at, None, dict(regs), dict(stack)))  # indirect tail call
+            if always and not (w & 1):
+                nexts = [] if xo in (16, 528) and at not in jumps.tables else nexts
+        else:
+            written = _gpr_written(w)
+            if written is None:
+                out.refused = f"instruction {w:08X} at {at:08X} is not modelled"
+                return out
+            value = None
+            base = ("c", 0) if ra == 0 else regs.get(ra)
+            if op == 15:                                                # lis, addis
+                value = ("c", (base[1] + (imm << 16)) & 0xFFFFFFFF) if base and base[0] == "c" else None
+            elif op == 14:                                              # li, addi
+                value = _flow_add(base, simm)
+            elif op == 24 and regs.get(rs, ("",))[0] == "c":            # ori
+                value = ("c", regs[rs][1] | imm)
+            elif op == 31 and xo == 444 and rs == rb:                   # mr, mr.
+                value = regs.get(rs)
+            ea = _flow_add(regs.get(ra), simm) if ra and 32 <= op <= 55 else None
+            on_stack = ea is not None and ea[0] == "in" and ea[1] == 1
+            if op in (36, 37):                                          # stw, stwu
+                out.stores.append((at, ea, regs.get(rs)))
+                if on_stack:
+                    stack[ea[2]] = regs.get(rs)
+                elif ea is None or ea[0] != "c":
+                    clob = True
+            elif op in _FLOW_STORE_OTHER:
+                out.stores.append((at, ea, None))
+                if on_stack:
+                    for k in [k for k in stack if ea[2] - 8 < k < ea[2] + 8]:
+                        del stack[k]
+                elif ea is None or ea[0] != "c":
+                    clob = True
+            elif op == 47:                                              # stmw
+                for i, r in enumerate(range(rs, 32)):
+                    e = _flow_add(ea, 4 * i)
+                    out.stores.append((at, e, regs.get(r)))
+                    if e is not None and e[0] == "in" and e[1] == 1:
+                        stack[e[2]] = regs.get(r)
+                if not on_stack:
+                    clob = True
+            elif op == 31 and xo in _FLOW_X31_STORES:                   # indexed stores: address not followed
+                out.stores.append((at, None, None))
+                clob = True
+                stack.clear()
+            elif op in (32, 33):                                        # lwz, lwzu
+                out.loads[at] = ea if out.loads.get(at, ea) == ea else None
+                out.bases[at] = regs.get(ra) if out.bases.get(at, regs.get(ra)) == regs.get(ra) else None
+                if on_stack:
+                    value = stack.get(ea[2])
+                elif ea is not None and ea[0] == "in" and not clob:
+                    value = ("mem", ea[1], ea[2])
+            for r in written:
+                regs.pop(r, None)
+            if op in (33, 37, 39, 45, 53, 55) and ea is not None:       # update forms: rA = the address
+                regs[ra] = ea
+            if value is not None:
+                regs[rs if op in (32, 33) else (written[0] if written else rs)] = value
+        for t in nexts:
+            if address <= t < end:
+                flow_to(t, regs, stack, clob)
+            else:
+                out.refused = out.refused or f"branch at {at:08X} leaves the function to {t:08X}"
+    return out
+
+
+class ProgramIndex:
+    """What the `class_table` and `stored` proofs ask of the whole program (DOL and RELs, tools/gcimage.py): the
+    direct calls to each address, the addresses the code forms (gcimage.code_references), the data words, the
+    function bounds of the DOL (known_entries) and the flow of a function (cached)."""
+
+    def __init__(self, game_cfg: dict, version: str, prog, sda: dict[int, int]):
+        import gcimage  # noqa: E402
+        self.prog, self.sda = prog, sda
+        self.formed: dict[int, list[int]] = {}
+        gcimage.code_references(prog, sda, sites=self.formed)
+        self.calls: dict[int, list[int]] = {}
+        for s in prog.code_segments():
+            for i in range(0, len(s.data) - 3, 4):
+                w = int.from_bytes(s.data[i:i + 4], "big")
+                if w >> 26 == 18 and w & 1:
+                    self.calls.setdefault(gcimage.branch_target(w, s.addr + i), []).append(s.addr + i)
+        self.data_words: set[int] = set()
+        for s in prog.data_segments():
+            self.data_words.update(int.from_bytes(s.data[i:i + 4], "big") for i in range(0, len(s.data) - 3, 4))
+        known = known_entries(game_cfg, version)
+        sizes = {}
+        for (module, a), by in known.sizes.items():
+            got = {s for s in by.values() if s}
+            if module == "dol" and len(got) == 1:
+                sizes[a] = got.pop()
+        self.starts = sorted(sizes)
+        self.sizes = sizes
+        self.flows: dict[tuple, Flow] = {}
+        self.formed_sorted: list[int] = []
+
+    def function_of(self, at: int) -> int | None:
+        import bisect
+        i = bisect.bisect_right(self.starts, at) - 1
+        return self.starts[i] if i >= 0 and at < self.starts[i] + self.sizes[self.starts[i]] else None
+
+    def address_taken(self, f: int) -> bool:
+        return f in self.formed or f in self.data_words
+
+    def flow(self, f: int, entry: dict | None = None, prune: Callable | None = None, key=None) -> Flow:
+        k = (f, key)
+        if k not in self.flows:
+            self.flows[k] = function_flow(self.prog, f, self.sizes[f], self.sda, entry, prune)
+        return self.flows[k]
+
+    def call_at(self, site: int, entry_key=None) -> tuple[int, Flow, tuple | None]:
+        """(function, flow, call record) of the direct call at `site`; record None when the flow does not reach it."""
+        f = self.function_of(site)
+        fl = self.flow(f)
+        rec = next((c for c in fl.calls if c[0] == site), None)
+        return f, fl, rec
+
+
+def _is_function(index: ProgramIndex, v: int) -> bool:
+    return v in index.sizes
+
+
+def _class_table_targets(index: ProgramIndex, game_cfg: dict, version: str, register: str, slot: int,
+                         cache: dict) -> tuple[int, ...] | str:
+    """Targets of a call through word `slot` of a class table registered by the function `register` (`class_table`
+    kind), or the reason they are not proven. See indirect_call_targets."""
+    if register not in cache:
+        cache[register] = _class_tables(index, game_cfg, version, register)
+    tables = cache[register]
+    if isinstance(tables, str):
+        return tables
+    sizes, stored, register_stores, _ = tables
+    if slot < 0 or slot % 4:
+        return f"word {slot} is not a word offset"
+    if slot in register_stores:
+        return f"{register} itself writes word {slot:#x} of the table it registers"
+    targets: set[int] = set()
+    used = [x for x, size in sizes.items() if slot < size]
+    if not used:
+        return f"no table registered by {register} has a word {slot:#x}"
+    for x in used:
+        initial = index.prog.word(x + slot)
+        for v in {initial, *stored.get(x + slot, set())}:
+            if v is None or (v and not _is_function(index, v)):
+                return f"word {slot:#x} of the table at {x:08X} may hold {v if v is None else f'{v:08X}'}, not a function"
+            if v:
+                targets.add(v)
+    return tuple(sorted(targets))
+
+
+def _class_tables(index: ProgramIndex, game_cfg: dict, version: str, register: str) -> tuple | str:
+    """({table: size}, {address: constant values stored}, offsets `register` writes itself) of the class tables
+    registered by `register`, or why they cannot be established."""
+    spec = game_cfg.get("decomp", {}).get("class_tables", {}).get(register)
+    if not spec or not all(k in spec for k in ("table", "parent", "size")):
+        return f"no [decomp.class_tables.{register}] with the registers table, parent and size"
+    r_table, r_parent, r_size = (int(str(spec[k]).lstrip("r")) for k in ("table", "parent", "size"))
+    address = _map_address(game_cfg, version, register)
+    if address is None or address not in index.sizes:
+        return f"{register} is not a function of the {version} map"
+    if index.address_taken(address):
+        return f"the address of {register} is taken: it may be called indirectly"
+    sizes: dict[int, int] = {}
+    parents: dict[int, set[int]] = {}
+    for site in index.calls.get(address, []):
+        f = index.function_of(site)
+        if f is None:
+            return f"call to {register} at {site:08X} outside the functions of the DOL"
+        fl = index.flow(f)
+        rec = next((c for c in fl.calls if c[0] == site), None)
+        if fl.refused or rec is None:
+            return f"call to {register} at {site:08X}: flow of {f:08X} {fl.refused or 'does not reach it'}"
+        t, p, s = (rec[2].get(r) for r in (r_table, r_parent, r_size))
+        if not (t and p and s and t[0] == p[0] == s[0] == "c"):
+            return f"call to {register} at {site:08X}: table, parent or size not constant ({t}, {p}, {s})"
+        if sizes.get(t[1], s[1]) != s[1]:
+            return f"table {t[1]:08X} registered twice with two sizes"
+        sizes[t[1]] = s[1]
+        if p[1]:
+            parents.setdefault(p[1], set()).add(s[1])
+    for p, child_sizes in parents.items():
+        sizes.setdefault(p, min(child_sizes))  # a parent never registered: no larger than its smallest child
+    reg_flow = index.flow(address)
+    if reg_flow.refused:
+        return f"flow of {register}: {reg_flow.refused}"
+    register_stores = {a[2] for _, a, _ in reg_flow.stores if a and a[0] == "in" and a[1] in (r_table, r_parent)}
+    parent_words = {a[2] for _, a, v in reg_flow.stores if a and a[:2] == ("in", r_table) and v == ("in", r_parent, 0)}
+    stored: dict[int, set[int]] = {}
+    lo, hi = min(sizes), max(x + s for x, s in sizes.items())
+    funcs = {index.function_of(at) for a, sites in index.formed.items() if lo <= a < hi for at in sites}
+    if None in funcs:
+        return "an address of a class table is formed outside the functions of the DOL"
+    for f in sorted(funcs):
+        fl = index.flow(f)
+        if fl.refused:
+            return f"flow of {f:08X}, which forms the address of a class table: {fl.refused}"
+        for at, a, v in fl.stores:
+            if a and a[0] == "c" and any(x <= a[1] < x + s for x, s in sizes.items()):
+                stored.setdefault(a[1], set()).add(v[1] if v and v[0] == "c" else None)
+    return sizes, stored, register_stores, parent_words
+
+
+def _class_table_shape(index: ProgramIndex, site: int, base: int, tables) -> str | None:
+    """None when the table pointer of the `class_table` call at `site` (register `base` of its `lwz r12`) is the first
+    word of an object, read in the block of the call (`lwz rB,0(rX)`: an object starts with its class table), an
+    argument of the function still holding its entry value (a function given the table), or the constant address of
+    a registered table (`tables`: what _class_tables found), or the parent word of a registered table (the word where
+    the registering function stores the parent it is given); otherwise the reason."""
+    load = _site_load_address(index.prog, site)
+    at = load - 4
+    while at >= load - 4 * 16:
+        w = index.prog.word(at)
+        if w is None or _is_branch(w):
+            break
+        written = _gpr_written(w)
+        if written is None or base in written:
+            if w >> 26 == 32 and (w >> 21) & 31 == base and not w & 0xFFFF and (w >> 16) & 31 not in (0, base):
+                return None
+            if w >> 26 == 32 and (w >> 21) & 31 == base and isinstance(tables, tuple):
+                f = index.function_of(site)
+                fl = index.flow(f) if f is not None else None
+                read = fl.loads.get(at) if fl is not None and not fl.refused else None
+                if read and read[0] == "c" and any(read[1] - x in tables[3] for x in tables[0]):
+                    return None
+            break
+        at -= 4
+    f = index.function_of(site)
+    fl = index.flow(f) if f is not None else None
+    state = fl.bases.get(load) if fl is not None and not fl.refused else None
+    if state is not None and state[0] == "in" and state[1] in range(3, 11) and state[2] == 0:
+        return None
+    if state is not None and state[0] == "c" and isinstance(tables, tuple) and state[1] in tables[0]:
+        return None
+    return f"r{base} is neither the first word of an object read before the call nor an argument ({state})"
+
+
+def _map_address(game_cfg: dict, version: str, name: str) -> int | None:
+    path = game_cfg["_dir"] / game_cfg.get("symbols", {}).get("map_dir", "symbols") / f"{version}.map"
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        p = line.split()
+        if len(p) == 3 and p[2] == name and not line.startswith("#"):
+            return int(p[0], 16)
+    return None
+
+
+def _stored_targets(index: ProgramIndex, cell: int) -> tuple[int, ...] | str:
+    """Targets of a call through the pointer of the global word `cell` (`stored` kind), or why they are not proven.
+    The structure holding the cell (`near`) starts at the nearest address at or before it that the code forms, and
+    ends at the next one after it [hypothesis: an object begins at each address the code forms, the rule dtk's labels
+    follow; the code does not reach the cell from an address formed outside the structure]. Every function forming an address of `near`
+    is followed (function_flow): each store to the cell must be a constant function, or a word of a structure its
+    callers pass (_copied_words); none may store an address of `near` to memory, or give one to a direct call (a copy
+    or a registration could write the cell)."""
+    import bisect
+    if not index.formed_sorted:
+        index.formed_sorted = sorted(index.formed)
+    i = bisect.bisect_right(index.formed_sorted, cell) - 1
+    if i < 0:
+        return f"no address at or before {cell:08X} is formed by the code"
+    after = index.formed_sorted[bisect.bisect_right(index.formed_sorted, cell):][:1]
+    near = range(index.formed_sorted[i], after[0] if after else cell + 4)
+    funcs = {index.function_of(at) for a in index.formed_sorted[i:] if a < near.stop for at in index.formed[a]}
+    if None in funcs:
+        return f"an address near {cell:08X} is formed outside the functions of the DOL"
+    targets: set[int] = set()
+    copies: set[tuple[int, int, int]] = set()     # (function, argument register, offset) whose word is stored
+    for f in sorted(funcs):
+        fl = index.flow(f)
+        if fl.refused:
+            return f"flow of {f:08X}, which forms an address near {cell:08X}: {fl.refused}"
+        for at, target, regs, _ in fl.calls:
+            given = [r for r in range(3, 11) if regs.get(r) and regs[r][0] == "c" and regs[r][1] in near]
+            if not given:
+                continue
+            # A callee given an address near the cell may write the cell (a copy, a registration). Accepted only for
+            # an indirect call through a pointer read near the cell, the register left over from reading it
+            # [hypothesis: a function read from the structure does not write the structure through that register].
+            load = _site_load_address(index.prog, at) if target is None else None
+            read = fl.loads.get(load) if load is not None else None
+            if not (read and read[0] == "c" and read[1] in near):
+                return f"the call at {at:08X} is given the address {regs[given[0]][1]:08X}, near the cell, in r{given[0]}"
+        for at, a, v in fl.stores:
+            if v and v[0] == "c" and v[1] in near:
+                return f"{at:08X} stores the address {v[1]:08X} near the cell: it may be written through it"
+            if a != ("c", cell):
+                continue
+            if v and v[0] == "c" and (v[1] == 0 or _is_function(index, v[1])):
+                targets.add(v[1])
+            elif v and v[0] == "mem" and v[1] in range(3, 11):
+                copies.add((f, v[1], v[2]))
+            elif v and v[0] == "in" and v[1] in range(3, 11) and v[2] == 0:
+                copies.add((f, v[1], -1))                # the argument itself
+            else:
+                return f"{at:08X} stores {v} to the cell: not a function"
+    initial = index.prog.word(cell)
+    if initial and not _is_function(index, initial):
+        return f"the initial word of the cell, {initial:08X}, is not a function"
+    targets.add(initial or 0)
+    for f, r, k in sorted(copies):
+        found = _copied_words(index, f, r, k)
+        if isinstance(found, str):
+            return found
+        targets |= found
+    targets.discard(0)
+    return tuple(sorted(targets))
+
+
+def _copied_words(index: ProgramIndex, f: int, r: int, k: int) -> set[int] | str:
+    """Word k of the structure whose address the callers of `f` pass in register r (k = -1: the value of r itself):
+    every caller must pass a stack structure whose word k holds a constant function (or that constant function),
+    unless the call is never reached given the constant arguments of the callers' own callers (a switch on an
+    argument, _argument_prune)."""
+    if index.address_taken(f):
+        return f"the address of {f:08X} is taken: its callers are not all known"
+    out: set[int] = set()
+    for site in index.calls.get(f, []):
+        h = index.function_of(site)
+        if h is None:
+            return f"call to {f:08X} at {site:08X} outside the functions of the DOL"
+        prune = _argument_prune(index, h)
+        if isinstance(prune, str):
+            return prune
+        fl = index.flow(h, prune=prune, key="pruned" if prune else None)
+        if fl.refused:
+            return f"flow of {h:08X}, which calls {f:08X}: {fl.refused}"
+        rec = next((c for c in fl.calls if c[0] == site), None)
+        if rec is None:
+            continue                                     # never reached: the switch case is never selected
+        p = rec[2].get(r)
+        if k == -1:
+            if not (p and p[0] == "c" and (p[1] == 0 or _is_function(index, p[1]))):
+                return f"call to {f:08X} at {site:08X}: r{r} is {p}, not a constant function"
+            out.add(p[1])
+            continue
+        if not (p and p[0] == "in" and p[1] == 1):
+            return f"call to {f:08X} at {site:08X}: r{r} is {p}, not a stack structure"
+        v = rec[3].get(p[2] + k)
+        if not (v and v[0] == "c" and (v[1] == 0 or _is_function(index, v[1]))):
+            return f"call to {f:08X} at {site:08X}: word {k:#x} of the structure is {v}, not a function"
+        out.add(v[1])
+    return out
+
+
+def _argument_prune(index: ProgramIndex, h: int) -> Callable | None | str:
+    """For a function `h` whose address is not taken: a prune for function_flow that follows, at a proven jump table
+    indexed by an argument still holding its entry value, only the entries of the constants every caller passes."""
+    if index.address_taken(h):
+        return None
+    values: dict[int, set[int] | None] = {r: set() for r in range(3, 11)}
+    for site in index.calls.get(h, []):
+        g = index.function_of(site)
+        fl = index.flow(g) if g is not None else None
+        rec = next((c for c in fl.calls if c[0] == site), None) if fl and not fl.refused else None
+        for r in range(3, 11):
+            v = rec[2].get(r) if rec else None
+            if values[r] is not None and v and v[0] == "c":
+                values[r].add(v[1])
+            else:
+                values[r] = None
+    if not index.calls.get(h):
+        return None
+
+    def prune(site: int, table, regs: dict):
+        v = regs.get(table.index_register)
+        if not (v and v[0] == "in" and v[2] == 0 and values.get(v[1]) is not None):
+            return None
+        chosen = values[v[1]]
+        return [table.entries[i] for i in sorted(chosen) if i < len(table.entries)], any(
+            i >= len(table.entries) for i in chosen)
+    return prune
+
+
 def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[dict]) -> dict[int, tuple[int, ...]]:
     """{site: targets} of the indirect calls of [decomp] indirect_calls for `version`, each proven from the program
     (DOL and RELs, tools/gcimage.py) or refused with its reason (SystemExit), never taken on trust:
@@ -1477,7 +1966,20 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
     - `unset`: the site loads a pointer from a global G relative to r13/r2; every instruction of the program that forms
       G is a `lwz` (no store, no address taken: gcimage.code_references), and G's initial word is 0. Then the pointer
       is always null and the call never runs. [hypothesis: an address built another way (ori, a computed offset) is
-      not seen by code_references]."""
+      not seen by code_references].
+    - `class_table` (lot 3 M1): the site reads word D of a class table: the first word of an object (`lwz rB,0(rX)`
+      just before), a table given as argument, the constant address of a table, or a table's parent word. The tables
+      are those the function named in `class` registers ([decomp.class_tables.<name>]: every call of it gives a
+      constant table, parent and size; its address is never taken) and their parents; the targets are word D of
+      every table that has it: its initial word and every constant the code stores there (function_flow of each
+      function that forms an address of a table). Refused: a word that may hold something else than a function, a
+      word the registering function writes itself, a site of another shape. [hypothesis: an object's first word is
+      the class table it was created with; a table word is written only by constant stores to the table's address
+      and by the registration's copy of the parent's words, which the union over all tables covers.]
+    - `stored` (lot 3 M1): the site reads a word at a constant address (the cell); the targets are the cell's
+      initial word and every value the program stores there (_stored_targets): constant functions, or the words a
+      setter copies from the structure or the value its callers pass, followed to every caller (a caller in a switch
+      case that the callers' constant arguments never select is not counted: _argument_prune)."""
     rows = read_indirect_calls(game_cfg)
     if not rows:
         return {}
@@ -1489,6 +1991,8 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
     scan = None
     sources = None
     refs: dict[int, list[int]] | None = None
+    index: ProgramIndex | None = None
+    class_cache: dict = {}
     out: dict[int, tuple[int, ...]] = {}
     errors = []
     for row in rows:
@@ -1523,6 +2027,29 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
                               f"{short}, targets outside the DOL or pure {[f'{t:08X}' for t in outside]}")
                 continue
             out[site] = tuple(sorted(targets))
+        elif row["kind"] in ("class_table", "stored"):
+            if index is None:
+                index = ProgramIndex(game_cfg, version, prog, sda)
+            if row["kind"] == "class_table":
+                found = _class_table_targets(index, game_cfg, version, row["class"], d, class_cache)
+                shape = _class_table_shape(index, site, base, class_cache.get(row["class"]))
+                found = shape or found
+            else:
+                f = index.function_of(site)
+                fl = index.flow(f) if f is not None else None
+                load = _site_load_address(prog, site)
+                cell = fl.loads.get(load) if fl is not None and not fl.refused and load is not None else None
+                found = (_stored_targets(index, cell[1]) if cell and cell[0] == "c"
+                         else f"the pointer is not read from a constant address ({cell}; "
+                              f"{fl.refused if fl is not None else 'no function holds the site'})")
+            if isinstance(found, str):
+                errors.append(f"{where}: {found}")
+                continue
+            outside = [t for t in found if prog.seg(t) is None or prog.seg(t).module != 0]
+            if outside:
+                errors.append(f"{where}: targets outside the DOL {[f'{t:08X}' for t in outside]}")
+                continue
+            out[site] = found
         else:
             if base not in sda:
                 errors.append(f"{where}: r{base} is not a small-data base register")
