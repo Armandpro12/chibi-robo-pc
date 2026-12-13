@@ -13,8 +13,10 @@ Sources: every *.cpp of the decompiled sources, and the pairs of the matching fo
 single source both compilers build, with <name>_exports.cpp, its clang companion that #includes it and holds the
 GC_DECOMP_EXPORT lines. A pair is one unit: functions and mutations in the source only (never in the companion, which
 binds the source to the guest), exports from the companion, and the companion is what is compiled (with the mutated
-copy of the source beside it). A companion that does not include <name>.c or <name>.cpp, an export whose function the
-source does not define, or a .c source without a companion is an error, never a unit with no mutant.
+copy of the source beside it). An export may name an entry function of the companion (it adapts the guest's register
+arguments); its cases then judge the source functions that entry calls. A companion that does not include <name>.c or
+<name>.cpp, an export whose function the source does not define (an entry of the companion that calls none of the
+source's functions counts as not defined), or a .c source without a companion is an error, never a unit with no mutant.
 
 Operators (OPERATORS, on the functions of the table, their helpers in the same file, the constants and field types
 they use): invert_branch (a condition, each operand of || and &&, == and != outside conditions), relational (< and <=,
@@ -160,6 +162,24 @@ class Function:
     close: int  # offset of the body's }
 
 
+NAME_CALL = re.compile(r"([A-Za-z_]\w*)\s*\(")
+# What may follow a declarator's parameter list up to the body: qualifiers, a trailing return type, an initializer list.
+DECLARATOR_END = re.compile(r"\s*(?:(?:const|volatile|noexcept|override|final|throw)\b|->|:(?!:)|$)")
+
+
+def declared_name(head: str) -> re.Match | None:
+    """The `name(` of the declarator in `head`, the text before a body's {: the first `name(` whose parentheses end the
+    declaration. A macro call that spells a type, such as PTR(HSD_LObj) in `PTR(HSD_LObj) Get(s32 id)` or in a variable's
+    template arguments, is followed by more of it and is skipped with what its parentheses hold (anomaly A25)."""
+    pos = 0
+    while (m := NAME_CALL.search(head, pos)) is not None:
+        close = match(head, m.end() - 1, "(", ")")
+        if DECLARATOR_END.match(head, close + 1):
+            return m
+        pos = close + 1
+    return None
+
+
 def functions_in(code: str) -> list[Function]:
     """Functions defined at namespace level of blanked source `code`."""
     out: list[Function] = []
@@ -173,7 +193,7 @@ def functions_in(code: str) -> list[Function]:
                 i += 1
                 continue
             close = match(code, i, "{", "}")
-            paren = re.search(r"([A-Za-z_]\w*)\s*\(", head)
+            paren = declared_name(head)
             if paren and paren.group(1) not in KEYWORDS and "=" not in head[:paren.start()] \
                     and not re.search(r"\b(struct|class|union|enum)\b", head):
                 start = boundary + len(head) - len(head.lstrip())
@@ -372,6 +392,7 @@ class Unit:
     exports: dict[str, str]   # table name -> C++ function name
     headers: dict[Path, tuple[str, str]] = field(default_factory=dict)  # sibling header -> (text, blanked)
     companion: Path | None = None  # a pair's <name>_exports.cpp: compiled in place of `path`, never mutated
+    wrappers: dict[str, set[str]] = field(default_factory=dict)  # companion function -> functions of `path` it calls
 
     @property
     def compiled(self) -> Path:
@@ -393,6 +414,12 @@ def read_unit(path: Path, companion: Path | None = None) -> Unit:
     if not exports:
         exports = {m.group(1): m.group(2).split("::")[-1] for m in EXPORT.finditer(exporting)}
     unit = Unit(path, text, code, functions_in(code), exports, companion=companion)
+    if companion:
+        # An export may name an entry of the companion that adapts the guest's register arguments and calls the source
+        # (lobj_exports.cpp set_position_entry -> HSD_LObjSetPosition): its cases judge the source functions it calls.
+        names = {f.name for f in unit.functions}
+        bound = blank(exporting)
+        unit.wrappers = {f.name: callees(bound, f, names) for f in functions_in(bound) if f.name not in names}
     for h in sorted(path.parent.glob("*.h")):
         t = read_source(h)
         unit.headers[h] = (t, blank(t))
@@ -419,7 +446,8 @@ def read_units(folder: Path) -> list[Unit]:
             raise SystemExit(f"{companion}: includes {included[0]}, which does not exist")
         unit = read_unit(source, companion)
         defined = {f.name for f in unit.functions}
-        absent = sorted(f"{row} ({cpp})" for row, cpp in unit.exports.items() if cpp not in defined)
+        absent = sorted(f"{row} ({cpp})" for row, cpp in unit.exports.items()
+                        if cpp not in defined and not unit.wrappers.get(cpp))
         if not unit.exports or absent:
             raise SystemExit(f"{companion}: " + (f"exports functions that {source.name} does not define: "
                                                  f"{', '.join(absent)}" if absent else "no GC_DECOMP_EXPORT line"))
@@ -443,9 +471,9 @@ def reach(unit: Unit, selected: set[str]) -> dict[str, set[str]]:
     names = set(by_name)
     out: dict[str, set[str]] = defaultdict(set)
     for table_name, cpp in unit.exports.items():
-        if table_name not in selected or cpp not in by_name:
+        if table_name not in selected or (cpp not in by_name and not unit.wrappers.get(cpp)):
             continue
-        todo, seen = [cpp], set()
+        todo, seen = sorted(unit.wrappers.get(cpp) or {cpp}), set()
         while todo:
             n = todo.pop()
             if n in seen:
