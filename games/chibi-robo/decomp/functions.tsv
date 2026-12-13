@@ -128,6 +128,9 @@ hsd_render_init_alloc_data	dol	801B8134	801BAA30	0x5C	unverified	-
 hsd_state_disable_channel_lighting	dol	801B8534	801BAE30	0xF8	verified	yes
 hsd_setup_tev_stage	dol	801B87B8	801BB0B4	0xF8	unverified	-
 hsd_setup_tev_stage_all	dol	801B88B0	801BB1AC	0x13C	verified	yes
+hsd_setup_channel	dol	801B8190	801BAA8C	0x3A4	unverified	-
+hsd_setup_channel_all	dol	801B866C	801BAF68	0x7C	unverified	-
+hsd_set_tev_reg_all	dol	801B8C3C	801BB538	0xC0	unverified	-
 cfile_archive_read_ex	dol	8019F40C	801A1C84	0x188	disabled	-
 cfile_archive_read_check	dol	8019F594	801A1E0C	0xD4	disabled	-
 cfile_archive_read_async	dol	8019F668	801A1EE0	0x84	disabled	-

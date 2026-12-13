@@ -3,10 +3,9 @@
 // tev.c is written once for two compilers (runtime/core/decomp/gcsrc.h). Here, and only here, its names are bound to
 // the guest: the unit's data to the game's globals (addresses per version from the globals table, never in the code),
 // the GX library and C runtime calls to guest calls, the original's switch lowering to path replays for the oracle;
-// then the unit's functions are exported to the hooks. Three are not exported yet (HSD_SetupChannel,
-// HSD_SetupChannelAll, HSD_SetTevRegAll): they pass GX colours by value (GXSetChanAmbColor, GXSetChanMatColor,
-// GXSetTevColorS10), which the gateway does not support yet; compiled but never called, those calls stop the game if
-// reached (unbound_call).
+// then the unit's functions are exported to the hooks. The GX colours passed by value (GXSetChanAmbColor,
+// GXSetChanMatColor, GXSetTevColorS10) go as the address of a copy in the call's guest frame, as the original passes
+// them (gcsrc::call_guest, gc::abi::guest_frame).
 #include "decomp/gcsrc.h"
 #include "decomp_globals.h"
 
@@ -107,15 +106,19 @@ static void HSD_ObjAllocInit(HSD_ObjAllocData* data, u32 size, u32 align) {
     gc::abi::call_no_return(msl_assert.address(), assert_file.address(), line, assert_expression.address());
 }
 
-// Calls of the functions not exported yet: GX colours passed by value (structures by value: a later batch).
-[[noreturn]] static void unbound_call(const char* name) {
-    gc::detail::fault(name, 0u, 4u);
+// GX calls with a colour by value: the channel or register, then the colour (a copy in the call's guest frame).
+constexpr gc::guest_function<global_id::gx_set_chan_amb_color> gx_set_chan_amb_color{};
+constexpr gc::guest_function<global_id::gx_set_chan_mat_color> gx_set_chan_mat_color{};
+constexpr gc::guest_function<global_id::gx_set_tev_color_s10> gx_set_tev_color_s10{};
+static void GXSetChanAmbColor(s32 chan, GXColor color) {
+    gcsrc::call_guest<void>(gx_set_chan_amb_color.address(), chan, color);
 }
-#define TEV_UNBOUND_GX(name)                                                                                           \
-    template <class... A> static void name(A...) { unbound_call("tev.c: " #name " not bound"); }
-TEV_UNBOUND_GX(GXSetChanAmbColor)
-TEV_UNBOUND_GX(GXSetChanMatColor)
-TEV_UNBOUND_GX(GXSetTevColorS10)
+static void GXSetChanMatColor(s32 chan, GXColor color) {
+    gcsrc::call_guest<void>(gx_set_chan_mat_color.address(), chan, color);
+}
+static void GXSetTevColorS10(s32 reg, GXColorS10 color) {
+    gcsrc::call_guest<void>(gx_set_tev_color_s10.address(), reg, color);
+}
 
 // --- the original's switch lowering, replayed for the oracle's path walk ---------------------------------------------
 // CodeWarrior lowers these switches to binary searches on the case values; each replay marks the original's
@@ -175,9 +178,17 @@ static s32 disable_channel_lighting_path(s32 chan) {
     return chan;
 }
 
-// Switch of a function not exported yet (HSD_SetTevRegAll's inlined one): no path graph is walked for it; replay to
-// write when it is exported.
+// HSD_SetTevRegAll's inlined switch: a binary search on 2, then 0 (below) or 4 (above), read in both versions' code.
 static s32 index_to_tev_reg_path(s32 index) {
+    if (GC_TAKEN(index == 2))
+        return index;
+    if (GC_TAKEN(index > 2)) {
+        GC_TAKEN(index >= 4);
+        return index;
+    }
+    if (GC_TAKEN(index == 0))
+        return index;
+    GC_TAKEN(index > 0);
     return index;
 }
 
@@ -207,3 +218,6 @@ GC_DECOMP_EXPORT(hsd_state_disable_channel_lighting, hsd_tev::HSD_StateDisableCh
                  gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_setup_tev_stage, hsd_tev::HSD_SetupTevStage, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_setup_tev_stage_all, hsd_tev::HSD_SetupTevStageAll, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_setup_channel, hsd_tev::HSD_SetupChannel, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_setup_channel_all, hsd_tev::HSD_SetupChannelAll, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_set_tev_reg_all, hsd_tev::HSD_SetTevRegAll, gc::abi::flag_path_marked);
