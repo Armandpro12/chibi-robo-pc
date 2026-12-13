@@ -1060,7 +1060,7 @@ def replay_sources(game: str, game_cfg: dict, out: Path, negative: Path | None,
                    extra: list[Path]) -> tuple[list[Path], Path]:
     """The decompiled sources of the replay executable, and its generated table (written to `out`, with
     decomp_globals.h)."""
-    src = sorted((tc.ROOT / "games" / game / "decomp" / "src").rglob("*.cpp"))
+    src = dc.compiled_sources(tc.ROOT / "games" / game / "decomp" / "src")
     # Oracle test functions (disabled rows of the table, oracle builds only): their records are in the table too.
     src += sorted((tc.ROOT / "games" / game / "decomp" / "oracle_tests").rglob("*.cpp"))
     if negative:

@@ -11,7 +11,15 @@ Subcommands:
                                  compare function by function; a % per function. A relocated field is masked, but
                                  the relocation itself must match: same type, same target resolved to its address
                                  in the version, same addend (a target that cannot be resolved is a difference).
-                                 The unit's own initialized data (jump tables, strings) are compared with the DOL.
+                                 The unit's own initialized data (jump tables, strings, vtables, type descriptors,
+                                 exception tables) are compared with the DOL: at their place (section start from
+                                 `sections` + their offset), else found by content in the original's section, when
+                                 the original compiler laid them out in another order ("moved": the content and the
+                                 references to it match, the layout differs; counted apart). A relocation to one of
+                                 them resolves to where the DOL has it. Functions our object defines that are not
+                                 the unit's (weak inline functions such as destructors, kept from another unit in the
+                                 original) are not compared; their exception table entries are left out; a reference
+                                 to one resolves through `externals`.
                                  --source compiles another copy of the unit's source (counter-tests).
                                  --record writes the result rows of this version into games/<game>/decomp/matching.tsv
   selftest                       checks the ELF reader and the comparison on built-in cases
@@ -328,10 +336,12 @@ def dol_bytes(dol: bytes, addr: int, size: int) -> bytes | None:
     return None
 
 
-def our_resolver(cfg: dict, unit: dict, vid: str, ours: Elf):
+def our_resolver(cfg: dict, unit: dict, vid: str, ours: Elf, placed: dict | None = None):
     """Address in the version of a symbol of our object: a unit function (matching.toml), an external of the unit
     (its `externals` table), a name of the version's symbol map; a symbol defined in our object: inside a unit
-    function, or in a section the unit places (its `sections` table). Anything else: None."""
+    function, a function that is not the unit's (weak, kept from another unit in the original) by its `externals`
+    entry, an own data object where `placed` found it in the DOL (place_own_data: None if it was not found), a
+    section symbol at the place the unit's `sections` table gives. Anything else: None."""
     col = list(cfg["versions"]).index(vid)
     ver = version(cfg, vid)
     names = read_map(ROOT / ver["map"]) if ver.get("map") else {}
@@ -346,11 +356,140 @@ def our_resolver(cfg: dict, unit: dict, vid: str, ours: Elf):
             n = sym["name"]
             return funcs.get(n, externals.get(n, names.get(n)))
         if sym["shndx"] == text:
+            if sym["name"] not in funcs and sym["name"] in externals:
+                return externals[sym["name"]]
             return next((a + sym["value"] - o0 for o0, on, a in spans if o0 <= sym["value"] < o0 + on), None)
+        if placed is not None and (sym["shndx"], sym["value"]) in placed and sym["type"] == 1:
+            return placed[(sym["shndx"], sym["value"])]
         if sym["shndx"] < len(ours.sections) and ours.sections[sym["shndx"]]["name"] in places:
+            if placed is not None and sym["type"] == 1 and sym["size"] and ours.sections[sym["shndx"]]["type"] == 1:
+                return None  # an own initialized data object that place_own_data did not find in the DOL
             return places[ours.sections[sym["shndx"]]["name"]] + sym["value"]
         return None
     return resolve
+
+
+def extra_function_data(ours: Elf, unit: dict) -> set[tuple[int, int]]:
+    """Exception table entries (extabindex, and the extab entries they point to) of the functions our object defines
+    that are not the unit's (weak inline functions kept from another unit in the original): left out of the data."""
+    funcs = set(unit["functions"])
+    out = set()
+    try:
+        idx = ours.section_index("extabindex")
+    except KeyError:
+        return out
+    rel = ours.relocs(idx)
+    for sym in ours.symbols:
+        if sym["shndx"] != idx or sym["type"] != 1 or not sym["size"]:
+            continue
+        target = rel.get(sym["value"])
+        if target and target[1]["shndx"] == ours.section_index(".text") and target[1]["name"] not in funcs:
+            out.add((idx, sym["value"]))
+            entry = rel.get(sym["value"] + 8)
+            if entry:
+                out.add((entry[1]["shndx"], entry[1]["value"] + entry[2]))
+    return out
+
+
+def own_data_bytes(ours: Elf, idx: int, sym: dict, resolve) -> bytes | None:
+    """An own data object's bytes with its relocations applied (absolute 32-bit only); None if one is not resolved."""
+    v, n = sym["value"], sym["size"]
+    want = bytearray(ours.section_bytes(idx)[v:v + n])
+    for off, (t, target, add) in ours.relocs(idx).items():
+        if v <= off < v + n:
+            a = resolve(target)
+            if t != R_PPC_ADDR32 or a is None:
+                return None
+            struct.pack_into(">I", want, off - v, (a + add) & 0xFFFFFFFF)
+    return bytes(want)
+
+
+def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tuple[dict, dict]:
+    """Where the DOL has each own data object of our object: ({(section, offset): address}, {(section, offset): (name,
+    address or None, size, status)}). An object is at its place (section start + offset) or, when the original laid the
+    section out in another order, found by content in that section (4-aligned, not over an object already placed;
+    the largest first, so that a short one such as an empty string does not take another's place); its relocations
+    must resolve first (to functions, externals or objects already placed), so the search runs until nothing more is
+    placed."""
+    col = list(cfg["versions"]).index(vid)
+    places = {n: a[col] for n, a in unit.get("sections", {}).items()}
+    skip = extra_function_data(ours, unit)
+    objects = []
+    for idx, sec in enumerate(ours.sections):
+        if sec["type"] != 1 or sec["name"] not in places:
+            continue
+        for sym in ours.symbols:
+            if sym["shndx"] == idx and sym["type"] == 1 and sym["size"] and (idx, sym["value"]) not in skip:
+                objects.append((idx, sym))
+    objects.sort(key=lambda o: -o[1]["size"])
+    def run(placed: dict, used: dict, status: dict) -> list:
+        """Places what can be placed without a choice; returns the objects found at several free places."""
+        progress, ambiguous = True, []
+        while progress:
+            progress, ambiguous = False, []
+            resolve = our_resolver(cfg, unit, vid, ours, placed)
+            for idx, sym in objects:
+                key = (idx, sym["value"])
+                if key in placed:
+                    continue
+                want = own_data_bytes(ours, idx, sym, resolve)
+                if want is None:
+                    continue
+                base, n = places[ours.sections[idx]["name"]], sym["size"]
+                taken = used.setdefault(idx, [])
+                free = lambda a: all(a + n <= u0 or u1 <= a for u0, u1 in taken)  # noqa: E731
+                at = base + sym["value"]
+                if dol_bytes(dol, at, n) == want and free(at):
+                    hits = [at]
+                else:
+                    window = ours.sections[idx]["size"] + 0x40
+                    hits = [a for a in range(base, base + window - n + 1, 4) if free(a) and dol_bytes(dol, a, n) == want]
+                if len(hits) > 1:
+                    ambiguous.append((key, hits))
+                if len(hits) != 1:
+                    continue
+                where = hits[0]
+                how = "matched" if where == at else f"moved: original +{where - base:X}, ours +{sym['value']:X}"
+                placed[key] = where
+                taken.append((where, where + n))
+                status[key] = (sym["name"], where, n, how)
+                progress = True
+        return ambiguous
+
+    def choose(placed: dict, used: dict, status: dict) -> None:
+        """Objects of the same content (two equal base lists): each place is tried and the one after which the most
+        objects are placed is kept (a type descriptor that points to the wrong list is then not found)."""
+        ambiguous = run(placed, used, status)
+        while ambiguous:
+            (key, hits), best = ambiguous[0], None
+            idx, n = key[0], next(sym["size"] for i, sym in objects if (i, sym["value"]) == key)
+            base = places[ours.sections[idx]["name"]]
+            for where in hits:
+                trial = (dict(placed), {k: list(v) for k, v in used.items()}, dict(status))
+                trial[0][key] = where
+                trial[1].setdefault(idx, []).append((where, where + n))
+                name = next(sym["name"] for i, sym in objects if (i, sym["value"]) == key)
+                trial[2][key] = (name, where, n, "matched" if where == base + key[1] else
+                                 f"moved: original +{where - base:X}, ours +{key[1]:X}")
+                choose(*trial)
+                if best is None or len(trial[0]) > len(best[0]):
+                    best = trial
+            placed.clear(), placed.update(best[0])
+            used.clear(), used.update(best[1])
+            status.clear(), status.update(best[2])
+            ambiguous = [a for a in run(placed, used, status) if a[0] not in placed]
+
+    placed, used, status = {}, {}, {}
+    choose(placed, used, status)
+    resolve = our_resolver(cfg, unit, vid, ours, placed)
+    for idx, sym in objects:
+        key = (idx, sym["value"])
+        if key not in status:
+            at = places[ours.sections[idx]["name"]] + sym["value"]
+            got = own_data_bytes(ours, idx, sym, resolve)
+            status[key] = (sym["name"], at, sym["size"],
+                           "relocation unresolved" if got is None else "not found in the original's section")
+    return placed, status
 
 
 def ref_resolver(cfg: dict, vid: str, unit: dict, ref: Elf):
@@ -366,38 +505,15 @@ def ref_resolver(cfg: dict, vid: str, unit: dict, ref: Elf):
     return resolve
 
 
-def check_data(cfg: dict, unit: dict, vid: str, ours: Elf, resolve) -> list[tuple]:
-    """The unit's own initialized data objects (switch jump tables, strings) against the DOL at the address the unit
-    places them, their relocations applied (absolute 32-bit only; any other kind is a difference)."""
-    col = list(cfg["versions"]).index(vid)
-    places = {n: a[col] for n, a in unit.get("sections", {}).items()}
-    dol = (ROOT / version(cfg, vid)["dol"]).read_bytes()
+def check_data(cfg: dict, unit: dict, vid: str, ours: Elf, status: dict) -> list[tuple]:
+    """The unit's own initialized data objects (switch jump tables, strings, vtables, type descriptors, exception
+    tables) against the DOL (place_own_data); a section the unit does not place is a difference."""
+    places = {n for n in unit.get("sections", {})}
     rows = []
     for idx, sec in enumerate(ours.sections):
-        if sec["type"] != 1 or sec["name"] in (".text", ".comment") or not sec["size"]:
-            continue
-        if sec["name"] not in places:
+        if sec["type"] == 1 and sec["name"] not in (".text", ".comment") and sec["size"] and sec["name"] not in places:
             rows.append((f"{sec['name']} (whole section)", 0, sec["size"], "not placed"))
-            continue
-        code, rel = ours.section_bytes(idx), ours.relocs(idx)
-        for sym in ours.symbols:
-            if sym["shndx"] != idx or sym["type"] != 1 or not sym["size"]:
-                continue
-            v, n = sym["value"], sym["size"]
-            addr = places[sec["name"]] + v
-            want, status = bytearray(code[v:v + n]), "matched"
-            for off, (t, target, add) in rel.items():
-                if v <= off < v + n:
-                    a = resolve(target)
-                    if t != R_PPC_ADDR32 or a is None:
-                        status = f"relocation at +{off - v:X} unresolved"
-                        break
-                    struct.pack_into(">I", want, off - v, (a + add) & 0xFFFFFFFF)
-            got = dol_bytes(dol, addr, n)
-            if status == "matched" and got != bytes(want):
-                first = next((i for i in range(n) if got is None or got[i] != want[i]), 0)
-                status = "outside the DOL" if got is None else f"differs at +{first:X}"
-            rows.append((sym["name"], addr, n, status))
+    rows += [status[k] for k in sorted(status)]
     return rows
 
 
@@ -417,7 +533,8 @@ def cmd_diff(cfg: dict, args) -> int:
         rcode, ocode = ref.section_bytes(rt), ours.section_bytes(ot)
         rrel, orel = ref.relocs(rt), ours.relocs(ot)
         rf, of = ref.functions(), ours.functions()
-        rres, ores = ref_resolver(cfg, vid, u, ref), our_resolver(cfg, u, vid, ours)
+        placed, data_status = place_own_data(cfg, u, vid, ours, (ROOT / version(cfg, vid)["dol"]).read_bytes())
+        rres, ores = ref_resolver(cfg, vid, u, ref), our_resolver(cfg, u, vid, ours, placed)
         compiler = args.compiler or u["compiler"]
         flags = "+".join(u["flags"]) + "".join(f" {x}" for x in (args.extra_flag or []))
         for fname in sorted(u["functions"], key=lambda n: u["functions"][n][col]):
@@ -452,7 +569,7 @@ def cmd_diff(cfg: dict, args) -> int:
                     a = ra[i] if i < len(ra) else ""
                     b = oa[i] if i < len(oa) else ""
                     report.append(f"{mark} {off:04X}  {a:<32}{note(rr.get(off)):<36} | {b:<32}{note(orr.get(off))}")
-        data_rows += check_data(cfg, u, vid, ours, ores)
+        data_rows += check_data(cfg, u, vid, ours, data_status)
         if args.record:
             record(cfg, vid, compiler, flags, rows)
     width = max(len(r[0]) for r in rows)
@@ -463,7 +580,9 @@ def cmd_diff(cfg: dict, args) -> int:
                  f"address and addend (both objects), {unresolved} unresolved")
     lines += [f"data {n:<{width - 5}}  {a:08X}  {sz:>4X}        {s}" for n, a, sz, s in data_rows]
     dmatched = sum(1 for r in data_rows if r[3] == "matched")
-    lines.append(f"{vid}: {dmatched}/{len(data_rows)} own data objects matched")
+    dmoved = sum(1 for r in data_rows if r[3].startswith("moved"))
+    lines.append(f"{vid}: {dmatched}/{len(data_rows)} own data objects matched at their place, {dmoved} matched by "
+                 f"content at another place (layout differs)")
     if dmatched != len(data_rows):
         worst = 1
     text = "\n".join(lines + report) + "\n"
@@ -474,21 +593,23 @@ def cmd_diff(cfg: dict, args) -> int:
 
 
 def record(cfg: dict, vid: str, compiler: str, flags: str, rows: list) -> None:
-    """Rewrites this version's rows of decomp/matching.tsv (other versions' rows kept)."""
+    """Rewrites this version's rows of the compared functions in decomp/matching.tsv (the rows of other versions and
+    of other units kept), with LF line ends."""
     path = ROOT / "games" / cfg["_game"] / "decomp" / "matching.tsv"
     header = ["# Byte-matching status of decompiled functions with the original compiler (tools/mwcc_match.py diff",
               "# --record), local check only: never a merge condition (the oracle is). Read by tools/decomp_progress.py.",
               "# Columns: symbol, version, address, status (matched or the % of equal words), compiler, flag groups.",
               "symbol\tversion\taddress\tstatus\tcompiler\tflags"]
-    kept = []
+    kept, names = [], {n for n, *_ in rows}
     if path.is_file():
         for line in path.read_text(encoding="utf-8").splitlines():
             if line and not line.startswith("#") and not line.startswith("symbol\t"):
-                if line.split("\t")[1] != vid:
+                cols = line.split("\t")
+                if cols[1] != vid or cols[0] not in names:
                     kept.append(line)
     new = [f"{n}\t{vid}\t{a:08X}\t{s}\t{compiler}\t{flags}" for n, a, _, _, s in rows]
     body = sorted(kept + new, key=lambda l: (l.split("\t")[2], l.split("\t")[1]))
-    path.write_text("\n".join(header + body) + "\n", encoding="utf-8")
+    path.write_bytes(("\n".join(header + body) + "\n").encode("utf-8"))
     print(f"recorded {len(new)} rows of {vid} in {path.relative_to(ROOT)}")
 
 
@@ -534,8 +655,130 @@ def cmd_selftest(_cfg, _args) -> int:
     good = dol_bytes(bytes(dol), 0x80001001, 2) == b"ev" and dol_bytes(bytes(dol), 0x80001002, 4) is None
     ok &= good
     print(f"{'ok ' if good else 'BAD'} DOL read inside and across a section end")
+    ok &= selftest_own_data()
     print("selftest:", "passed" if ok else "FAILED")
     return 0 if ok else 1
+
+
+def make_elf(sections: list, symbols: list, relas: dict) -> bytes:
+    """A minimal big-endian ELF32 relocatable object for the self-test: sections [(name, type, bytes)] after the null
+    one (index 1 on), symbols [(name, value, size, type, section index)], relas {section index: [(offset, symbol
+    index, type, addend)]} (symbol indexes count the null symbol as 0)."""
+    secs = [("", 0, b"")] + list(sections)
+    strtab = b"\0" + b"".join(n.encode() + b"\0" for n, *_ in symbols)
+    symtab, pos = bytes(16), 1
+    for n, value, size, typ, shndx in symbols:
+        symtab += struct.pack(">IIIBBH", pos, value, size, typ, 0, shndx)
+        pos += len(n) + 1
+    sym_index = len(secs)
+    secs += [(".symtab", 2, symtab), (".strtab", 3, strtab)]
+    rela_secs = [(f".rela{secs[i][0]}", 4, b"".join(struct.pack(">IIi", o, (si << 8) | t, a) for o, si, t, a in rs), i)
+                 for i, rs in relas.items()]
+    secs += [(n, t, d) for n, t, d, _ in rela_secs]
+    secs.append((".shstrtab", 3, b""))
+    names = b"\0" + b"".join(n.encode() + b"\0" for n, *_ in secs[1:])
+    secs[-1] = (".shstrtab", 3, names)
+    body, offs = bytearray(0x34), []
+    for _, _, d in secs:
+        offs.append(len(body))
+        body += d
+    shoff = len(body)
+    name_pos = {}
+    q = 1
+    for n, *_ in secs[1:]:
+        name_pos[n] = q
+        q += len(n) + 1
+    infos = {sym_index + 2 + k: target for k, (_, _, _, target) in enumerate(rela_secs)}
+    for i, (n, t, d) in enumerate(secs):
+        link = sym_index + 1 if t == 2 else sym_index if t == 4 else 0
+        body += struct.pack(">10I", name_pos.get(n, 0) if i else 0, t, 0, 0, offs[i], len(d), link,
+                            infos.get(i, 0), 4, 16 if t == 2 else 12 if t == 4 else 0)
+    body[0:4] = b"\x7fELF"
+    body[4], body[5] = 1, 2
+    struct.pack_into(">I", body, 0x20, shoff)
+    struct.pack_into(">HHH", body, 0x2E, 40, len(secs), len(secs) - 1)
+    return bytes(body)
+
+
+def selftest_own_data() -> bool:
+    """Own data placement (place_own_data) on a built object and DOL: weak function resolved by `externals`, objects
+    the original laid out in another order, two objects of the same content, exception table entries of a weak
+    function left out; each with a counter-test that must fail."""
+    base_text, base_rodata, base_data, base_extab, base_extabindex = 0x80003000, 0x80001000, 0x80002000, 0x80004000, 0x80004100
+    # Our object: .text = f (unit function) + w (weak destructor); .rodata = "AAA\0", "BB\0\0" (ours in that order);
+    # .data = vtable {name A, w} then two equal lists L1, L2 and two descriptors {B, L1}, {B, L2};
+    # extab = two entries; extabindex = {f, size, extab+0}, {w, size, extab+8}.
+    text = bytes(8)
+    rodata = b"AAA\0BB\0\0"
+    data = bytes(8) + struct.pack(">II", 0x1234, 0) * 2 + bytes(16)
+    extab = struct.pack(">II", 0x00080000, 0) + struct.pack(">II", 0x00180000, 0)
+    extabindex = bytes(24)
+    sections = [(".text", 1, text), (".rodata", 1, rodata), (".data", 1, data), ("extab", 1, extab),
+                ("extabindex", 1, extabindex)]
+    symbols = [("f", 0, 4, 2, 1), ("__dt__1W", 4, 4, 2, 1), ("@a", 0, 4, 1, 2), ("@b", 4, 4, 1, 2),
+               ("__vt__1W", 0, 8, 1, 3), ("@l1", 8, 8, 1, 3), ("@l2", 16, 8, 1, 3), ("@r1", 24, 8, 1, 3),
+               ("@r2", 32, 8, 1, 3), ("@e1", 0, 8, 1, 4), ("@e2", 8, 8, 1, 4), ("@i1", 0, 12, 1, 5),
+               ("@i2", 12, 12, 1, 5)]
+    relas = {3: [(0, 3, R_PPC_ADDR32, 0), (4, 2, R_PPC_ADDR32, 0), (24, 4, R_PPC_ADDR32, 0),
+                 (28, 6, R_PPC_ADDR32, 0), (32, 4, R_PPC_ADDR32, 0), (36, 7, R_PPC_ADDR32, 0)],
+             5: [(0, 1, R_PPC_ADDR32, 0), (8, 10, R_PPC_ADDR32, 0), (12, 2, R_PPC_ADDR32, 0),
+                 (20, 11, R_PPC_ADDR32, 0)]}
+    ours = Elf(make_elf(sections, symbols, relas))
+    w_original = 0x80000100  # the destructor the original kept from another unit
+
+    def dol_with(rod: bytes, dat: bytes, ext: bytes, idx: bytes) -> bytes:
+        parts = [(base_rodata, rod), (base_data, dat), (base_extab, ext), (base_extabindex, idx)]
+        head = bytearray(0x100)
+        off = 0x100
+        for k, (addr, blob) in enumerate(parts):
+            struct.pack_into(">I", head, (7 + k) * 4, off)
+            struct.pack_into(">I", head, 0x48 + (7 + k) * 4, addr)
+            struct.pack_into(">I", head, 0x90 + (7 + k) * 4, len(blob))
+            off += len(blob)
+        return bytes(head) + b"".join(b for _, b in parts)
+
+    # The original: "BB" first, then "AAA" (moved); lists in the same order; the descriptors swapped; its extabindex
+    # has f's entry only (w's is in another unit).
+    a, b = base_rodata + 4, base_rodata
+    l1, l2 = base_data + 8, base_data + 16
+    orig_data = (struct.pack(">II", a, w_original) + struct.pack(">II", 0x1234, 0) * 2 +
+                 struct.pack(">IIII", b, l2, b, l1))
+    orig_idx = struct.pack(">III", base_text, 0, base_extab) + bytes(12)
+    good = dol_with(b"BB\0\0AAA\0", orig_data, extab[:8] + bytes(8), orig_idx)
+    cfg = {"versions": {"T": {}}}
+    unit = {"functions": {"f": [base_text]}, "externals": {"__dt__1W": [w_original]},
+            "sections": {".rodata": [base_rodata], ".data": [base_data], "extab": [base_extab],
+                         "extabindex": [base_extabindex]}}
+
+    def statuses(u: dict, dol: bytes) -> dict:
+        return {name: st for name, _, _, st in place_own_data(cfg, u, "T", ours, dol)[1].values()}
+
+    ok = True
+
+    def check(name: str, got, want) -> None:
+        nonlocal ok
+        good_ = got == want
+        ok &= good_
+        print(f"{'ok ' if good_ else 'BAD'} {name}: {got}")
+
+    st = statuses(unit, good)
+    check("weak destructor resolved by externals (vtable)", st["__vt__1W"], "matched")
+    check("object laid out in another order", (st["@a"], st["@b"]), ("moved: original +4, ours +0", "moved: original +0, ours +4"))
+    check("two equal lists, descriptors placed by what they point to", (st["@r1"][:5], st["@r2"][:5]), ("moved", "moved"))
+    check("extab entries of a weak function left out", ("@i2" in st, "@e2" in st, st["@i1"], st["@e1"]),
+          (False, False, "matched", "matched"))
+    # Counter-tests: each must find a difference.
+    no_ext = dict(unit, externals={})
+    check("counter: weak destructor without externals", statuses(no_ext, good)["__vt__1W"], "relocation unresolved")
+    check("counter: a string of the original changed", statuses(unit, dol_with(b"BB\0\0AAB\0", orig_data, extab[:8] + bytes(8), orig_idx))["@a"],
+          "not found in the original's section")
+    bad_desc = orig_data[:24] + struct.pack(">IIII", b, l2 + 4, b, l1)
+    check("counter: a descriptor pointing elsewhere", statuses(unit, dol_with(b"BB\0\0AAA\0", bad_desc, extab[:8] + bytes(8), orig_idx))["@r2"],
+          "not found in the original's section")
+    check("counter: the unit function's extab entry changed",
+          statuses(unit, dol_with(b"BB\0\0AAA\0", orig_data, struct.pack(">II", 0x00100000, 0) + bytes(8), orig_idx))["@e1"],
+          "not found in the original's section")
+    return ok
 
 
 def main() -> int:

@@ -432,9 +432,11 @@ def signature_scan(dol: Path, layout: list[dict]) -> dict:
 
 
 def closure_reach(dol: Path, layout: list[dict], hooks: dict[int, str], addresses: list[int],
-                  observed: dict[int, set[int]] | None = None) -> dict[int, dict]:
+                  observed: dict[int, set[int]] | None = None,
+                  declared: dict[int, tuple[int, ...]] | None = None) -> dict[int, dict]:
     """tools/decomp_functions.py switching_reach over the code of the DOL and of the RELs, with their proven jump
-    tables. `observed`: targets seen at run time at indirect sites (tools/decomp_oracle.py report --closure)."""
+    tables. `observed`: targets seen at run time at indirect sites (tools/decomp_oracle.py report --closure).
+    `declared`: the proven targets of the declared indirect calls (decomp_functions.indirect_call_targets)."""
     import decomp_functions  # noqa: E402
     import symbols as sy  # noqa: E402
     ranges = list(sy.Image.from_dol(dol).ranges)
@@ -447,24 +449,30 @@ def closure_reach(dol: Path, layout: list[dict], hooks: dict[int, str], addresse
                 rel_bases.add(addr)
                 sections.append((addr, len(blob), lambda m=m: decomp_functions.rel_memory(m["path"], m)))
     return decomp_functions.switching_reach(ranges, addresses, hooks, decomp_functions.thread_switching_natives(),
-                                            rel_bases, decomp_functions.ProvenTables(sections), observed)
+                                            rel_bases, decomp_functions.ProvenTables(sections), observed, declared)
 
 
 def check_thread_switching(version: str, dol: Path, layout: list[dict], hooks: dict[int, str],
-                           entries: list[tuple[int, str]]) -> None:
+                           entries: list[tuple[int, str]], declared: dict[int, tuple[int, ...]] | None = None,
+                           forced: set[str] | frozenset[str] = frozenset()) -> None:
     """Issue #65 (option A): refuses a decompiled function whose static closure of calls reaches a native replacement
     that can switch threads (runtime/core/hle/thread_switching_natives.txt). Decompiled code calls recompiled code in a
     nested run of the chassis with its own frame on the host stack (hle/native_irq.c gcrt_guest_call_interruptible): a
-    thread switch cannot happen there. Proven jump tables are followed. A function with an indirect call or an unproven
-    bctr in its closure is `partial`: nothing is known beyond that site, so it is listed as such and never described as
-    free of waiting callees. It is a warning, not a refusal (a refusal would be a new rule of the build). A call whose
-    target is an unapplied REL relocation refuses the function, its closure being unknown. Every version is built with
-    this check, so the refusal holds in each of them."""
+    thread switch cannot happen there. Proven jump tables are followed, and so are the indirect calls of the table
+    [decomp] indirect_calls once their targets are proven (`declared`: a virtual call goes to the slot of the vtables
+    of its class and of the derived classes; decomp_functions.indirect_call_targets). Any other indirect call or
+    unproven bctr in the closure leaves it `partial`: nothing is known past that site, so the function is REFUSED
+    (P2 M2, notes/decisions.md: an unknown target may wait, as a virtual call of CFile::ReadEx did). A call whose
+    target is an unapplied REL relocation is refused too. Every version is built with this check, so the refusal
+    holds in each of them. One exception, oracle builds only: a row enabled by --decomp-enable (`forced`: the oracle's
+    own test functions, or a disabled row under test) with a partial closure is listed as a warning, as before P2 M2;
+    the runtime still stops explicitly if a thread switch falls due during its guest calls (GCRT_STOP_DEFERRED_SWITCH).
+    A path to a thread-switching native refuses it like any other."""
     if not entries:
         return
-    reach = closure_reach(dol, layout, hooks, [a for a, _ in entries])
+    reach = closure_reach(dol, layout, hooks, [a for a, _ in entries], declared=declared)
     refused = []
-    partial = []
+    warned = []
     tables = 0  # bctr followed by the complete functions, the ones the last line speaks of (a table counts per function)
     for a, name in entries:
         r = reach[a]
@@ -473,9 +481,13 @@ def check_thread_switching(version: str, dol: Path, layout: list[dict], hooks: d
         elif r["unresolved"]:
             refused.append(f"{name} at {a:08X}: call(s) at {', '.join(f'{x:08X}' for x in r['unresolved'][:4])} "
                            "with an unapplied REL relocation, closure unknown")
+        elif r["closure"] != "complete" and name in forced:
+            warned.append(f"{name} at {a:08X}: {r['closure']}, unknown at "
+                          f"{', '.join(f'{x:08X}' for x in r['sites'][:4])}{' ...' if len(r['sites']) > 4 else ''}")
         elif r["closure"] != "complete":
-            partial.append(f"{name} at {a:08X}: {r['closure']}, unknown at "
-                           f"{', '.join(f'{x:08X}' for x in r['sites'][:4])}{' ...' if len(r['sites']) > 4 else ''}")
+            refused.append(f"{name} at {a:08X}: {r['closure']}, indirect call(s) with unknown targets at "
+                           f"{', '.join(f'{x:08X}' for x in r['sites'][:4])}{' ...' if len(r['sites']) > 4 else ''} "
+                           "(declare them in [decomp] indirect_calls if their targets can be proven)")
         else:
             tables += r["tables"]
     if refused:
@@ -484,14 +496,14 @@ def check_thread_switching(version: str, dol: Path, layout: list[dict], hooks: d
                          "runtime/core/hle/thread_switching_natives.txt); keep these rows disabled:\n  "
                          + "\n  ".join(refused))
     followed = f", {tables} jump table(s) followed, counted per function" if tables else ""
-    if partial:
-        print(f"   WARNING: {version}: {len(partial)} of {len(entries)} decompiled functions have a partial closure: "
-              f"whether a callee waits is unknown past these sites (not refused):\n     " + "\n     ".join(partial))
-        print(f"   {version}: the other {len(entries) - len(partial)} decompiled functions: complete closure, no "
-              f"thread-switching callee{followed}")
-    else:
-        print(f"   {version}: {len(entries)} decompiled functions: complete closure, no thread-switching "
-              f"callee{followed}")
+    met = len({s for a, _ in entries for s in reach[a]["declared"]})
+    followed += f", {met} declared indirect call(s) followed" if met else ""
+    if warned:
+        print(f"   WARNING: {version}: {len(warned)} rows enabled by --decomp-enable (oracle build) have a partial "
+              f"closure: whether a callee waits is unknown past these sites (not refused in an oracle build):\n     "
+              + "\n     ".join(warned))
+    print(f"   {version}: {len(entries) - len(warned)} decompiled functions: complete closure, no thread-switching "
+          f"callee{followed}")
 
 
 def closure_report(game: str, game_cfg: dict, version: str, observed: dict[int, set[int]]) -> list[str]:
@@ -508,7 +520,8 @@ def closure_report(game: str, game_cfg: dict, version: str, observed: dict[int, 
     hooks = dict(signature_scan(dol, layout)["hooks"])
     entries = [(a, f.name) for a, f in decomp_functions.resolve(game_cfg, version, disc_root, layout)]
     hooks.update({a: "decomp" for a, _ in entries})
-    reach = closure_reach(dol, layout, hooks, [a for a, _ in entries], observed)
+    reach = closure_reach(dol, layout, hooks, [a for a, _ in entries], observed,
+                          decomp_functions.indirect_call_targets(game_cfg, version, dol, layout))
     partial = [(a, n) for a, n in entries if reach[a]["closure"] != "complete"]
     sites = {s for a, _ in entries for s in reach[a]["sites"]}
     seen = {s for a, _ in entries for s in reach[a]["observed"]}
@@ -594,7 +607,9 @@ def hle_hooks(game_cfg: dict, version: str, dol: Path, layout: list[dict]) -> li
         if clash:
             raise SystemExit(f"Decompiled functions refused for {version} (address of a native HLE replacement or of "
                              f"a game.toml hook; disable the row or remove the other hook):\n  " + "\n  ".join(clash))
-        check_thread_switching(version, dol, layout, hooks, decomp_entries)
+        check_thread_switching(version, dol, layout, hooks, decomp_entries,
+                               decomp_functions.indirect_call_targets(game_cfg, version, dol, layout),
+                               set(game_cfg.get("_decomp_enable", ())) if oracle_build else set())
     # Measurements only (tools/build.py --extra-hooks): more entry points compiled with a hook, without replacement.
     for a in game_cfg.get("_extra_hooks", []):
         hooks.setdefault(a, "extra")
@@ -783,7 +798,8 @@ def guest_costs_for_build(version: str, names: list[str], all_costs: dict[str, d
     return costs
 
 
-PATH_MARKED_EXPORT = re.compile(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,\s*[\w:]+\s*,([^;]*)\);")
+# The entry may be a template (gcsrc::method_entry<&Class::Method>::call): only the first argument is read as such.
+PATH_MARKED_EXPORT = re.compile(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,([^;]*)\);")
 
 
 def path_marked_functions(game_cfg: dict, oracle: dict | None) -> set[str]:
@@ -1006,7 +1022,8 @@ def decomp_excluded_sources(game: str, oracle: dict | None = None) -> list[Path]
         return []
     rows = {f.name: f for f in decomp_functions.read_table(game_cfg)}
     out = []
-    for src in sorted((game_cfg["_dir"] / "decomp" / "src").rglob("*.cpp")):
+    import decomp_common  # noqa: E402
+    for src in decomp_common.compiled_sources(game_cfg["_dir"] / "decomp" / "src"):
         names = DECOMP_EXPORT.findall(src.read_text(encoding="utf-8"))
         if names and all(n in rows and not rows[n].enabled for n in names):
             out.append(src.resolve())

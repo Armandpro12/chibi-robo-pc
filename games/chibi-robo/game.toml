@@ -76,6 +76,10 @@ functions = "decomp/functions.tsv"
 # Guest cost table (relative to games/<game>/): guest cycles charged to the cycle clock per call of each decompiled
 # function, per version (written by tools/decomp_oracle.py cost from an oracle run, read by tools/build.py).
 guest_cost = "decomp/guest_cost.tsv"
+# Indirect calls whose targets are proven (relative to games/<game>/): tools/build.py follows them in the closure of
+# calls of each decompiled function (issue #65) and refuses a function whose closure meets any other indirect call
+# (tools/decomp_functions.py indirect_call_targets).
+indirect_calls = "decomp/indirect_calls.tsv"
 # Reference scenarios (games/<game>/scenarios/) that tools/decomp_oracle.py run replays on the oracle executable when
 # no --scenarios is given: every scenario of the A/B bench, so that the promotion sees every state they reach.
 oracle_scenarios = ["title-boot", "new-game", "load-game", "overwrite-save", "intro-no-card"]

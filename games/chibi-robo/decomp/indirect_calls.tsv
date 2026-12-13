@@ -1,0 +1,21 @@
+# Indirect calls whose targets are proven, read by tools/decomp_functions.py indirect_call_targets (run by
+# tools/build.py, issue #65): a decompiled function whose closure of calls meets any other indirect call is refused.
+# One line per call site, its address in each version ([decomp.columns]); addresses and class names only, no game data.
+# kind `virtual`: a virtual call on an object of static type `class`; the targets are that slot (read from the code at
+#   the site) in the vtables of the class and of every class derived from it, found in the program (tools/rtti_scan.py).
+# kind `unset`: a call through a function pointer that no code ever stores (class "-"): it never runs.
+# Every line is checked against the program at each build; a line that does not hold refuses the build.
+name	us_addr	pal_addr	kind	class	reason
+hsd_panic_callback	801DD308	801DFC04	unset	-	HSD_Panic calls the panic callback when it is set; no code of the DOL or the RELs stores to it (tools/gcimage.py code_references: loads only), and it starts at 0
+cfile_archive_read_ex_close	8019F4D8	801A1D50	virtual	CFileArchive	CFileArchive::ReadEx: this->Close() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_archive_read_ex_read_async	8019F514	801A1D8C	virtual	CFileArchive	CFileArchive::ReadEx: this->ReadAsync() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_archive_read_ex_read_check	8019F548	801A1DC0	virtual	CFileArchive	CFileArchive::ReadEx: this->ReadCheck() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_archive_read_check_free	8019F63C	801A1EB4	virtual	CFileArchive	CFileArchive::ReadCheck: this->Free() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_archive_read_async_close	8019F6A8	801A1F20	virtual	CFileArchive	CFileArchive::ReadAsync: the current archive's Close() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_read_ex_read_async	8019F740	801A1FB8	virtual	CFile	CFile::ReadEx: this->ReadAsync() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_read_ex_read_check	8019F79C	801A2014	virtual	CFile	CFile::ReadEx: this->ReadCheck() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_close_free	8019F858	801A20D0	virtual	CFile	CFile::Close: this->Free() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_read_read_async	8019F89C	801A2114	virtual	CFile	CFile::Read: this->ReadAsync() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_read_read_check	8019F8B8	801A2130	virtual	CFile	CFile::Read: this->ReadCheck() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_read_async_close	8019F9B0	801A2228	virtual	CFile	CFile::ReadAsync: this->Close() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+cfile_read_async_alloc	8019FAC8	801A2340	virtual	CFile	CFile::ReadAsync: this->Alloc() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
