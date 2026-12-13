@@ -3,9 +3,10 @@
 // tev.c is written once for two compilers (runtime/core/decomp/gcsrc.h). Here, and only here, its names are bound to
 // the guest: the unit's data to the game's globals (addresses per version from the globals table, never in the code),
 // the GX library and C runtime calls to guest calls, the original's switch lowering to path replays for the oracle;
-// then the functions already verified are exported to the hooks. Functions of the unit that are not exported yet
-// (HSD_RenderInitAllocData, HSD_SetupChannel, HSD_StateDisableChannelLighting, HSD_SetupChannelAll, HSD_SetupTevStage, HSD_SetupTevStageAll, HSD_SetTevRegAll) are
-// compiled but never called: their guest calls are not bound yet and stop the game if reached (unbound_call).
+// then the unit's functions are exported to the hooks. Three are not exported yet (HSD_SetupChannel,
+// HSD_SetupChannelAll, HSD_SetTevRegAll): they pass GX colours by value (GXSetChanAmbColor, GXSetChanMatColor,
+// GXSetTevColorS10), which the gateway does not support yet; compiled but never called, those calls stop the game if
+// reached (unbound_call).
 #include "decomp/gcsrc.h"
 #include "decomp_globals.h"
 
@@ -22,7 +23,9 @@ constexpr gc::global<gc::array<HSD_Chan, 4>, global_id::hsd_state_prev_ch> prev_
 constexpr gc::global<gc::array<HSD_Chan, 4>, global_id::hsd_state_invalid_prev_ch> invalid_prev_ch_global{};
 constexpr gc::global<gc::array<BE(s32), 2>, global_id::hsd_state_prev_amb_invalid> prev_amb_invalid_global{};
 constexpr gc::global<gc::array<BE(s32), 2>, global_id::hsd_state_prev_mat_invalid> prev_mat_invalid_global{};
+constexpr gc::global<TevAllocData, global_id::hsd_tev_alloc_data> tev_alloc_data_global{};
 static_assert(sizeof(TevReg) == 0xC && sizeof(HSD_Chan) == 0x30, "guest layout of tev.c's data");
+static_assert(sizeof(TevAllocData) == 0x84, "guest layout of the unit's allocation records");
 static_assert(sizeof(HSD_TevDesc) == 0x74, "guest layout of HSD_TevDesc");
 
 #define current_tev (*current_tev_global)
@@ -33,11 +36,25 @@ static_assert(sizeof(HSD_TevDesc) == 0x74, "guest layout of HSD_TevDesc");
 #define invalid_prev_ch (*invalid_prev_ch_global)
 #define prev_amb_invalid (*prev_amb_invalid_global)
 #define prev_mat_invalid (*prev_mat_invalid_global)
+#define render_alloc_data ((*tev_alloc_data_global).render)
+#define tevreg_alloc_data ((*tev_alloc_data_global).tevreg)
+#define chan_alloc_data ((*tev_alloc_data_global).chan)
 
 // --- guest functions called ------------------------------------------------------------------------------------------
 constexpr gc::guest_function<global_id::gx_set_num_chans> gx_set_num_chans{};
 constexpr gc::guest_function<global_id::gx_set_num_tex_gens> gx_set_num_tex_gens{};
 constexpr gc::guest_function<global_id::gx_set_num_tev_stages> gx_set_num_tev_stages{};
+constexpr gc::guest_function<global_id::gx_set_chan_ctrl> gx_set_chan_ctrl{};
+constexpr gc::guest_function<global_id::gx_set_tev_order> gx_set_tev_order{};
+constexpr gc::guest_function<global_id::gx_set_tev_op> gx_set_tev_op{};
+constexpr gc::guest_function<global_id::gx_set_tev_color_op> gx_set_tev_color_op{};
+constexpr gc::guest_function<global_id::gx_set_tev_color_in> gx_set_tev_color_in{};
+constexpr gc::guest_function<global_id::gx_set_tev_alpha_op> gx_set_tev_alpha_op{};
+constexpr gc::guest_function<global_id::gx_set_tev_alpha_in> gx_set_tev_alpha_in{};
+constexpr gc::guest_function<global_id::gx_set_tev_swap_mode> gx_set_tev_swap_mode{};
+constexpr gc::guest_function<global_id::gx_set_tev_kcolor_sel> gx_set_tev_kcolor_sel{};
+constexpr gc::guest_function<global_id::gx_set_tev_kalpha_sel> gx_set_tev_kalpha_sel{};
+constexpr gc::guest_function<global_id::hsd_obj_alloc_init> hsd_obj_alloc_init{};
 constexpr gc::guest_function<global_id::msl_memcpy> msl_memcpy{};
 constexpr gc::guest_function<global_id::msl_assert> msl_assert{};
 // The two strings every assertion of tev.c passes (__FILE__ and "0"): the game's, in its small data.
@@ -49,6 +66,39 @@ static void GXSetNumChans(u8 count) { gc::abi::call_guest<void>(gx_set_num_chans
 static void GXSetNumTexGens(u8 count) { gc::abi::call_guest<void>(gx_set_num_tex_gens.address(), u32{count}); }
 static void GXSetNumTevStages(u8 count) { gc::abi::call_guest<void>(gx_set_num_tev_stages.address(), u32{count}); }
 
+// GX calls with enumeration arguments (r3 onwards, in order); a GXBool (u8) is passed zero-extended, as the original
+// loads it (lbz) or sets it (li).
+static void GXSetChanCtrl(s32 chan, u8 enable, s32 amb_src, s32 mat_src, s32 light_mask, s32 diff_fn, s32 attn_fn) {
+    gc::abi::call_guest<void>(gx_set_chan_ctrl.address(), chan, u32{enable}, amb_src, mat_src, light_mask, diff_fn,
+                              attn_fn);
+}
+static void GXSetTevOrder(s32 stage, s32 coord, s32 map, s32 color) {
+    gc::abi::call_guest<void>(gx_set_tev_order.address(), stage, coord, map, color);
+}
+static void GXSetTevOp(s32 stage, s32 mode) { gc::abi::call_guest<void>(gx_set_tev_op.address(), stage, mode); }
+static void GXSetTevColorOp(s32 stage, s32 op, s32 bias, s32 scale, u8 clamp, s32 out_reg) {
+    gc::abi::call_guest<void>(gx_set_tev_color_op.address(), stage, op, bias, scale, u32{clamp}, out_reg);
+}
+static void GXSetTevColorIn(s32 stage, s32 a, s32 b, s32 c, s32 d) {
+    gc::abi::call_guest<void>(gx_set_tev_color_in.address(), stage, a, b, c, d);
+}
+static void GXSetTevAlphaOp(s32 stage, s32 op, s32 bias, s32 scale, u8 clamp, s32 out_reg) {
+    gc::abi::call_guest<void>(gx_set_tev_alpha_op.address(), stage, op, bias, scale, u32{clamp}, out_reg);
+}
+static void GXSetTevAlphaIn(s32 stage, s32 a, s32 b, s32 c, s32 d) {
+    gc::abi::call_guest<void>(gx_set_tev_alpha_in.address(), stage, a, b, c, d);
+}
+static void GXSetTevSwapMode(s32 stage, s32 ras_swap, s32 tex_swap) {
+    gc::abi::call_guest<void>(gx_set_tev_swap_mode.address(), stage, ras_swap, tex_swap);
+}
+static void GXSetTevKColorSel(s32 stage, s32 sel) { gc::abi::call_guest<void>(gx_set_tev_kcolor_sel.address(), stage, sel); }
+static void GXSetTevKAlphaSel(s32 stage, s32 sel) { gc::abi::call_guest<void>(gx_set_tev_kalpha_sel.address(), stage, sel); }
+
+// HSD_ObjAllocInit of another unit (objalloc.c): the record's guest address, the object size and alignment.
+static void HSD_ObjAllocInit(HSD_ObjAllocData* data, u32 size, u32 align) {
+    gc::abi::call_guest<void>(hsd_obj_alloc_init.address(), gc::address_of(*data), size, align);
+}
+
 // memcpy of guest objects: their guest addresses (the size is the guest size of the destination).
 #define memcpy(destination, source, size)                                                                             \
     gc::abi::call_guest<void>(msl_memcpy.address(), gc::address_of(destination), gc::address_of(source), u32(size))
@@ -57,33 +107,15 @@ static void GXSetNumTevStages(u8 count) { gc::abi::call_guest<void>(gx_set_num_t
     gc::abi::call_no_return(msl_assert.address(), assert_file.address(), line, assert_expression.address());
 }
 
-// Calls of the functions not exported yet: bound in a later batch (guest functions and structures by value).
+// Calls of the functions not exported yet: GX colours passed by value (structures by value: a later batch).
 [[noreturn]] static void unbound_call(const char* name) {
     gc::detail::fault(name, 0u, 4u);
 }
-template <class... A> static void HSD_ObjAllocInit(A...) { unbound_call("tev.c: HSD_ObjAllocInit not bound"); }
 #define TEV_UNBOUND_GX(name)                                                                                           \
     template <class... A> static void name(A...) { unbound_call("tev.c: " #name " not bound"); }
 TEV_UNBOUND_GX(GXSetChanAmbColor)
 TEV_UNBOUND_GX(GXSetChanMatColor)
-TEV_UNBOUND_GX(GXSetChanCtrl)
-TEV_UNBOUND_GX(GXSetTevOrder)
-TEV_UNBOUND_GX(GXSetTevOp)
-TEV_UNBOUND_GX(GXSetTevColorOp)
-TEV_UNBOUND_GX(GXSetTevColorIn)
-TEV_UNBOUND_GX(GXSetTevAlphaOp)
-TEV_UNBOUND_GX(GXSetTevAlphaIn)
-TEV_UNBOUND_GX(GXSetTevSwapMode)
-TEV_UNBOUND_GX(GXSetTevKColorSel)
-TEV_UNBOUND_GX(GXSetTevKAlphaSel)
 TEV_UNBOUND_GX(GXSetTevColorS10)
-// Zero-initialized data of the unit (defined in tev.c for the original compiler only): not in the globals table yet.
-template <class T> static T& unbound_data(const char* name) {
-    unbound_call(name);
-}
-#define render_alloc_data unbound_data<HSD_ObjAllocData>("tev.c: render_alloc_data not bound")
-#define tevreg_alloc_data unbound_data<HSD_ObjAllocData>("tev.c: tevreg_alloc_data not bound")
-#define chan_alloc_data unbound_data<HSD_ObjAllocData>("tev.c: chan_alloc_data not bound")
 
 // --- the original's switch lowering, replayed for the oracle's path walk ---------------------------------------------
 // CodeWarrior lowers these switches to binary searches on the case values; each replay marks the original's
@@ -134,13 +166,19 @@ static s32 tex_coord_id_to_num_path(s32 coord) {
     return coord;
 }
 
-// Switches of functions not exported yet (HSD_SetTevRegAll's inlined one, HSD_StateDisableChannelLighting): no path
-// graph is walked for them; replays to write when they are exported.
+// HSD_StateDisableChannelLighting: two range tests (bge to the default for 6 and up, bge to the pair case for 4 and
+// up, then b to the default), read in both versions' code.
+static s32 disable_channel_lighting_path(s32 chan) {
+    if (GC_TAKEN(chan >= GX_COLOR1A1 + 1))
+        return chan;
+    GC_TAKEN(chan >= GX_COLOR0A0);
+    return chan;
+}
+
+// Switch of a function not exported yet (HSD_SetTevRegAll's inlined one): no path graph is walked for it; replay to
+// write when it is exported.
 static s32 index_to_tev_reg_path(s32 index) {
     return index;
-}
-static s32 disable_channel_lighting_path(s32 chan) {
-    return chan;
 }
 
 #include "tev.c"
@@ -164,3 +202,8 @@ GC_DECOMP_EXPORT(hsd_tev_stage_to_num, hsd_tev::HSD_TevStage2Num, gc::abi::flag_
 GC_DECOMP_EXPORT(hsd_tex_coord_id_to_num, hsd_tev::HSD_TexCoordID2Num, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_state_register_tex_gen, hsd_tev::HSD_StateRegisterTexGen, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_state_assign_tev, hsd_tev::HSD_StateAssignTev, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_render_init_alloc_data, hsd_tev::HSD_RenderInitAllocData, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_state_disable_channel_lighting, hsd_tev::HSD_StateDisableChannelLighting,
+                 gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_setup_tev_stage, hsd_tev::HSD_SetupTevStage, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_setup_tev_stage_all, hsd_tev::HSD_SetupTevStageAll, gc::abi::flag_path_marked);

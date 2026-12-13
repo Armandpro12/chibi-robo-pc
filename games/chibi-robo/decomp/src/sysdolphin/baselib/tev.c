@@ -153,7 +153,7 @@ void HSD_StateDisableChannelLighting(s32 chan)
     switch (GC_PATH_SWITCH(chan, disable_channel_lighting_path)) {
     case GX_COLOR0A0:
     case GX_COLOR1A1:
-        if (prev_ch[record].enable != 0 || prev_ch[record + 2].enable != 0) {
+        if (GC_TAKEN(prev_ch[record].enable != 0) || GC_FALLS_THROUGH(prev_ch[record + 2].enable != 0)) {
             s32 amb_src;
             s32 mat_src;
             s32 diff_fn;
@@ -175,7 +175,7 @@ void HSD_StateDisableChannelLighting(s32 chan)
         }
         break;
     default:
-        if (prev_ch[record].enable != 0) {
+        if (GC_FALLS_THROUGH(prev_ch[record].enable != 0)) {
             prev_ch[record].enable = 0;
             prev_ch[record].light_mask = 0;
             GXSetChanCtrl(chan, 0, prev_ch[record].amb_src, prev_ch[record].mat_src, 0, prev_ch[record].diff_fn,
@@ -198,7 +198,7 @@ void HSD_StateSetNumChans(s32 count)
 void HSD_SetupChannelAll(PTR(HSD_Chan) chan)
 {
     s32 count = 0;
-    while (GC_FALLS_THROUGH(chan != NULL)) {
+    while (GC_TAKEN(chan != NULL)) { /* original: tested at the bottom, bne back to the body */
         s32 channel_count = GC_CALL(HSD_Channel2Num)(chan->chan);
         if (GC_FALLS_THROUGH(channel_count > count))
             count = channel_count;
@@ -277,7 +277,7 @@ void HSD_SetupTevStage(PTR(HSD_TevDesc) desc)
 void HSD_SetupTevStageAll(PTR(HSD_TevDesc) desc)
 {
     s32 count = 0;
-    while (GC_FALLS_THROUGH(desc != NULL)) {
+    while (GC_TAKEN(desc != NULL)) { /* original: tested at the bottom, bne back to the body */
         s32 stage_count = GC_CALL(HSD_TevStage2Num)(desc->stage);
         if (GC_FALLS_THROUGH(stage_count > count))
             count = stage_count;
