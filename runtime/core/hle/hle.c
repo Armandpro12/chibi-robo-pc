@@ -13,7 +13,7 @@
  * Table of replacements (open addressing, guest address -> callback)
  * ------------------------------------------------------------------------------------------- */
 
-#define REPL_SLOTS 1024u /* power of 2 */
+#define REPL_SLOTS 4096u /* power of 2; an oracle build also hooks every block and call site of each original here */
 typedef struct {
     u32 address; /* 0: free */
     GcrtHleFn fn;
