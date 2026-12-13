@@ -208,7 +208,7 @@ def rel_layout(rels: list[Path], rel_base: int) -> list[dict]:
     """Virtual addresses that DolRecomp gives the RELs in folder mode (same rules as src/frontend/container/
     rel.c and src/app/pipeline.c: modules laid out in path order, aligned on 64 KiB; BSS at
     align(base + fixSize)). Adds the location where the runtime moves the end of the file (imports and relocations)
-    when the BSS overlaps it (see notes/hle.md Â§ 4, REL and OSLink)."""
+    when the BSS overlaps it (see notes/hle.md § 4, REL and OSLink)."""
     out = []
     cursor = rel_base
     for path in rels:

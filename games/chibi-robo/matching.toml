@@ -41,7 +41,7 @@ base = ["-nodefaults", "-proc gekko", "-align powerpc", "-enum int", "-fp hardwa
 runtime = ["-use_lmw_stmw on", "-str reuse,pool,readonly", "-gccinc", "-common off", "-inline auto"]
 # The game's "system" C++ units (exception tables 80150E78-801B7988): exceptions on and read-only strings, added after
 # base (later options win). Found by the reverse agent's probes before the unit was compiled, then frozen: matching
-# pilot P2, decisions.md 2026-12-13 ("P2 : second jeu d'options figÃ©"); no other option may be tried.
+# pilot P2, decisions.md 2026-12-13 ("P2: second set of options frozen"); no other option may be tried.
 system = ["-Cpp_exceptions on", "-str reuse,readonly"]
 
 [[unit]]
@@ -62,7 +62,7 @@ functions = { HSD_RenderInitAllocData = [0x801B8134, 0x801BAA30], HSD_SetupChann
 # [hypothesis]). A name found nowhere is unresolved: the relocation then differs.
 externals = { HSD_ObjAllocInit = [0x801D0B5C, 0x801D3458], tev_reg = [0x80259320, 0x8025FE40], prev_ch = [0x80259350, 0x8025FE70], invalid_prev_ch = [0x80259490, 0x8025FFB0], num_tex_gens = [0x8065B978, 0x80662818], prev_num_chans = [0x8065B97C, 0x8066281C], prev_mat_invalid = [0x8065B980, 0x80662820], prev_amb_invalid = [0x8065B988, 0x80662828], current_tev = [0x8065B990, 0x80662830] }
 # Where the original placed the data our object defines itself -> [GGTE01, GGTP01] (notes/passations/
-# matching-pilot-reverse.md, "DonnÃƒÂ©es"): .data = the two switch jump tables after prev_ch, .bss = the three
+# matching-pilot-reverse.md, section on data): .data = the two switch jump tables after prev_ch, .bss = the three
 # allocation records, .sdata = the two __assert strings.
 sections = { ".data" = [0x80259410, 0x8025FF30], ".bss" = [0x8064ADC0, 0x80651C40], ".sdata" = [0x8065AE28, 0x80661CC0] }
 
