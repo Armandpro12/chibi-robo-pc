@@ -674,7 +674,10 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
     const u32 target = d.target;
     const bool lk = d.kind == oracle::branch_kind::call;
     const u32 ctr_after = d.ctr_after;
-    // The instruction is replaced by the hook: its own side effects first (CTR, LR).
+    // The instruction is replaced by the hook: its own side effects first (cycles, CTR, LR). Cycles: when the
+    // instruction heads its cost group, the recompiled code charges the group after this hook, so never once the hook
+    // has handled it (gc_oracle_branch.h call_site_group_charge).
+    c->downcount -= static_cast<s64>(oracle::call_site_group_charge(address, f.address, f.size, &read_word));
     c->ctr = ctr_after;
     call_record rec;
     rec.site = address;

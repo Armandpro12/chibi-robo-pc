@@ -112,6 +112,66 @@ template <class ReadWord> branch_u32 register_helper_end(branch_u32 target, Read
     return 0;
 }
 
+// Cost groups of the recompiled original (DolRecomp: src/backend/c_cfg.c c_function_cfg_build, instruction_ends_block,
+// instruction_uses_fallback, instruction_cycles; src/backend/emitter.c emit_function, emit_group_charge). The code it
+// generates charges the guest cycles of a group (`ctx->downcount -= N`) at the group's head, AFTER the HLE hook compiled
+// at that address (--hle-hooks): a hook that handles the instruction returns before the charge. A head is the
+// function's entry, the instruction after one that ends a group, and the target of a b or bc inside the function.
+// True if `word` ends a group: b, bc, bclr, bcctr, sc, rfi, or an instruction DolRecomp runs through its fallback
+// (dcbst, dcbf, dcbi, icbi, mfspr/mtspr of an SPR it does not compile, a word it does not decode).
+// shortcut: of the words DolRecomp does not decode, only the invalid forms of opcodes 17, 19 and 31 read here are
+// recognized, and its embedded data words are not; tests/decomp/check_group_heads.py compares this rule with the
+// generated code of every enabled function.
+inline bool ends_cost_group(branch_u32 word) noexcept {
+    const branch_u32 op = word >> 26, xo = (word >> 1) & 0x3FFu, rc = word & 1u;
+    if (op == 16 || op == 17 || op == 18) // bc, sc (any other opcode-17 word: not decoded), b
+        return true;
+    if (op == 19)
+        return xo == 16 || xo == 528 || xo == 50; // bclr, bcctr, rfi (an invalid rfi: not decoded either)
+    if (op != 31)
+        return false;
+    if (xo == 54 || xo == 86 || xo == 470 || xo == 982) // dcbst, dcbf, dcbi, icbi
+        return true;
+    if (xo == 339 || xo == 467) { // mfspr, mtspr
+        if (rc)
+            return true; // not decoded
+        const branch_u32 spr = ((word >> 16) & 31u) | ((word >> 6) & 0x3E0u);
+        switch (spr) {
+        case 1: case 8: case 9: case 26: case 27: case 282:                     // XER, LR, CTR, SRR0, SRR1, DAR
+        case 912: case 913: case 914: case 915: case 916: case 917: case 918: case 919: case 920: // GQR0-7, HID2
+            return false;
+        case 268: case 269: // TBL, TBU: compiled for mfspr only
+            return xo == 467;
+        default:
+            return true;
+        }
+    }
+    return false;
+}
+
+// Cycles DolRecomp charges at `address` of the function [start, start + size) when the instruction there is a branch
+// heading its own group (a branch ends its group, so the group is the branch alone: instruction_cycles, one cycle), 0
+// when the branch sits inside a group already charged. The oracle's call hook, which replaces a call instruction and
+// returns before the group's charge, charges this itself (gc_oracle.cpp call_hook): without it, a call that follows a
+// conditional branch, or that a branch targets, was measured one cycle short of the original. `read_word` gives the
+// instruction word at an address.
+template <class ReadWord>
+branch_u32 call_site_group_charge(branch_u32 address, branch_u32 start, branch_u32 size, ReadWord read_word) {
+    bool head = address == start || ends_cost_group(read_word(address - 4u));
+    for (branch_u32 a = start; !head && a - start < size; a += 4) {
+        const branch_u32 w = read_word(a), op = w >> 26;
+        if (op != 16 && op != 18)
+            continue;
+        std::int32_t off = op == 18 ? static_cast<std::int32_t>(w & 0x03FFFFFCu) : static_cast<std::int32_t>(w & 0xFFFCu);
+        if (op == 18 && (off & 0x02000000))
+            off -= 0x04000000;
+        if (op == 16 && (off & 0x8000))
+            off -= 0x10000;
+        head = ((w & 2u) ? static_cast<branch_u32>(off) : a + static_cast<branch_u32>(off)) == address;
+    }
+    return head ? 1u : 0u;
+}
+
 } // namespace gc::oracle
 
 #endif // GC_ORACLE_BRANCH_H
