@@ -133,13 +133,13 @@ and assets are read from the player's files.
 | # | Milestone | State | Notes |
 |---|---|---|---|
 | D1 | Tooling | ✅ | Validated 2026-10-28. Mixed executable (decompiled and recompiled functions side by side), oracle, progress tracking; 12 leaf functions replace their recompiled versions and are verified in US and PAL. Follow-ups below. |
-| D2 | Batches | 🟡 | Started 2026-10-28. Decompile batch by batch (by unit or REL), each one checked by the oracle in US and PAL. First batch (sysdolphin leaf functions): 23 without game globals, then 27 that read or write them (per-version globals table); floating-point unit off handled by the gateway; oracle for functions that call others. Second batch (`tev.c`, merged 2026-12-13): 10 functions, including the first ones that call guest code in production. 74 functions verified in all (1.96 % of 3,772), on both US and PAL. |
+| D2 | Batches | 🟡 | Started 2026-10-28. Decompile batch by batch (by unit or REL), each one checked by the oracle in US and PAL. First batch (sysdolphin leaf functions): 23 without game globals, then 27 that read or write them (per-version globals table); floating-point unit off handled by the gateway; oracle for functions that call others. Second batch (`tev.c`, merged 2026-12-13): 10 functions, including the first ones that call guest code in production. Matching pilot P1 (merged 2026-12-13): `tev.c` rewritten as one source that the console's original compiler (local check only, never in CI) and clang both compile; 21 of its 22 functions give the original machine code in US and PAL, checked instruction by instruction with every relocation compared by target address and addend, and the unit's own data compared with the game's executable; the 22nd, `HSD_SetupChannel`, does not match yet and stays a functional rewrite. The 15 verified ones keep their oracle checks, and four more replace their recompiled versions: two are verified, two are not yet (`hsd_setup_tev_stage`, whose `flags == 0` path no scenario reaches, and `hsd_render_init_alloc_data`, called once per run). 76 functions verified in all (2.01 % of 3,772), on both US and PAL. |
 | D3 | No recompiled code, no virtual CPU | ⬜ | 100 % decompiled; DolRecomp no longer needed; the game runs on the PC clock (until then, normal play runs on a guest cycle clock paced on real time, see "Guest time of decompiled functions" below). **First release of the C++ version**: the installer ships the decompiled executable instead of the recompiled one. The decompiled code is meant to handle both US and PAL, so the US version stays playable. |
 | D4 | Native memory | ⬜ | Native types, pointers and byte order; the 24 MB guest RAM disappears. |
 | D5 | No GameCube GPU commands | ⬜ | Models converted to native geometry; no GX command stream decoded at run time. |
 
-Progress: 74 functions decompiled and verified by the oracle, on both US and PAL ("verified" as defined below), 4,520
-bytes of code (1.96 % of the 3,772 functions). Among
+Progress: 76 functions decompiled and verified by the oracle, on both US and PAL ("verified" as defined below), 5,084
+bytes of code (2.01 % of the 3,772 functions). Among
 them: 23 leaf functions of the sysdolphin (HSD) library (flags and fields of materials, polygons, cameras, lights,
 joints and world objects, reference-object lookup, TEV expression nodes and particle helpers, with shared structure
 headers); 27 HSD leaf functions that read or write game globals through the per-version globals table (below): the
@@ -291,7 +291,7 @@ a batch.
   refuses a decompiled function whose calls lead to an SDK function that can
   switch threads (list in `runtime/core/hle/thread_switching_natives.txt`; proven jump tables are followed, and a
   function with an indirect call in the way is listed as `partial`, a warning and not a refusal, never as free of
-  callees that wait: 68 of the 74 functions are `complete` in US and PAL; batch 2 has 6 `partial(1)` ones, whose only unknown site is the indirect call inside the failed-assertion handler), and a
+  callees that wait: 70 of the 78 enabled functions are `complete` in US and PAL; `tev.c` has 8 `partial(1)` ones, whose only unknown site is the indirect call inside the failed-assertion handler), and a
   nested call that keeps an interrupt waiting for more than one guest second stops with a message (the limit is set
   in production builds too). Batch 2 enables the first functions that call recompiled code (four `tev.c` state setters calling the GX library and `memcpy`): its
   production title-boot run makes 485,714 (US) and 283,963 (PAL) nested calls, with no failure, no deferred or refused
@@ -424,7 +424,7 @@ a batch.
   otherwise refuse at startup; a refused forced item is reported as not active.
 - **Measure**: `tools/decomp_progress.py` (per version and per module; partition in the `[decomp]` section of
   `games/chibi-robo/game.toml`) counts 3,772 functions to decompile (DOL 3,297 and 16 RELs 475; 1,910,996 bytes of
-  code): 74 verified (1.96 %; 4,520 bytes, 0.23 %; DOL 74 of 3,297, 2.24 %), on both US and PAL. Left out: 1,209 DOL functions (14 of the
+  code): 76 verified (2.01 %; 5,084 bytes, 0.26 %; DOL 76 of 3,297, 2.30 %), on both US and PAL; 21 functions match the original compiler's output, counted apart. Left out: 1,209 DOL functions (14 of the
   `.init` start-up section and 1,195 of the libraries: native replacement, or decision pending for THP) and 20 REL
   functions (the Metrowerks runtime's global destructor chain, in 10 modules).
   `--parity` (`tools/decomp_proof.py`, also `tools/decomp_functions.py check --parity`) says, per batch, whether each

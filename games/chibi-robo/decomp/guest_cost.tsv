@@ -7,7 +7,7 @@
 # it makes, charged where they run); a whole number when every call costs the same, otherwise the mean to 4 decimals
 # (the gateway charges it in 1/256 cycle and carries the remainder: a mean is off by at most 1/512 cycle per call).
 # Numbers about the game's code only, like the size column of functions.tsv. Path-dependent originals (least and most
-# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: t2d-o1, t2e-o1.
+# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1.
 name	GGTP01	GGTE01
 mode_owner_is_mode_in_effect	9	9
 state_cell_is_state_active	6.0280	6.0318
@@ -83,6 +83,10 @@ hsd_tev_stage_to_num	19	19
 hsd_tex_coord_id_to_num	18.0088	18.0081
 hsd_state_register_tex_gen	13	13
 hsd_state_assign_tev	12	12
+hsd_render_init_alloc_data	24	24
+hsd_state_disable_channel_lighting	26.6445	26.6452
+hsd_setup_tev_stage	55	55
+hsd_setup_tev_stage_all	46.3582	46.4017
 # Path-dependent originals (charge exact only on average):
 #   state_cell_is_state_active GGTP01: 6..9 cycles per call, mean 6.0280 over 848130 calls
 #   state_cell_is_state_active GGTE01: 6..9 cycles per call, mean 6.0318 over 775258 calls
@@ -114,3 +118,7 @@ hsd_state_assign_tev	12	12
 #   hsd_channel_to_num GGTE01: 12..19 cycles per call, mean 18.1281 over 1364632 calls
 #   hsd_tex_coord_id_to_num GGTP01: 18..19 cycles per call, mean 18.0088 over 19009438 calls
 #   hsd_tex_coord_id_to_num GGTE01: 18..19 cycles per call, mean 18.0081 over 19550707 calls
+#   hsd_state_disable_channel_lighting GGTP01: 23..42 cycles per call, mean 26.6445 over 45633204 calls
+#   hsd_state_disable_channel_lighting GGTE01: 23..42 cycles per call, mean 26.6452 over 46850594 calls
+#   hsd_setup_tev_stage_all GGTP01: 46..74 cycles per call, mean 46.3582 over 1473864 calls
+#   hsd_setup_tev_stage_all GGTE01: 46..74 cycles per call, mean 46.4017 over 1362933 calls

@@ -839,7 +839,34 @@ def report(cfg: dict, fns: list[Fn] | None, versions: list[str], modules: set[st
         for vid, _ in cfg["versions"]:
             complete = complete and all(vid in f.done and f.addr.get(vid) is not None for f in work)
     out["complete"] = complete
+    out["original_compiler"] = matching_stats(cfg, fns, versions)
     return out
+
+
+def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict:
+    """Byte-matching with the original compiler (decomp/matching.tsv next to the functions table, written by
+    tools/mwcc_match.py diff --record): counted apart, never as decompiled (the oracle decides that)."""
+    path = cfg["table"].parent / "matching.tsv"
+    res = {"path": rel_path(path), "present": path.is_file(), "versions": {}}
+    if not path.is_file():
+        return res
+    size_at = {}
+    for f in fns or []:
+        for vid, a in f.addr.items():
+            if a is not None:
+                size_at[(vid, a[1] if isinstance(a, tuple) else a)] = f.size
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#") or line.startswith("symbol\t"):
+            continue
+        cols = line.split("\t")
+        if len(cols) < 4 or cols[1] not in versions:
+            continue
+        v = res["versions"].setdefault(cols[1], {"rows": 0, "matched": 0, "matched_bytes": 0})
+        v["rows"] += 1
+        if cols[3] == "matched":
+            v["matched"] += 1
+            v["matched_bytes"] += size_at.get((cols[1], int(cols[2], 16)), 0)
+    return res
 
 
 def print_text(out: dict, want_list: bool) -> None:
@@ -875,6 +902,11 @@ def print_text(out: dict, want_list: bool) -> None:
             for r in v["remaining"]:
                 print(f"    {r['module']:8s} {r['address']:>16s} {r['reference']:>16s} {r['size']:6X} "
                       f"{r['category']:12s} {r['address_status']:14s} {r['name']}")
+    mc = out.get("original_compiler", {})
+    if mc.get("present"):
+        print(f"\nMatched with the original compiler ({mc['path']}; counted apart, not as decompiled):")
+        for vid, v in sorted(mc["versions"].items()):
+            print(f"  {vid}: {v['matched']} of {v['rows']} functions checked, {v['matched_bytes']} B")
     c = out["auto_names"]["decomp_dir"]
     print(f"\nAutomatic names in {c['path']}" + ("" if c["present"] else " (folder missing)") + f": {c['count']}"
           + (" (" + ", ".join(f"{k} {n}" for k, n in c["by_kind"].items()) + ")" if c["by_kind"] else ""))

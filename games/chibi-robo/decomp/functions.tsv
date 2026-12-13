@@ -124,3 +124,7 @@ hsd_tev_stage_to_num	dol	801B8B6C	801BB468	0xD0	verified	yes
 hsd_tex_coord_id_to_num	dol	801B8CFC	801BB5F8	0xC8	verified	yes
 hsd_state_register_tex_gen	dol	801B86E8	801BAFE4	0x30	verified	yes
 hsd_state_assign_tev	dol	801B875C	801BB058	0x2C	verified	yes
+hsd_render_init_alloc_data	dol	801B8134	801BAA30	0x5C	unverified	-
+hsd_state_disable_channel_lighting	dol	801B8534	801BAE30	0xF8	verified	yes
+hsd_setup_tev_stage	dol	801B87B8	801BB0B4	0xF8	unverified	-
+hsd_setup_tev_stage_all	dol	801B88B0	801BB1AC	0x13C	verified	yes
