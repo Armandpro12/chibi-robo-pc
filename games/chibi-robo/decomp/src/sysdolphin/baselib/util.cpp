@@ -2,15 +2,25 @@
 //
 // Original unit: sysdolphin/baselib/util.c [hypothesis: name and unit from doldecomp/melee (names only), symbol
 // supplement]. The code was written from the disassembly of both versions (identical in US and PAL). Structure:
-// GXColor (lobj.h).
-#include "lobj.h"
-
+// GXColor (Dolphin SDK name, GXTypes.h, as cbr_decomp's headers use it: CC0 1.0).
 #include "decomp/gc_abi.h"
 #include "decomp/gc_mem.h"
 
 namespace hsd {
 
+using gc::be;
+using gc::ptr;
 using gc::u32;
+using gc::u8;
+
+// A GX colour: red, green, blue, alpha, one byte each.
+struct GXColor {
+    be<u8> r;
+    be<u8> g;
+    be<u8> b;
+    be<u8> a;
+};
+static_assert(sizeof(GXColor) == 4, "guest layout of GXColor");
 
 namespace {
 
