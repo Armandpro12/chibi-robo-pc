@@ -170,6 +170,9 @@ struct call_record {
     u32 reserve_addr_after = 0;
     std::vector<byte_write> written_before; // bytes the function wrote before the call (current values), not the dead stack
     std::vector<byte_write> callee_writes;  // bytes the callee wrote (value before, value after)
+    // Argument registers that point into the original's own frame, with the bytes there ("Arguments in a guest
+    // frame", gc_oracle_compare.h).
+    std::vector<oracle::frame_pointee> pointees;
     // Exclusive cycles of the original from its entry up to this call instruction included (issue #68): the cycles of
     // the run so far, less those of the calls before, plus those still pending in its block. Checked against the
     // prefix the gateway charges before the decompiled version's call (oracle_replay_call).
@@ -624,6 +627,27 @@ void check_history(GcrtCpu* g, function_state& f, u32 from, u32 to) {
 
 cpu_snapshot take(const CPUState* c);
 
+// Arguments in a guest frame (gc_oracle_compare.h): each argument register of the call that points into the
+// original's own frame [r1, entry r1), with up to frame_pointee_bytes bytes there and those written during the run.
+void record_pointees(call_record& rec, u32 r1) {
+    const u32 low = oracle::canonical_address(r1), high = oracle::canonical_address(s_entry_r1);
+    for (unsigned r = 3; r <= 10; r++) {
+        const u32 a = oracle::canonical_address(rec.before.gpr[r]);
+        if (a < low || a >= high)
+            continue;
+        oracle::frame_pointee p;
+        p.reg = static_cast<u8>(r);
+        p.address = a;
+        p.length = std::min(oracle::frame_pointee_bytes, high - a);
+        for (u32 i = 0; i < p.length; i++)
+            p.bytes[i] = read_byte(a + i);
+        for (const byte_write& b : s_original_writes.bytes()) // unsorted here: every store of the run so far
+            if (b.address - a < p.length)
+                p.defined |= u64{1} << (b.address - a);
+        rec.pointees.push_back(p);
+    }
+}
+
 bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
     if (s_running != &f || !s_in_original || s_call_active)
         return false;
@@ -650,6 +674,7 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
         c->lr = address + 4u;
     rec.written_before = live_writes(s_original_writes);
     rec.before = take(c).regs;
+    record_pointees(rec, c->gpr[1]);
     {
         const u64 pending = c->downcount < 0 ? static_cast<u64>(-c->downcount) : 0u;
         const u64 run = g->cycles + pending - s_cost_start;
@@ -1838,12 +1863,37 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
                              static_cast<unsigned long long>(prefix));
         }
     }
-    for (unsigned r = 3; r <= 10; r++)
-        if ((argument_gprs >> r) & 1u && c->gpr[r] != k.before.gpr[r]) {
+    // Arguments in a guest frame (gc_oracle_compare.h): a slot of the decompiled version's frame against a pointer
+    // into the original's frame, compared by content; any other register by value.
+    oracle::pointee_pair pairs[8];
+    std::size_t pair_count = 0;
+    for (unsigned r = 3; r <= 10; r++) {
+        if (!((argument_gprs >> r) & 1u))
+            continue;
+        const u32 slot = guest_frame::slot_size(c->gpr[r]);
+        const oracle::frame_pointee* p = nullptr;
+        for (const oracle::frame_pointee& q : k.pointees)
+            if (q.reg == r)
+                p = &q;
+        if (slot && p) {
+            u8 bytes[oracle::frame_pointee_bytes] = {};
+            const u32 size = std::min(slot, oracle::frame_pointee_bytes);
+            for (u32 i = 0; i < size; i++)
+                bytes[i] = read_byte(c->gpr[r] + i);
+            pairs[pair_count++] = oracle::pointee_pair{p->address, oracle::canonical_address(c->gpr[r]), size};
+            if (const int i = oracle::pointee_difference(*p, bytes, size); i >= 0) {
+                std::snprintf(what, sizeof(what), "call%zu.r%u*", index, r);
+                s_call_diffs.push_back(difference{"", p->address + static_cast<u32>(i), p->bytes[i], bytes[i]});
+                std::snprintf(s_call_diffs.back().what, sizeof(what), "%s", what);
+            }
+            continue;
+        }
+        if (c->gpr[r] != k.before.gpr[r]) {
             std::snprintf(what, sizeof(what), "call%zu.r%u", index, r);
             s_call_diffs.push_back(difference{"", target, k.before.gpr[r], c->gpr[r]});
             std::snprintf(s_call_diffs.back().what, sizeof(what), "%s", what);
         }
+    }
     for (unsigned r = 1; r <= 8; r++) {
         u64 bits;
         std::memcpy(&bits, &c->fpr[r], sizeof(bits));
@@ -1884,9 +1934,16 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
             break; // the first one tells
         }
         // Replay of the callee: its stores (added to the decompiled side's writes, so they are compared and undone).
+        // With a guest frame open, its stores into the original's frame go to the slots or are dropped
+        // (gc_oracle_compare.h replay_target); without one, every store as it was.
+        const bool frame_open = guest_frame::open();
         for (const byte_write& b : k.callee_writes) {
-            s_observer->writes.add(b.address, 1, read_byte(b.address));
-            write_byte(b.address, b.after);
+            u32 to = b.address;
+            if (frame_open && !oracle::replay_target(b.address, pairs, pair_count, true, s_entry_r1,
+                                                     s_compare_dead_stack, &to))
+                continue;
+            s_observer->writes.add(to, 1, read_byte(to));
+            write_byte(to, b.after);
         }
     }
     // Then the registers the callee may change (EABI volatile): r0, r3..r12, f0..f13, CR0, CR1, CR5..CR7, CTR, XER,

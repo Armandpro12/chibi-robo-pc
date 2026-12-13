@@ -101,6 +101,7 @@ template <class U, class T> inline U* ptr_cast(T* pointer) { return (U*)pointer;
 #include "decomp/gc_path.h"
 
 #include <cmath>
+#include <tuple>
 #include <type_traits>
 
 #define GC_ORIGINAL_COMPILER 0
@@ -238,18 +239,27 @@ public:
 template <class F> u32 guest_argument(const guest_function_pointer<F>& function) { return function.address(); }
 
 /* --- calls of guest functions with the source's arguments ------------------------------------------------------- */
-/* An argument as a guest register holds it: a field's value, a guest pointer, the guest address of an object of
- * guest memory given by a host pointer (a field, `this`), or of a game global. */
+/* An argument as a guest register holds it: a field's value, a guest pointer, the address of a game global; then, in
+ * the call's guest frame (gc::abi::frame_argument), the guest address of an object given by a host pointer (a field
+ * or `this` in guest memory as it is; a local of the decompiled code copied into a slot, and back after the call),
+ * or of a copy of an aggregate passed by value. */
 template <class T> T guest_argument(T value) { return value; }
 template <class T> T guest_argument(::gc::be<T> value) { return ::gc::load(value); }
-template <class T> ::gc::ptr<T> guest_argument(T* object) { return ::gc::address_of(*object); }
 template <class T, auto Id> auto guest_argument(const ::gc::global<T, Id>& global) { return global.address(); }
 
 template <class R, class... A> R call_guest(u32 address, A... args) {
-    return ::gc::abi::call_guest<R>(address, guest_argument(args)...);
+    ::gc::abi::guest_frame frame;
+    /* braces: the arguments are converted (and their slots placed) from left to right */
+    const std::tuple converted{::gc::abi::frame_argument(frame, guest_argument(args))...};
+    frame.enter();
+    return std::apply([address](auto... a) { return ::gc::abi::call_guest<R>(address, a...); }, converted);
 }
 template <class... A> [[noreturn]] void call_guest_no_return(u32 address, A... args) {
-    ::gc::abi::call_no_return(address, guest_argument(args)...);
+    ::gc::abi::guest_frame frame;
+    const std::tuple converted{::gc::abi::frame_argument(frame, guest_argument(args))...};
+    frame.enter();
+    std::apply([address](auto... a) { ::gc::abi::call_no_return(address, a...); }, converted);
+    __builtin_unreachable();
 }
 } // namespace gcsrc
 

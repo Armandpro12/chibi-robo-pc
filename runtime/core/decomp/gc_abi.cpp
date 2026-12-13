@@ -13,6 +13,7 @@ extern "C" {
 
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <vector>
 
 namespace gc::abi {
@@ -470,6 +471,102 @@ bool registered_uses_fpu(u32 address) noexcept {
 GcrtCpu* current_cpu() noexcept {
     return s_cpu;
 }
+
+// --- guest frames (gc_abi.h guest_frame) ---------------------------------------------------------------------------
+namespace {
+// Innermost open frame of this thread (read by the oracle while it replays a call).
+thread_local guest_frame* s_open_frame = nullptr;
+
+void store_guest_word(u32 address, u32 value) {
+    gc::store(*ptr_from_guest_address<gc::be<u32>>(address), value); // seen by the store hook and the observer
+}
+} // namespace
+
+} // namespace detail
+
+guest_frame::guest_frame() noexcept : exceptions_(std::uncaught_exceptions()) {}
+
+u32 guest_frame::place(const void* host, u32 size, void* out) {
+    for (u32 i = 0; i < count_; i++) {
+        const slot& s = slots_[i];
+        const auto* a = static_cast<const unsigned char*>(host);
+        const auto* b = static_cast<const unsigned char*>(s.host);
+        if (a == b && size == s.size) {
+            if (out)
+                slots_[i].out = out;
+            return s.address; // the same object given twice (PSVECNormalize(&v, &v)): one slot
+        }
+        if (a < b + s.size && b < a + size)
+            gc::detail::fault("gc_abi: two overlapping host objects given to one guest call", 0u, size);
+    }
+    if (count_ == max_slots || entered_)
+        gc::detail::fault("gc_abi: guest frame full, or a slot placed after the frame was opened", 0u, size);
+    if (count_ == 0) {
+        entry_r1_ = detail::current_cpu()->state.gpr[1];
+        low_ = entry_r1_ & ~7u;
+    }
+    low_ = (low_ - size) & ~7u;
+    slots_[count_++] = slot{host, out, low_, size};
+    for (u32 i = 0; i < size; i += 4) {
+        unsigned char b[4];
+        std::memcpy(b, static_cast<const unsigned char*>(host) + i, 4);
+        detail::store_guest_word(low_ + i, (u32{b[0]} << 24) | (u32{b[1]} << 16) | (u32{b[2]} << 8) | b[3]);
+    }
+    return low_;
+}
+
+void guest_frame::enter() noexcept {
+    if (count_ == 0)
+        return;
+    // Back chain at 0(r1), the callee's LR save word at 4(r1), slots from 8(r1); 16-byte aligned.
+    const u32 base = (low_ - 8u) & ~15u;
+    detail::store_guest_word(base, entry_r1_);
+    detail::current_cpu()->state.gpr[1] = base;
+    entered_ = true;
+    outer_ = detail::s_open_frame;
+    detail::s_open_frame = this;
+}
+
+guest_frame::~guest_frame() {
+    if (!entered_)
+        return;
+    detail::current_cpu()->state.gpr[1] = entry_r1_;
+    detail::s_open_frame = outer_;
+    if (std::uncaught_exceptions() != exceptions_)
+        return; // the call did not return (call_no_return): nothing to copy back
+    for (u32 i = 0; i < count_; i++) {
+        const slot& s = slots_[i];
+        if (!s.out)
+            continue;
+        for (u32 k = 0; k < s.size; k += 4) {
+            u32 v;
+            {
+#if defined(GC_MEM_OBSERVER)
+                // The frame's own bytes are not reads of the decompiled function's starting state.
+                const gc::detail::observer_call quiet;
+#endif
+                v = gc::load(*ptr_from_guest_address<gc::be<u32>>(s.address + k));
+            }
+            const unsigned char b[4] = {static_cast<unsigned char>(v >> 24), static_cast<unsigned char>(v >> 16),
+                                        static_cast<unsigned char>(v >> 8), static_cast<unsigned char>(v)};
+            std::memcpy(static_cast<unsigned char*>(s.out) + k, b, 4);
+        }
+    }
+}
+
+u32 guest_frame::slot_size(u32 address) noexcept {
+    if (const guest_frame* f = detail::s_open_frame)
+        for (u32 i = 0; i < f->count_; i++)
+            if (((f->slots_[i].address ^ address) & 0x3FFFFFFFu) == 0)
+                return f->slots_[i].size;
+    return 0;
+}
+
+bool guest_frame::open() noexcept {
+    return detail::s_open_frame != nullptr;
+}
+
+namespace detail {
 
 #if defined(GC_DECOMP_ORACLE)
 u64 guest_calls = 0;
