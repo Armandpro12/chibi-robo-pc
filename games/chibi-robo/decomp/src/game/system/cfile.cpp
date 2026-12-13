@@ -188,7 +188,7 @@ void CFile::Read(PTR(const char) path, u32 offset, u32 size)
 // Status of the read (1: under way, 0: done, negative: error); the buffer's cache lines are invalidated once done.
 s32 CFile::ReadCheck()
 {
-    if (status == 0)
+    if (GC_FALLS_THROUGH(status == 0))
         DCInvalidateRange(buffer, size);
     return status;
 }
@@ -302,16 +302,16 @@ s32 CFile::ReadAsync(PTR(const char) path, u32 offset, u32 size, s32 from_aram)
 s32 CFile::ConvertPathToEntrynum(PTR(const char) path)
 {
     s32 entry = -1;
-    if (current_archive)
+    if (GC_FALLS_THROUGH(current_archive))
         entry = ARCConvertPathToEntrynum(&current_archive->handle, path);
-    if (entry < 0)
+    if (GC_FALLS_THROUGH(entry < 0))
         entry = DVDConvertPathToEntrynum(path);
     return entry;
 }
 
 void CFileA::Free()
 {
-    if (buffer) {
+    if (GC_FALLS_THROUGH(buffer)) {
         OSFreeToHeap(gFileHeap, buffer);
         buffer = NULL;
     }

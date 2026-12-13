@@ -118,10 +118,10 @@ GC_DECOMP_EXPORT(cfile_archive_read_async, method_entry<&CFileArchive::ReadAsync
 GC_DECOMP_EXPORT(cfile_read_ex, method_entry<&CFile::ReadEx>::call, gc::abi::flag_none);
 GC_DECOMP_EXPORT(cfile_close, method_entry<&CFile::Close>::call, gc::abi::flag_none);
 GC_DECOMP_EXPORT(cfile_read, method_entry<&CFile::Read>::call, gc::abi::flag_none);
-GC_DECOMP_EXPORT(cfile_read_check, method_entry<&CFile::ReadCheck>::call, gc::abi::flag_none);
+GC_DECOMP_EXPORT(cfile_read_check, method_entry<&CFile::ReadCheck>::call, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cfile_read_async, method_entry<&CFile::ReadAsync>::call, gc::abi::flag_none);
-GC_DECOMP_EXPORT(cfile_convert_path_to_entrynum, method_entry<&CFile::ConvertPathToEntrynum>::call, gc::abi::flag_none);
-GC_DECOMP_EXPORT(cfile_a_free, method_entry<&CFileA::Free>::call, gc::abi::flag_none);
+GC_DECOMP_EXPORT(cfile_convert_path_to_entrynum, method_entry<&CFile::ConvertPathToEntrynum>::call, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cfile_a_free, method_entry<&CFileA::Free>::call, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cfile_a_alloc, method_entry<&CFileA::Alloc>::call, gc::abi::flag_none);
 GC_DECOMP_EXPORT(cfile_free, method_entry<&CFile::Free>::call, gc::abi::flag_none);
 GC_DECOMP_EXPORT(cfile_alloc, method_entry<&CFile::Alloc>::call, gc::abi::flag_none);
