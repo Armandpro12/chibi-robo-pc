@@ -159,7 +159,7 @@ GC_DECOMP_EXPORT(hsd_state_set_num_tex_gens, hsd_tev::HSD_StateSetNumTexGens, gc
 GC_DECOMP_EXPORT(hsd_state_set_num_tev_stages, hsd_tev::HSD_StateSetNumTevStages, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_state_invalidate_color_channel, hsd_tev::HSD_StateInvalidateColorChannel, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_channel_to_num, hsd_tev::HSD_Channel2Num, gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(hsd_tev_stage_to_index, hsd_tev::HSD_TevStage2Index, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_tev_stage_to_index, hsd_tev::HSD_Index2TevStage, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tev_stage_to_num, hsd_tev::HSD_TevStage2Num, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tex_coord_id_to_num, hsd_tev::HSD_TexCoordID2Num, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_state_register_tex_gen, hsd_tev::HSD_StateRegisterTexGen, gc::abi::flag_path_marked);

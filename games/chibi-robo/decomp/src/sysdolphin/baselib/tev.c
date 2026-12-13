@@ -239,7 +239,7 @@ s32 HSD_StateGetNumTevStages(void)
 /* Assigns the next TEV stage: counts it and returns its stage identifier. */
 u32 HSD_StateAssignTev(void)
 {
-    return GC_CALL(HSD_TevStage2Index)(current_tev++);
+    return GC_CALL(HSD_Index2TevStage)(current_tev++);
 }
 
 /* Gives the GX library the number of TEV stages assigned, then counts again from zero. */
@@ -312,10 +312,12 @@ s32 HSD_Channel2Num(s32 channel)
     return 0;
 }
 
-/* Index (0 to 15) of a TEV stage identifier. An identifier past the last stage fails an assertion. */
-u32 HSD_TevStage2Index(u32 stage)
+/* TEV stage identifier of the stage at `index` (0 to 15): the identifiers GX_TEVSTAGE0 to GX_TEVSTAGE15 are 0 to 15.
+ * An index past the last stage fails an assertion. Name: melee's HSD_Index2TevStage, the function whose assertion
+ * line maps to this one's with the same offset as the unit's three other assertions (notes/decomp.md). */
+u32 HSD_Index2TevStage(u32 index)
 {
-    switch (GC_PATH_JUMP_TABLE(stage, GX_MAX_TEVSTAGE)) {
+    switch (GC_PATH_JUMP_TABLE(index, GX_MAX_TEVSTAGE)) {
     case 0: return 0;
     case 1: return 1;
     case 2: return 2;

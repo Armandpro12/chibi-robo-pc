@@ -16,7 +16,7 @@ HSD_StateSetNumTevStages	GGTE01	801B8788	matched	GC/1.3.2	base
 HSD_SetupTevStage	GGTE01	801B87B8	matched	GC/1.3.2	base
 HSD_SetupTevStageAll	GGTE01	801B88B0	matched	GC/1.3.2	base
 HSD_Channel2Num	GGTE01	801B89EC	matched	GC/1.3.2	base
-HSD_TevStage2Index	GGTE01	801B8A9C	matched	GC/1.3.2	base
+HSD_Index2TevStage	GGTE01	801B8A9C	matched	GC/1.3.2	base
 HSD_TevStage2Num	GGTE01	801B8B6C	matched	GC/1.3.2	base
 HSD_SetTevRegAll	GGTE01	801B8C3C	matched	GC/1.3.2	base
 HSD_TexCoordID2Num	GGTE01	801B8CFC	matched	GC/1.3.2	base
@@ -38,7 +38,7 @@ HSD_StateSetNumTevStages	GGTP01	801BB084	matched	GC/1.3.2	base
 HSD_SetupTevStage	GGTP01	801BB0B4	matched	GC/1.3.2	base
 HSD_SetupTevStageAll	GGTP01	801BB1AC	matched	GC/1.3.2	base
 HSD_Channel2Num	GGTP01	801BB2E8	matched	GC/1.3.2	base
-HSD_TevStage2Index	GGTP01	801BB398	matched	GC/1.3.2	base
+HSD_Index2TevStage	GGTP01	801BB398	matched	GC/1.3.2	base
 HSD_TevStage2Num	GGTP01	801BB468	matched	GC/1.3.2	base
 HSD_SetTevRegAll	GGTP01	801BB538	matched	GC/1.3.2	base
 HSD_TexCoordID2Num	GGTP01	801BB5F8	matched	GC/1.3.2	base

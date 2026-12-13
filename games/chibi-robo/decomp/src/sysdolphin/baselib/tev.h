@@ -138,7 +138,7 @@ enum { GX_MAX_TEVSTAGE = 16 };
 
 /* Functions of the unit called before their definition. */
 s32 HSD_Channel2Num(s32 channel);
-u32 HSD_TevStage2Index(u32 stage);
+u32 HSD_Index2TevStage(u32 index);
 u32 HSD_TevStage2Num(u32 stage);
 s32 HSD_TexCoordID2Num(s32 coord);
 
