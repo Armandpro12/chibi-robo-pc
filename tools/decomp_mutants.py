@@ -9,6 +9,13 @@ Mutants never leave the build folder: each is a temporary copy of one source fil
 build/, compiled alone and linked with the unchanged objects of the replay. Nothing here writes to the decompiled
 sources, the production build or the oracle build; --out outside build/, or build/ itself, is refused.
 
+Sources: every *.cpp of the decompiled sources, and the pairs of the matching format, <name>.c (or <name>.cpp), the
+single source both compilers build, with <name>_exports.cpp, its clang companion that #includes it and holds the
+GC_DECOMP_EXPORT lines. A pair is one unit: functions and mutations in the source only (never in the companion, which
+binds the source to the guest), exports from the companion, and the companion is what is compiled (with the mutated
+copy of the source beside it). A companion that does not include <name>.c or <name>.cpp, an export whose function the
+source does not define, or a .c source without a companion is an error, never a unit with no mutant.
+
 Operators (OPERATORS, on the functions of the table, their helpers in the same file, the constants and field types
 they use): invert_branch (a condition, each operand of || and &&, == and != outside conditions), relational (< and <=,
 > and >=), constant (a literal +1, -1), removed_write (a store or a local update becomes an empty statement),
@@ -38,7 +45,9 @@ Sorting survivors: --triage FILE (default games/<game>/decomp/oracle_mutants/tri
   <mutant id> <verdict> <reason>
 verdict: equivalent (no input can tell it from the source in final memory: the reason says why), hypothesis (not proven either way,
 the reason says what would settle it), case:<synthetic label> (the case added to kill it), gap (a real gap, no case
-yet). The ids are stable while the mutated text does not change. Survivors with no line are listed as untriaged.
+yet). The ids are stable while the mutated text does not change; sources are read with LF line ends, so a CRLF copy
+gives the same ids (the context of a mutant is a window of characters, which a CR would shift). Survivors with no
+line are listed as untriaged.
 
 Prediction: a run on a batch (--functions) expects --prediction NOTE, a note written before the run that holds a line
   mutants-prediction: survivors=<n> gaps=<n>
@@ -356,28 +365,71 @@ class Mutant:
 
 @dataclass
 class Unit:
-    path: Path
+    path: Path                # the source that is parsed and mutated
     text: str
     code: str
     functions: list[Function]
     exports: dict[str, str]   # table name -> C++ function name
     headers: dict[Path, tuple[str, str]] = field(default_factory=dict)  # sibling header -> (text, blanked)
+    companion: Path | None = None  # a pair's <name>_exports.cpp: compiled in place of `path`, never mutated
+
+    @property
+    def compiled(self) -> Path:
+        """The source of the replay object this unit's mutants replace."""
+        return self.companion or self.path
 
 
 EXPORT = re.compile(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,\s*([\w:]+)\s*,")
+COMPANION = "_exports.cpp"
+INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.M)
 
 
-def read_unit(path: Path) -> Unit:
-    text = path.read_bytes().decode("utf-8")
+def read_unit(path: Path, companion: Path | None = None) -> Unit:
+    """The unit of source `path`; its exports are read from `companion` when there is one."""
+    text = read_source(path)
     code = blank(text)
-    exports = {m.group(1): m.group(2).split("::")[-1] for m in EXPORT.finditer(code)}
+    exporting = read_source(companion) if companion else text
+    exports = {m.group(1): m.group(2).split("::")[-1] for m in EXPORT.finditer(blank(exporting))}
     if not exports:
-        exports = {m.group(1): m.group(2).split("::")[-1] for m in EXPORT.finditer(text)}
-    unit = Unit(path, text, code, functions_in(code), exports)
+        exports = {m.group(1): m.group(2).split("::")[-1] for m in EXPORT.finditer(exporting)}
+    unit = Unit(path, text, code, functions_in(code), exports, companion=companion)
     for h in sorted(path.parent.glob("*.h")):
-        t = h.read_bytes().decode("utf-8")
+        t = read_source(h)
         unit.headers[h] = (t, blank(t))
     return unit
+
+
+def read_source(path: Path) -> str:
+    return path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+
+
+def read_units(folder: Path) -> list[Unit]:
+    """The units of the decompiled sources under `folder`: each pair <name>.c or <name>.cpp + <name>_exports.cpp, and
+    each other *.cpp; in the order of the compiled files. Malformed pairs stop the run (module header)."""
+    units: list[Unit] = []
+    paired: set[Path] = set()
+    for companion in sorted(folder.rglob(f"*{COMPANION}")):
+        stem = companion.name[:-len(COMPANION)]
+        names = [f"{stem}.c", f"{stem}.cpp"]
+        included = [n for n in INCLUDE.findall(read_source(companion)) if n in names]
+        if not included:
+            raise SystemExit(f"{companion}: a companion must #include its source, {' or '.join(names)}: none found")
+        source = companion.parent / included[0]
+        if not source.is_file():
+            raise SystemExit(f"{companion}: includes {included[0]}, which does not exist")
+        unit = read_unit(source, companion)
+        defined = {f.name for f in unit.functions}
+        absent = sorted(f"{row} ({cpp})" for row, cpp in unit.exports.items() if cpp not in defined)
+        if not unit.exports or absent:
+            raise SystemExit(f"{companion}: " + (f"exports functions that {source.name} does not define: "
+                                                 f"{', '.join(absent)}" if absent else "no GC_DECOMP_EXPORT line"))
+        units.append(unit)
+        paired.add(source)
+    lone = [str(c) for c in sorted(folder.rglob("*.c")) if c not in paired]
+    if lone:
+        raise SystemExit(f"a .c source needs its <name>{COMPANION} companion: {', '.join(lone)}")
+    units += [read_unit(p) for p in sorted(folder.rglob("*.cpp")) if p not in paired and not p.name.endswith(COMPANION)]
+    return sorted(units, key=lambda u: u.compiled)
 
 
 def callees(code: str, fn: Function, names: set[str]) -> set[str]:
@@ -636,8 +688,9 @@ class Build:
 
 
 def compile_copy(build: Build, source: Path, headers: list[Path], folder: Path, replaced: dict[Path, str]) -> Path | None:
-    """Compiles `source` from a copy in `folder`, with its sibling headers (a relative include finds the copies):
-    from that folder with a relative file name, so the path never reaches the object."""
+    """Compiles `source` from a copy in `folder`, with its sibling headers (and, for a pair, the source the companion
+    includes) copied beside it (a relative include finds the copies): from that folder with a relative file name, so
+    the path never reaches the object."""
     folder.mkdir(parents=True, exist_ok=True)
     for p in [source, *headers]:
         target = folder / p.name
@@ -820,8 +873,7 @@ def run(args, oracle) -> int:
             raise SystemExit(f"not in the functions table: {', '.join(sorted(missing))}")
     else:
         selected = {f.name for f in table if f.status == args.status}
-    sources = sorted((tc.ROOT / "games" / game / "decomp" / "src").rglob("*.cpp"))
-    units = [read_unit(p) for p in sources]
+    units = read_units(tc.ROOT / "games" / game / "decomp" / "src")
     mutants: list[Mutant] = []
     for unit in units:
         mutants += mutants_of_unit(unit, selected, operators)
@@ -901,12 +953,16 @@ def run(args, oracle) -> int:
     build.work.mkdir(parents=True, exist_ok=True)
     unit_of = {u.path: u for u in units}
 
+    def beside(unit: Unit) -> list[Path]:
+        """The files copied beside the compiled source: a pair's source, the sibling headers."""
+        return [*([unit.path] if unit.companion else []), *unit.headers]
+
     def baseline_code(unit: Unit) -> str:
-        if unit.path not in build.baseline_code:
-            folder = out / "base-copies" / unit.path.stem
-            obj = compile_copy(build, unit.path, list(unit.headers), folder, {})
-            build.baseline_code[unit.path] = code_sections(obj) if obj else ""
-        return build.baseline_code[unit.path]
+        if unit.compiled not in build.baseline_code:
+            folder = out / "base-copies" / unit.compiled.stem
+            obj = compile_copy(build, unit.compiled, beside(unit), folder, {})
+            build.baseline_code[unit.compiled] = code_sections(obj) if obj else ""
+        return build.baseline_code[unit.compiled]
 
     for unit in units:
         if any(m.file == unit.path for m in mutants):
@@ -923,13 +979,13 @@ def run(args, oracle) -> int:
         folder = build.work / str(index)
         result = {"id": m.id, "operator": m.operator, "function": m.function, "file": m.file.name, "line": m.line,
                   "before": m.before, "after": m.after, "targets": m.targets, "versions": {}}
-        obj = compile_copy(build, m.file, list(unit.headers), folder, replaced)
+        obj = compile_copy(build, unit.compiled, beside(unit), folder, replaced)
         if obj is None:
             result["outcome"] = "invalid"
-        elif build.baseline_code.get(m.file) and code_sections(obj) == build.baseline_code[m.file]:
+        elif build.baseline_code.get(unit.compiled) and code_sections(obj) == build.baseline_code[unit.compiled]:
             result["outcome"] = "equivalent"
         else:
-            exe = link(build, {m.file: obj}, folder)
+            exe = link(build, {unit.compiled: obj}, folder)
             if exe is None:
                 result["outcome"] = "invalid"
             else:
