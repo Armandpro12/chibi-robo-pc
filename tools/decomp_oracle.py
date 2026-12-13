@@ -268,6 +268,9 @@ def cmd_run(args) -> int:
                "--exe", str(exe), "--scenarios", scenarios, "--label", args.label]
         for key, value in own.items():
             cmd += ["--env", f"{key}={value}"]
+        if "GCRT_DECOMP_ORACLE_SYNTHETIC" in own:
+            # The references ran no synthetic case: compared on purpose (images, audio, saves), the gap is reported.
+            cmd += ["--compare-arg=--allow-case-set-mismatch"]
         for item in args.env:
             cmd += ["--env", item]
         print("+", " ".join(cmd), flush=True)

@@ -33,6 +33,10 @@ Criteria (default values documented in `notes/validation.md`, calibrated by `too
     and same sizes (failure otherwise), identical content (otherwise a warning with the number of differing bytes
     and, for a GCI file, the affected area); the preparation of a chained scenario (`user_seed_files`) is compared
     the same way. A run recorded before this list existed (no `user_files`) is not compared on this point.
+ 8. Synthetic cases of the decompilation oracle (GCRT_DECOMP_ORACLE_SYNTHETIC, issue #72): they run inside the game
+    process and change guest cycles and blocks. Two runs with different case sets are refused (exit code 2, both
+    values in the message) unless --allow-case-set-mismatch, which writes the gap at the head of the report; a run
+    that does not record its case set is reported as "unknown" (warning), never refused.
 """
 
 from __future__ import annotations
@@ -684,6 +688,17 @@ def clock_checks(a: dict, b: dict) -> list[Check]:
                   '"Load Game" cursor may differ without a regression')]
 
 
+def case_set_check(cs: dict) -> Check:
+    """The synthetic case sets of both runs (cs: case_set entry of the report)."""
+    if cs["verdict"] == "same":
+        return Check("oracle synthetic cases", INFO, f"same on both sides: {cs['a']}")
+    if cs["verdict"] == "unknown":
+        return Check("oracle synthetic cases", WARN, f"UNKNOWN: A {cs['a']}, B {cs['b']}: cannot tell whether both runs "
+                                                    f"executed the same cases (guest cycles and blocks may differ)")
+    return Check("oracle synthetic cases", WARN, f"DIFFERENT, accepted by --allow-case-set-mismatch: A {cs['a']}, "
+                                                f"B {cs['b']}: guest cycles and blocks are not comparable")
+
+
 def run_checks(a: dict, b: dict) -> list[Check]:
     checks = []
     for tag, r in (("reference", a), ("candidate", b)):
@@ -725,6 +740,11 @@ def worst(statuses: list[str]) -> str:
 
 def render_md(report: dict) -> str:
     L = [f"# A/B comparison: {report['scenario']}", ""]
+    cs = report.get("case_set") or {}
+    if cs.get("verdict") in ("different", "unknown"):
+        L.append(f"- **Oracle synthetic cases {cs['verdict'].upper()}**"
+                 f"{' (accepted by --allow-case-set-mismatch)' if cs['verdict'] == 'different' else ''}: "
+                 f"A {cs['a']}; B {cs['b']}")
     L.append(f"- Reference (A): `{report['ref_run']}`")
     L.append(f"- Candidate (B): `{report['cand_run']}`")
     L.append(f"- **Verdict: {'REGRESSION' if report['regression'] else 'NO REGRESSION'}** "
@@ -765,13 +785,22 @@ def render_md(report: dict) -> str:
 
 
 def compare_runs(run_a: Path, run_b: Path, out: Path, tol: dict, hw_zero: str | None, hw_except: set[str],
-                 ignore_watch: set[str], all_diffs: bool = False) -> dict:
+                 ignore_watch: set[str], all_diffs: bool = False, allow_case_set_mismatch: bool = False) -> dict:
     a, b = load_run(run_a), load_run(run_b)
     if "scenario" not in a or "scenario" not in b:
         raise SystemExit('Both runs must come from tools/run.py --scenario (run.json without "scenario")')
+    ca, cb = abtrace.case_set(run_a, a), abtrace.case_set(run_b, b)
+    case_set = {"a": ca["text"], "b": cb["text"], "verdict": abtrace.compare_case_sets(ca, cb),
+                "allowed": allow_case_set_mismatch}
+    if case_set["verdict"] == "different" and not allow_case_set_mismatch:
+        print(f"compare_ab: refused: the two runs did not execute the same synthetic oracle cases "
+              f"(GCRT_DECOMP_ORACLE_SYNTHETIC; the cases change guest cycles and blocks): A (reference) {ca['text']}; "
+              f"B (candidate) {cb['text']}. Compare runs made with the same case set, or pass "
+              f"--allow-case-set-mismatch (the gap is written at the head of the report).", file=sys.stderr)
+        raise SystemExit(2)
     out.mkdir(parents=True, exist_ok=True)
     sections: dict[str, list] = {}
-    exec_checks = run_checks(a, b)
+    exec_checks = run_checks(a, b) + [case_set_check(case_set)]
     sections["execution"] = [c.to_dict() for c in exec_checks]
     cp_rows = compare_checkpoints(a, b, tol, out, all_diffs)
     sections["checkpoints"] = cp_rows
@@ -808,7 +837,7 @@ def compare_runs(run_a: Path, run_b: Path, out: Path, tol: dict, hw_zero: str | 
     report = {
         "scenario": a["scenario"]["name"], "ref_run": str(run_a), "cand_run": str(run_b),
         "regression": counts[FAIL] > 0, "counts": counts, "failures": failures, "tolerances": tol,
-        "sections": sections, "audio": audio_res,
+        "case_set": case_set, "sections": sections, "audio": audio_res,
     }
     (out / "ab-report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     (out / "ab-report.md").write_text(render_md(report), encoding="utf-8")
@@ -826,6 +855,9 @@ def main() -> int:
     p.add_argument("--ignore-watch", default="", help="[run.watch] addresses not to compare (function replaced by native code)")
     p.add_argument("--all-diffs", action="store_true", help="write a difference image for every checkpoint")
     p.add_argument("--json", action="store_true", help="print only the JSON")
+    p.add_argument("--allow-case-set-mismatch", action="store_true",
+                   help="compare runs whose oracle synthetic cases differ (refused otherwise, exit code 2); the gap is "
+                        "written at the head of the report")
     p.add_argument("--profile", choices=sorted(PROFILES), default="exact",
                    help="set of tolerances: exact (default, deterministic runs) or realtime (candidate paced by the PC)")
     for k, v in DEFAULTS.items():
@@ -852,7 +884,8 @@ def main() -> int:
     out = args.out or args.cand
     report = compare_runs(args.ref, args.cand, out, tol, args.hw_zero,
                           {s.strip().lower() for s in args.hw_except.split(",") if s.strip()},
-                          {s.strip().upper() for s in args.ignore_watch.split(",") if s.strip()}, args.all_diffs)
+                          {s.strip().upper() for s in args.ignore_watch.split(",") if s.strip()}, args.all_diffs,
+                          args.allow_case_set_mismatch)
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
     else:
