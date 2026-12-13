@@ -81,7 +81,7 @@ static inline u32 HSD_LObjGetType(PTR(HSD_LObj) lobj)
 /* Priority of a light in the current list (its low byte). */
 static inline u8 HSD_LObjGetPriority(PTR(HSD_LObj) lobj)
 {
-    if (lobj == NULL)
+    if (GC_FALLS_THROUGH(lobj == NULL))
         __assert(GC_TEXT(lobj_header_file, "lobj.h"), 355, GC_TEXT(lobj_assert_lobj, "lobj"));
     return lobj->priority;
 }
@@ -89,9 +89,9 @@ static inline u8 HSD_LObjGetPriority(PTR(HSD_LObj) lobj)
 /* One more reference to an object; the count must not reach the "not counted" value. */
 static inline void HSD_ObjRefInc(PTR(HSD_Obj) object)
 {
-    if (object != NULL) {
+    if (GC_FALLS_THROUGH(object != NULL)) {
         object->ref_count++;
-        if (object->ref_count == HSD_OBJ_NOREF)
+        if (GC_FALLS_THROUGH(object->ref_count == HSD_OBJ_NOREF))
             __assert(GC_TEXT(object_header_file, "object.h"), 93,
                      GC_TEXT(object_assert_noref, "HSD_OBJ(o)->ref_count != HSD_OBJ_NOREF"));
     }
@@ -102,7 +102,7 @@ static inline void HSD_ObjRefInc(PTR(HSD_Obj) object)
 static inline s32 HSD_ObjRefDec(PTR(HSD_Obj) object)
 {
     s32 not_counted = object->ref_count == HSD_OBJ_NOREF;
-    if (not_counted)
+    if (GC_FALLS_THROUGH(not_counted))
         return not_counted;
     return object->ref_count-- == 0;
 }
@@ -110,7 +110,7 @@ static inline s32 HSD_ObjRefDec(PTR(HSD_Obj) object)
 /* Releases an object and gives its memory back, through its class. */
 static inline void HSD_ObjDelete(PTR(HSD_Class) object)
 {
-    if (object != NULL) {
+    if (GC_FALLS_THROUGH(object != NULL)) {
         object->class_info->release(object);
         object->class_info->destroy(object);
     }
@@ -119,7 +119,7 @@ static inline void HSD_ObjDelete(PTR(HSD_Class) object)
 /* Drops one reference to an object, deleting it when none is left. */
 static inline void HSD_ObjUnref(PTR(HSD_Obj) object)
 {
-    if (object != NULL && HSD_ObjRefDec(object))
+    if (GC_FALLS_THROUGH(object != NULL) && GC_FALLS_THROUGH(HSD_ObjRefDec(object)))
         HSD_ObjDelete(GC_PTR_CAST(HSD_Class, object));
 }
 
@@ -139,8 +139,8 @@ static inline s32 HSD_VecNormalize(Vec3* source, Vec3* unit)
 /* The same normalization for vectors known to exist (locals): only the magnitude test. */
 static inline s32 HSD_VecNormalizeLocal(Vec3* source, Vec3* unit)
 {
-    if (GC_FABS(source->x) <= LOBJ_FLT_MIN && GC_FABS(source->y) <= LOBJ_FLT_MIN
-        && GC_FABS(source->z) <= LOBJ_FLT_MIN)
+    if (GC_FALLS_THROUGH(GC_FABS(source->x) <= LOBJ_FLT_MIN) && GC_FALLS_THROUGH(GC_FABS(source->y) <= LOBJ_FLT_MIN)
+        && GC_FALLS_THROUGH(GC_FABS(source->z) <= LOBJ_FLT_MIN))
         return -1;
     PSVECNormalize(source, unit);
     return 0;
@@ -149,9 +149,9 @@ static inline s32 HSD_VecNormalizeLocal(Vec3* source, Vec3* unit)
 /* An animation value of a colour component, clamped to [0, 1]. */
 static inline f32 HSD_ClampUnit(f32 value)
 {
-    if (value <= 0.0F)
+    if (GC_FALLS_THROUGH(value <= 0.0F))
         return 0.0F;
-    if (value >= 1.0F)
+    if (GC_FALLS_THROUGH(value >= 1.0F))
         return 1.0F;
     return value;
 }
@@ -194,7 +194,7 @@ s32 HSD_LObjGetNbActive(void)
 PTR(HSD_LObj) HSD_LObjGetActiveByID(s32 id)
 {
     s32 index = GC_CALL(HSD_LightID2Index)(id);
-    if (0 <= index && index < GX_MAX_LIGHT)
+    if (GC_FALLS_THROUGH(0 <= index) && GC_FALLS_THROUGH(index < GX_MAX_LIGHT))
         return active_lights[index];
     else
         return NULL;
@@ -216,47 +216,47 @@ void LObjUpdateFunc(PTR(void) object, s32 type, PTR(HSD_ObjData) value)
 {
     PTR(HSD_LObj) lobj = GC_PTR_CAST(HSD_LObj, object);
 
-    if (lobj == NULL)
+    if (GC_TAKEN(lobj == NULL))
         return;
 
-    switch (type) {
+    switch (GC_PATH_SWITCH(type, update_func_path)) {
     case HSD_A_L_VIS:
-        if (value->fv >= 0.5)
+        if (GC_FALLS_THROUGH(value->fv >= 0.5))
             lobj->flags &= ~LOBJ_HIDDEN;
         else
             lobj->flags |= LOBJ_HIDDEN;
         break;
     case HSD_A_L_A0:
     case HSD_A_L_CUTOFF:
-        if (lobj->flags & LOBJ_RAW_PARAM)
+        if (GC_FALLS_THROUGH(lobj->flags & LOBJ_RAW_PARAM))
             lobj->u.attn.angle_attn_constant = value->fv;
         else
             lobj->u.point.cutoff = value->fv;
         break;
     case HSD_A_L_A1:
     case HSD_A_L_REFDIST:
-        if (lobj->flags & LOBJ_RAW_PARAM)
+        if (GC_FALLS_THROUGH(lobj->flags & LOBJ_RAW_PARAM))
             lobj->u.attn.angle_attn_linear = value->fv;
         else
             lobj->u.point.ref_dist = value->fv;
         break;
     case HSD_A_L_A2:
     case HSD_A_L_REFBRIGHT:
-        if (lobj->flags & LOBJ_RAW_PARAM)
+        if (GC_FALLS_THROUGH(lobj->flags & LOBJ_RAW_PARAM))
             lobj->u.attn.angle_attn_quadratic = value->fv;
         else
             lobj->u.point.ref_br = value->fv;
         break;
     case HSD_A_L_K0:
-        if (lobj->flags & LOBJ_RAW_PARAM)
+        if (GC_FALLS_THROUGH(lobj->flags & LOBJ_RAW_PARAM))
             lobj->u.attn.dist_attn_constant = value->fv;
         break;
     case HSD_A_L_K1:
-        if (lobj->flags & LOBJ_RAW_PARAM)
+        if (GC_FALLS_THROUGH(lobj->flags & LOBJ_RAW_PARAM))
             lobj->u.attn.dist_attn_linear = value->fv;
         break;
     case HSD_A_L_K2:
-        if (lobj->flags & LOBJ_RAW_PARAM)
+        if (GC_FALLS_THROUGH(lobj->flags & LOBJ_RAW_PARAM))
             lobj->u.attn.dist_attn_quadratic = value->fv;
         break;
     case HSD_A_L_LITC_R:
@@ -287,7 +287,7 @@ void HSD_LObjAnim(PTR(HSD_LObj) lobj)
 /* Starts the light's animation, and those of its position and interest objects, at `frame`. */
 void HSD_LObjReqAnim(PTR(HSD_LObj) lobj, f32 frame)
 {
-    if (lobj != NULL) {
+    if (GC_FALLS_THROUGH(lobj != NULL)) {
         HSD_AObjReqAnim(lobj->aobj, frame);
         HSD_WObjReqAnim(GC_CALL(HSD_LObjGetPositionWObj)(lobj), frame);
         HSD_WObjReqAnim(GC_CALL(HSD_LObjGetInterestWObj)(lobj), frame);
@@ -366,27 +366,27 @@ void HSD_LObjSetupSpecularInit(MtxPtr matrix)
     joint.x = matrix[0][3];
     joint.y = matrix[1][3];
     joint.z = matrix[2][3];
-    if (HSD_VecNormalizeLocal(&joint, &eye) != 0) {
+    if (GC_FALLS_THROUGH(HSD_VecNormalizeLocal(&joint, &eye) != 0)) {
         eye.x = 0.0F;
         eye.y = 0.0F;
         eye.z = -1.0F;
     }
 
     count = nb_active_lights;
-    for (index = 0; index < count; index++) {
+    for (index = 0; GC_TAKEN(index < count); index++) { /* original: tested at the bottom only */
         Vec3 half;
         Vec3 light_direction;
         s32 normalize_half = 1;
         PTR(HSD_LObj) lobj = HSD_LObjGetActiveByIndex(index);
 
-        if (lobj->spec_id == GX_LIGHT_NULL)
+        if (GC_TAKEN(lobj->spec_id == GX_LIGHT_NULL))
             continue;
 
-        switch (HSD_LObjGetType(lobj)) {
+        switch (GC_PATH_SWITCH(HSD_LObjGetType(lobj), specular_type_path)) {
         case LOBJ_POINT:
         case LOBJ_SPOT:
             PSVECSubtract(&joint, &lobj->lvec, &light_direction);
-            if (HSD_VecNormalizeLocal(&light_direction, &light_direction) == 0) {
+            if (GC_FALLS_THROUGH(HSD_VecNormalizeLocal(&light_direction, &light_direction) == 0)) {
                 PSVECAdd(&light_direction, &eye, &half);
             } else {
                 half.x = 0.0F;
@@ -401,7 +401,7 @@ void HSD_LObjSetupSpecularInit(MtxPtr matrix)
         default:
             LOBJ_ASSERT_FAILED(634, LOBJ_ASSERT_ZERO);
         }
-        if (normalize_half && HSD_VecNormalizeLocal(&half, &half) != 0) {
+        if (normalize_half && GC_FALLS_THROUGH(HSD_VecNormalizeLocal(&half, &half) != 0)) {
             half.x = 0.0F;
             half.y = 0.0F;
             half.z = 1.0F;
@@ -674,12 +674,12 @@ static inline void HSD_LObjDeleteCurrent(PTR(HSD_LObj) lobj)
     PTR(HSD_SList)* link;
     s32 index;
 
-    if (lobj == NULL)
+    if (GC_TAKEN(lobj == NULL))
         return;
-    for (link = &current_lights; *link != NULL; link = &(*link)->next) {
-        if ((*link)->data == lobj) {
-            for (index = 0; index < GX_MAX_LIGHT; index++) {
-                if (lobj == active_lights[index])
+    for (link = &current_lights; GC_TAKEN(*link != NULL); link = &(*link)->next) { /* tested at the bottom only */
+        if (GC_FALLS_THROUGH((*link)->data == lobj)) {
+            for (index = 0; index < GX_MAX_LIGHT; index++) { /* unrolled by the original: no test of the bound */
+                if (GC_FALLS_THROUGH(lobj == active_lights[index]))
                     active_lights[index] = NULL;
             }
             *link = HSD_SListRemove(*link);
@@ -695,17 +695,18 @@ static inline void HSD_LObjAddCurrent(PTR(HSD_LObj) lobj)
     PTR(HSD_SList) node;
     PTR(HSD_SList)* link;
 
-    if (lobj == NULL)
+    if (GC_TAKEN(lobj == NULL))
         return;
-    for (node = current_lights; node != NULL; node = node->next) {
-        if (node->data == lobj) {
+    for (node = current_lights; GC_TAKEN(node != NULL); node = node->next) { /* tested at the bottom only */
+        if (GC_FALLS_THROUGH(node->data == lobj)) {
             HSD_LObjDeleteCurrent(lobj);
             break;
         }
     }
     HSD_ObjRefInc(GC_PTR_CAST(HSD_Obj, lobj));
-    for (link = &current_lights; *link != NULL; link = &(*link)->next) {
-        if (HSD_LObjGetPriority(GC_PTR_CAST(HSD_LObj, (*link)->data)) > HSD_LObjGetPriority(lobj))
+    /* The original reads the new light's priority first (both reads only assert a non-null light). */
+    for (link = &current_lights; GC_TAKEN(*link != NULL); link = &(*link)->next) { /* tested at the bottom only */
+        if (GC_TAKEN(HSD_LObjGetPriority(GC_PTR_CAST(HSD_LObj, (*link)->data)) > HSD_LObjGetPriority(lobj)))
             break;
     }
     *link = HSD_SListAllocAndPrepend(*link, lobj);
@@ -719,11 +720,11 @@ void HSD_LObjSetCurrentAll(PTR(HSD_LObj) lobj)
     PTR(HSD_LObj) light;
 
     HSD_LObjClearActive();
-    while (current_lights != NULL) {
+    while (GC_TAKEN(current_lights != NULL)) { /* tested at the bottom only */
         HSD_ObjUnref(GC_PTR_CAST(HSD_Obj, current_lights->data));
         current_lights = HSD_SListRemove(current_lights);
     }
-    for (light = lobj; light != NULL; light = light->next)
+    for (light = lobj; GC_TAKEN(light != NULL); light = light->next) /* tested at the bottom only */
         HSD_LObjAddCurrent(light);
 }
 
@@ -748,7 +749,7 @@ s32 HSD_LightID2Index(s32 id)
 {
     s32 index;
 
-    switch (id) {
+    switch (GC_PATH_SWITCH(id, light_id_to_index_path)) {
     case GX_LIGHT0:
         index = 0;
         break;
@@ -785,7 +786,7 @@ s32 HSD_LightID2Index(s32 id)
 /* GX light identifier of a slot of the active light table (the reverse of HSD_LightID2Index); none past the last. */
 s32 HSD_Index2LightID(u32 index)
 {
-    switch (index) {
+    switch (GC_PATH_JUMP_TABLE(index, GX_MAX_LIGHT)) {
     case 0:
         return GX_LIGHT0;
     case 1:
@@ -866,11 +867,11 @@ static inline void HSD_LObjSetAttn(PTR(HSD_LObj) lobj, f32 angle_constant, f32 a
 /* Sets the light's position (a world object allocated on first use). */
 void HSD_LObjSetPosition(PTR(HSD_LObj) lobj, Vec3* position)
 {
-    if (lobj == NULL)
+    if (GC_FALLS_THROUGH(lobj == NULL))
         LOBJ_ASSERT_FAILED(1391, GC_TEXT(lobj_assert_lobj, "lobj"));
-    if (lobj->position == NULL) {
+    if (GC_FALLS_THROUGH(lobj->position == NULL)) {
         lobj->position = HSD_WObjAlloc();
-        if (lobj->position == NULL)
+        if (GC_FALLS_THROUGH(lobj->position == NULL))
             LOBJ_ASSERT_FAILED(1394, GC_TEXT(lobj_assert_position, "lobj->position"));
     }
     HSD_WObjSetPosition(lobj->position, position);
@@ -889,11 +890,11 @@ s32 HSD_LObjGetPosition(PTR(HSD_LObj) lobj, Vec3* position)
 /* Sets the light's point of interest (a world object allocated on first use). */
 void HSD_LObjSetInterest(PTR(HSD_LObj) lobj, Vec3* interest)
 {
-    if (lobj == NULL)
+    if (GC_FALLS_THROUGH(lobj == NULL))
         LOBJ_ASSERT_FAILED(1427, GC_TEXT(lobj_assert_lobj, "lobj"));
-    if (lobj->interest == NULL) {
+    if (GC_FALLS_THROUGH(lobj->interest == NULL)) {
         lobj->interest = HSD_WObjAlloc();
-        if (lobj->interest == NULL)
+        if (GC_FALLS_THROUGH(lobj->interest == NULL))
             LOBJ_ASSERT_FAILED(1430, GC_TEXT(lobj_assert_interest, "lobj->interest"));
     }
     HSD_WObjSetPosition(lobj->interest, interest);

@@ -142,6 +142,53 @@ static void GXInitLightColor(GXLightObj* light, GXColor color) {
     gcsrc::call_guest<void>(gx_init_light_color.address(), light, color);
 }
 
+// The original's branches of three switches (GC_PATH_SWITCH): each replay marks them in the original's order.
+// LObjUpdateFunc: the type minus the first track (unsigned) above the last leaves; the others jump through a table.
+static s32 update_func_path(s32 type) {
+    gcsrc::bounded_jump_table(static_cast<u32>(type - HSD_A_L_LITC_R), HSD_A_L_LITC_A - HSD_A_L_LITC_R + 1);
+    return type;
+}
+// HSD_LObjSetupSpecularInit: infinite, then below it (the assertion), then past the spot (the assertion).
+static u32 specular_type_path(u32 type) {
+    if (GC_TAKEN(type == LOBJ_INFINITE))
+        return type;
+    if (GC_TAKEN(static_cast<s32>(type) < LOBJ_INFINITE))
+        return type;
+    GC_TAKEN(static_cast<s32>(type) >= LOBJ_SPOT + 1);
+    return type;
+}
+// HSD_LightID2Index: a binary search on the identifiers (signed compares), GX_LIGHT4 first.
+static s32 light_id_to_index_path(s32 id) {
+    if (GC_TAKEN(id == GX_LIGHT4))
+        return id;
+    if (GC_TAKEN(id > GX_LIGHT4)) {
+        if (GC_TAKEN(id == GX_LIGHT7))
+            return id;
+        if (GC_TAKEN(id > GX_LIGHT7)) {
+            GC_TAKEN(id == GX_LIGHT_AMBIENT);
+            return id;
+        }
+        if (GC_TAKEN(id == GX_LIGHT6))
+            return id;
+        if (GC_TAKEN(id > GX_LIGHT6))
+            return id;
+        GC_TAKEN(id == GX_LIGHT5);
+        return id;
+    }
+    if (GC_TAKEN(id == GX_LIGHT2))
+        return id;
+    if (GC_TAKEN(id > GX_LIGHT2)) {
+        GC_TAKEN(id == GX_LIGHT3);
+        return id;
+    }
+    if (GC_TAKEN(id == GX_LIGHT1))
+        return id;
+    if (GC_TAKEN(id > GX_LIGHT1))
+        return id;
+    GC_TAKEN(id >= GX_LIGHT0);
+    return id;
+}
+
 #include "lobj.c"
 
 #undef hsdLObj
@@ -190,28 +237,29 @@ GC_DECOMP_EXPORT(hsd_lobj_get_light_mask_attn_func, hsd_lobj::HSD_LObjGetLightMa
 GC_DECOMP_EXPORT(hsd_lobj_get_light_mask_alpha, hsd_lobj::HSD_LObjGetLightMaskAlpha, gc::abi::flag_reads_only);
 GC_DECOMP_EXPORT(hsd_lobj_get_light_mask_specular, hsd_lobj::HSD_LObjGetLightMaskSpecular, gc::abi::flag_reads_only);
 GC_DECOMP_EXPORT(hsd_lobj_get_nb_active, hsd_lobj::HSD_LObjGetNbActive, gc::abi::flag_reads_only);
-GC_DECOMP_EXPORT(hsd_lobj_get_active_by_id, hsd_lobj::HSD_LObjGetActiveByID, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_lobj_get_active_by_id, hsd_lobj::HSD_LObjGetActiveByID, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_get_active_by_index, hsd_lobj::HSD_LObjGetActiveByIndex,
                  gc::abi::flag_reads_only | gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(lobj_update_func, hsd_lobj::LObjUpdateFunc, gc::abi::flag_none);
+GC_DECOMP_EXPORT(lobj_update_func, hsd_lobj::LObjUpdateFunc, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_anim, hsd_lobj::HSD_LObjAnim, gc::abi::flag_none);
-GC_DECOMP_EXPORT(hsd_lobj_req_anim, hsd_lobj::HSD_LObjReqAnim, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_lobj_req_anim, hsd_lobj::HSD_LObjReqAnim, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_get_light_vector, hsd_lobj::get_light_vector_entry, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_lobj_setup, hsd_lobj::setup_entry, gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(hsd_lobj_setup_specular_init, hsd_lobj::setup_specular_init_entry, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_lobj_setup_specular_init, hsd_lobj::setup_specular_init_entry, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_setup_init, hsd_lobj::HSD_LObjSetupInit, gc::abi::flag_none);
-GC_DECOMP_EXPORT(hsd_lobj_set_current_all, hsd_lobj::HSD_LObjSetCurrentAll, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_lobj_set_current_all, hsd_lobj::HSD_LObjSetCurrentAll, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_get_current_by_type, hsd_lobj::HSD_LObjGetCurrentByType,
                  gc::abi::flag_reads_only | gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(hsd_light_id_to_index, hsd_lobj::HSD_LightID2Index, gc::abi::flag_none);
-GC_DECOMP_EXPORT(hsd_index_to_light_id, hsd_lobj::HSD_Index2LightID, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_light_id_to_index, hsd_lobj::HSD_LightID2Index, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_index_to_light_id, hsd_lobj::HSD_Index2LightID,
+                 gc::abi::flag_reads_only | gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_set_color, hsd_lobj::set_color_entry, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_lobj_get_color, hsd_lobj::HSD_LObjGetColor, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_lobj_set_spot, hsd_lobj::HSD_LObjSetSpot, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_set_dist_attn, hsd_lobj::HSD_LObjSetDistAttn, gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(hsd_lobj_set_position, hsd_lobj::set_position_entry, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_lobj_set_position, hsd_lobj::set_position_entry, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_get_position, hsd_lobj::get_position_entry, gc::abi::flag_none);
-GC_DECOMP_EXPORT(hsd_lobj_set_interest, hsd_lobj::set_interest_entry, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_lobj_set_interest, hsd_lobj::set_interest_entry, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_get_interest, hsd_lobj::get_interest_entry, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_lobj_get_position_wobj, hsd_lobj::HSD_LObjGetPositionWObj,
                  gc::abi::flag_reads_only | gc::abi::flag_path_marked);
@@ -220,6 +268,6 @@ GC_DECOMP_EXPORT(hsd_lobj_get_interest_wobj, hsd_lobj::HSD_LObjGetInterestWObj,
 GC_DECOMP_EXPORT(lobj_load, hsd_lobj::LObjLoad, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_lobj_load_desc, hsd_lobj::HSD_LObjLoadDesc, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_lobj_add_anim, hsd_lobj::HSD_LObjAddAnim, gc::abi::flag_none);
-GC_DECOMP_EXPORT(lobj_release, hsd_lobj::LObjRelease, gc::abi::flag_none);
+GC_DECOMP_EXPORT(lobj_release, hsd_lobj::LObjRelease, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(lobj_amnesia, hsd_lobj::LObjAmnesia, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(lobj_info_init, hsd_lobj::LObjInfoInit, gc::abi::flag_none);
