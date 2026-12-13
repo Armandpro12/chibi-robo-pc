@@ -1,0 +1,9 @@
+# Synthetic cases of the decompilation oracle for hsd_lobj_req_anim (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# No light: nothing done. A light would start its animation objects (game state): not written.
+
+case hsd_lobj_req_anim no_light
+r3 = 0
+f1 = 3FF0000000000000
+p1 = 3FF0000000000000
+end

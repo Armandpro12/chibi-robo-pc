@@ -1,0 +1,39 @@
+# Synthetic cases of the decompilation oracle for hsd_light_id_to_index (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# Every valid identifier (one per path of the original's search); an invalid one fails an assertion.
+
+case hsd_light_id_to_index id_1
+r3 = 1
+end
+
+case hsd_light_id_to_index id_2
+r3 = 2
+end
+
+case hsd_light_id_to_index id_4
+r3 = 4
+end
+
+case hsd_light_id_to_index id_8
+r3 = 8
+end
+
+case hsd_light_id_to_index id_10
+r3 = 10
+end
+
+case hsd_light_id_to_index id_20
+r3 = 20
+end
+
+case hsd_light_id_to_index id_40
+r3 = 40
+end
+
+case hsd_light_id_to_index id_80
+r3 = 80
+end
+
+case hsd_light_id_to_index id_100
+r3 = 100
+end

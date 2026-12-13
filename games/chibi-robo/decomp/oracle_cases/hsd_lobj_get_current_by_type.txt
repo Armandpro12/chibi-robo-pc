@@ -1,0 +1,19 @@
+# Synthetic cases of the decompilation oracle for hsd_lobj_get_current_by_type (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# Walks the game's current light list (read only) for each light type. Run only if the game calls the function.
+
+case hsd_lobj_get_current_by_type type_0
+r3 = 0
+end
+
+case hsd_lobj_get_current_by_type type_1
+r3 = 1
+end
+
+case hsd_lobj_get_current_by_type type_2
+r3 = 2
+end
+
+case hsd_lobj_get_current_by_type type_3
+r3 = 3
+end
