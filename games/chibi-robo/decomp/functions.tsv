@@ -129,7 +129,7 @@ hsd_state_disable_channel_lighting	dol	801B8534	801BAE30	0xF8	verified	yes
 hsd_setup_tev_stage	dol	801B87B8	801BB0B4	0xF8	unverified	-
 hsd_setup_tev_stage_all	dol	801B88B0	801BB1AC	0x13C	verified	yes
 hsd_setup_channel	dol	801B8190	801BAA8C	0x3A4	unverified	-
-hsd_setup_channel_all	dol	801B866C	801BAF68	0x7C	unverified	-
+hsd_setup_channel_all	dol	801B866C	801BAF68	0x7C	verified	yes
 hsd_set_tev_reg_all	dol	801B8C3C	801BB538	0xC0	unverified	-
 cfile_archive_read_ex	dol	8019F40C	801A1C84	0x188	disabled	-
 cfile_archive_read_check	dol	8019F594	801A1E0C	0xD4	disabled	-
@@ -153,13 +153,13 @@ lobj_update_func	dol	801BD0F4	801BF9F0	0x24C	unverified	-
 hsd_lobj_anim	dol	801BD340	801BFC3C	0x58	disabled	-
 hsd_lobj_req_anim	dol	801BD398	801BFC94	0x60	unverified	-
 hsd_lobj_get_light_vector	dol	801BD3F8	801BFCF4	0x124	disabled	-
-hsd_lobj_setup	dol	801BD51C	801BFE18	0x164	unverified	-
+hsd_lobj_setup	dol	801BD51C	801BFE18	0x164	verified	yes
 hsd_lobj_setup_specular_init	dol	801BD680	801BFF7C	0x278	unverified	-
 hsd_lobj_setup_init	dol	801BD8F8	801C01F4	0xBBC	disabled	-
 hsd_lobj_set_current_all	dol	801BE4B4	801C0DB0	0x340	unverified	-
 hsd_lobj_get_current_by_type	dol	801BE7F4	801C10F0	0x34	unverified	-
 hsd_light_id_to_index	dol	801BE828	801C1124	0xEC	unverified	-
-hsd_index_to_light_id	dol	801BE914	801C1210	0x70	unverified	-
+hsd_index_to_light_id	dol	801BE914	801C1210	0x70	verified	yes
 hsd_lobj_get_color	dol	801BE990	801C128C	0xC	unverified	-
 hsd_lobj_set_spot	dol	801BE99C	801C1298	0x14	unverified	-
 hsd_lobj_set_dist_attn	dol	801BE9B0	801C12AC	0x18	unverified	-
