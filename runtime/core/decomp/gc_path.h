@@ -28,7 +28,10 @@
 // first, for each decompiled function on the C++ stack, the cycles of its original from its entry up to the call
 // instruction along the path walked so far: the graph lists the original's call sites (`calls`), each with the cycles
 // charged after it until the next conditional branch (`after`) and that branch (`next`), so the prefix is the walk's
-// cycles minus `after` (gc_abi.cpp, charge_before_guest_call); the end of the call charges only the rest.
+// cycles minus `after` (gc_abi.cpp, charge_before_guest_call); the end of the call charges only the rest. A call site
+// is matched by its target and by the edge the walk is on (the conditional branch whose outcome started it, and that
+// outcome): two calls of one target on two edges that join the same branch have different `after` (review of issue
+// #68), so the next branch alone does not tell them apart.
 //
 // Outside of a walk the markers record nothing: in a function without a graph (constant cost), or without the gateway
 // (native memory, D4; tests), they are plain conditions. They go at D3 with the cycle clock coupling: they then become
@@ -44,6 +47,8 @@ namespace gc::abi {
 // `next`: index of the next conditional branch in `nodes`, or path_return when the edge ends on a return of the
 // original (blr, a taken bclr, or a tail branch out of the function).
 inline constexpr std::uint32_t path_return = 0xFFFFFFFFu;
+// path_call::from of a call site on the entry edge (before any conditional branch).
+inline constexpr std::uint32_t path_entry = 0xFFFFFFFFu;
 struct path_edge {
     std::uint32_t cycles; // charges of the cost groups run along the edge
     std::uint32_t next;
@@ -59,6 +64,8 @@ struct path_call {
     std::uint32_t target;  // guest address it calls; 0 for an indirect call (bcctrl), which matches any target
     std::uint32_t after;   // cycles charged after the call instruction until `next` (0 for a tail call)
     std::uint32_t next;    // the conditional branch every path from the call reaches next (index), or path_return
+    std::uint32_t from;    // the edge the call lies on: the node whose outcome starts it, or path_entry
+    bool taken;            // that outcome (false for the entry edge); a call on several edges has one entry per edge
 };
 struct path_graph {
     path_edge entry;
@@ -74,7 +81,8 @@ namespace detail {
 // decompiled functions have their own and restore this one). `steps` counts the outcomes recorded.
 // Calls before the end (see above): `outer` is the walk of the decompiled function that called this one by a plain C++
 // call (nullptr: called from guest code, or outermost); `address` is this function's guest address (its caller's call
-// site targets it); `charged` the cycles of the walk already charged before a guest call; `call_after` the `after` of
+// site targets it); `charged` the cycles of the walk already charged before a guest call; `edge_from` / `edge_taken`
+// the edge the walk is on (path_entry: the entry edge), the key of its call sites; `call_after` the `after` of
 // the call site last matched since the last outcome (call sites on one edge are matched in decreasing `after`, i.e. in
 // the original's order), `call_site` its index (path_no_call: none). A walk without graph (`graph` nullptr) is kept in
 // the chain: its function's prefix is unknown (counted by the gateway).
@@ -88,6 +96,8 @@ struct path_walk {
     path_walk* outer = nullptr;
     std::uint32_t address = 0;
     std::uint64_t charged = 0;
+    std::uint32_t edge_from = path_entry;
+    bool edge_taken = false;
     std::uint32_t call_after = path_no_call;
     std::uint32_t call_site = path_no_call;
 };
@@ -109,6 +119,8 @@ inline void path_step(bool branch_taken) noexcept {
     }
     const path_node& n = w->graph->nodes[w->node];
     const path_edge& e = branch_taken ? n.taken : n.not_taken;
+    w->edge_from = w->node;
+    w->edge_taken = branch_taken;
     w->cycles += e.cycles;
     w->node = e.next;
 #else

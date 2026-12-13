@@ -133,13 +133,13 @@ and assets are read from the player's files.
 | # | Milestone | State | Notes |
 |---|---|---|---|
 | D1 | Tooling | ✅ | Validated 2026-10-28. Mixed executable (decompiled and recompiled functions side by side), oracle, progress tracking; 12 leaf functions replace their recompiled versions and are verified in US and PAL. Follow-ups below. |
-| D2 | Batches | 🟡 | Started 2026-10-28. Decompile batch by batch (by unit or REL), each one checked by the oracle in US and PAL. First batch (sysdolphin leaf functions): 23 without game globals, then 27 that read or write them (per-version globals table); floating-point unit off handled by the gateway; oracle for functions that call others. 64 functions verified in all (1.69 % of 3,772), on both US and PAL. |
+| D2 | Batches | 🟡 | Started 2026-10-28. Decompile batch by batch (by unit or REL), each one checked by the oracle in US and PAL. First batch (sysdolphin leaf functions): 23 without game globals, then 27 that read or write them (per-version globals table); floating-point unit off handled by the gateway; oracle for functions that call others. Second batch (`tev.c`, merged 2026-12-13): 10 functions, including the first ones that call guest code in production. 74 functions verified in all (1.96 % of 3,772), on both US and PAL. |
 | D3 | No recompiled code, no virtual CPU | ⬜ | 100 % decompiled; DolRecomp no longer needed; the game runs on the PC clock (until then, normal play runs on a guest cycle clock paced on real time, see "Guest time of decompiled functions" below). **First release of the C++ version**: the installer ships the decompiled executable instead of the recompiled one. The decompiled code is meant to handle both US and PAL, so the US version stays playable. |
 | D4 | Native memory | ⬜ | Native types, pointers and byte order; the 24 MB guest RAM disappears. |
 | D5 | No GameCube GPU commands | ⬜ | Models converted to native geometry; no GX command stream decoded at run time. |
 
-Progress: 64 functions decompiled and verified by the oracle, on both US and PAL ("verified" as defined below), 3,388
-bytes of code (1.69 % of the 3,772 functions). Among
+Progress: 74 functions decompiled and verified by the oracle, on both US and PAL ("verified" as defined below), 4,520
+bytes of code (1.96 % of the 3,772 functions). Among
 them: 23 leaf functions of the sysdolphin (HSD) library (flags and fields of materials, polygons, cameras, lights,
 joints and world objects, reference-object lookup, TEV expression nodes and particle helpers, with shared structure
 headers); 27 HSD leaf functions that read or write game globals through the per-version globals table (below): the
@@ -291,12 +291,11 @@ a batch.
   refuses a decompiled function whose calls lead to an SDK function that can
   switch threads (list in `runtime/core/hle/thread_switching_natives.txt`; proven jump tables are followed, and a
   function with an indirect call in the way is listed as `partial`, a warning and not a refusal, never as free of
-  callees that wait: all 64 enabled functions are `complete` in US and PAL), and a
+  callees that wait: 68 of the 74 functions are `complete` in US and PAL; batch 2 has 6 `partial(1)` ones, whose only unknown site is the indirect call inside the failed-assertion handler), and a
   nested call that keeps an interrupt waiting for more than one guest second stops with a message (the limit is set
-  in production builds too). Production executables are unchanged today: none of the 64 enabled functions calls
-  recompiled code (same HLE hooks; the five bench scenarios identical with the same guest cycle and tick counts, US
-  and PAL). Not yet exercised in production, for the same reason: the nested delivery, the deferred-switch stop and
-  the one-second limit have only run in oracle builds.
+  in production builds too). Batch 2 enables the first functions that call recompiled code (four `tev.c` state setters calling the GX library and `memcpy`): its
+  production title-boot run makes 485,714 (US) and 283,963 (PAL) nested calls, with no failure, no deferred or refused
+  thread switch, and ends at the reference's exact cycle and tick counts in both versions.
 - **Cycles charged before a call into recompiled code (issue #68)**: the recompiled game charges a function's cycles
   before a call when the callee reaches its first block boundary; a decompiled function was charged after its body, so
   during a recompiled callee the guest clock was a few cycles behind (5 on the test function: events up to one tick
@@ -307,10 +306,21 @@ a batch.
   build gives the recompiled run's timeline exactly, and so does the production path of that function (a test switch
   of oracle builds, compared with the same build without it, on three scenarios); the oracle now also checks each
   call's prefix against the original's cycles (0 different on 18 and 176 calls). A production build refuses a
-  function whose original makes calls without the graph that gives these prefixes. Production executables are
-  unchanged today (none of the 64 enabled functions makes a call): same HLE hooks, and the title-boot scenario ends at
-  the reference's exact cycle and tick counts in US and PAL. Not yet exercised in a production build, for the same
-  reason. Removed with the cycle clock at D3.
+  function whose original makes calls without the graph that gives these prefixes. With batch 2, whose functions make
+  such calls, the production title-boot run still ends at the reference's exact
+  cycle and tick counts in US and PAL. Removed with the cycle clock at D3. Since batch 2 (part one), a call site is found by the edge of the
+  original's branch graph the walk is on, not only by the next branch (two calls to one function on two edges that
+  join the same branch have different prefixes); local tests show the difference, the test function's prefixes are
+  unchanged (0 different, US and PAL).
+- **Batch 2, part one (`decomp-hsd-tev`, merged 2026-12-13)**: decompiled code can now name the guest functions it calls
+  (GX library, `memcpy`) by identifier: rows of kind `function` in `games/chibi-robo/symbols/globals.tsv`, checked
+  in both versions against the original's branches. Four `tev.c` functions that call the GX library or `memcpy`
+  (`HSD_StateSetNumChans`, `HSD_StateSetNumTexGens`, `HSD_StateSetNumTevStages`,
+  `_HSD_StateInvalidateColorChannel`) match their originals in the oracle (no difference in values, path costs or
+  call prefixes, about 20 million calls each for three of them, US and PAL), but were first kept disabled: in 3 of 14 oracle
+  runs a thread switch became due while `HSD_StateSetNumTexGens` was calling the GX library, and the game stops
+  there by design (the switch cannot be made inside a host call). Frequent calls from decompiled code into guest code
+  seemed to need a different thread model before they could be enabled. Until the measurement (decision of 2026-12-11, issue #69: measure, then fibers), only functions that run no guest code are enabled. Part two, then the resumed batch (2026-12-12): with the thread switch fix of issue #69 and the rule for blocks after a call that never returns, all ten `tev.c` functions are verified in US and PAL: the four above, four conversions (`HSD_Channel2Num`, `HSD_TevStage2Index`, `HSD_TevStage2Num`, `HSD_TexCoordID2Num`), `HSD_StateRegisterTexGen` and `HSD_StateAssignTev`. 28 oracle runs with every nested call traced: no stop, no refused switch. `HSD_TexCoordID2Num` is only called by `HSD_StateRegisterTexGen`, and a decompiled caller calls it directly (never compared), so a second oracle executable keeps that caller recompiled: its 19 million calls per version are compared there, on the same scenarios. Mutants (first batch of the trial): 182, 88 killed, 43 survivors, all sorted: 15 equivalent, 28 visible only to the in-game oracle (a failed assertion's line or input, or the calling path of `HSD_StateSetNumChans`: the offline replay skips cases that make a call), each reached by an existing case; no missing case found.
 - **False "block without progress" stop**: that charge left the chassis's stuck-block check blind. A block entered at
   the return address of a call, which loops back to the same call inside its recompiled range, ends in the compiled
   hook of the decompiled function: same `pc` as on entry, and a `downcount` of 0 because the gateway has charged the
@@ -414,7 +424,7 @@ a batch.
   otherwise refuse at startup; a refused forced item is reported as not active.
 - **Measure**: `tools/decomp_progress.py` (per version and per module; partition in the `[decomp]` section of
   `games/chibi-robo/game.toml`) counts 3,772 functions to decompile (DOL 3,297 and 16 RELs 475; 1,910,996 bytes of
-  code): 64 verified (1.69 %; 3,388 bytes, 0.17 %; DOL 64 of 3,297, 1.94 %), on both US and PAL. Left out: 1,209 DOL functions (14 of the
+  code): 74 verified (1.96 %; 4,520 bytes, 0.23 %; DOL 74 of 3,297, 2.24 %), on both US and PAL. Left out: 1,209 DOL functions (14 of the
   `.init` start-up section and 1,195 of the libraries: native replacement, or decision pending for THP) and 20 REL
   functions (the Metrowerks runtime's global destructor chain, in 10 modules).
   `--parity` (`tools/decomp_proof.py`, also `tools/decomp_functions.py check --parity`) says, per batch, whether each

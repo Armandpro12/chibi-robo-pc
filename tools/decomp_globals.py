@@ -24,6 +24,10 @@ Columns (tab-separated; header line first, `#` lines are comments):
                       through the transposition, or pointers to the same row of this table, or masked data pointers
             callback  a code address (a function taken by its address): a known function start of the version that
                       pairs with the reference address through the transposition (tools/decomp_common.py)
+            function  a guest function the decompiled code calls (gc::guest_function, runtime/core/decomp/gc_mem.h):
+                      checked as a callback; its used_by functions reference it by a branch (bl or b) to its start
+                      (size: 4, its first instruction). Lot 2 (D2-7a): the first decompiled functions that call
+                      recompiled or native code need its address in each version, never written in the code.
   used_by   functions whose ORIGINAL code references the global: names of the functions table, or reference-version
             addresses (hexadecimal) of functions known to the symbol sources; "," separated; "-" for none
   status    verified (role and name cross-checked in both versions) or hypothesis (name or role not certain); both
@@ -40,7 +44,8 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
   4. for every function of used_by: its original code in that version references an address inside the row
      (r13/r2 + displacement, an absolute address built by lis then a D-form instruction, as the code scanner below
      finds them), and the references fall at the same instruction offsets in every version (so the two addresses
-     are the same global of the same function, the displacements compared per version).
+     are the same global of the same function, the displacements compared per version); for a row of kind
+     function, the references are the branches (bl, b, bc with or without link) whose target is the row's address.
   A row with an address that fails a check refuses the version; a row without an address in a version ("-") is
   absent there (address 0 in the array: gc::global faults if it is used). tools/build.py also refuses a version where
   an enabled function of the functions table lists, in used_by, a row absent there, or where a built source names an
@@ -68,7 +73,8 @@ import toolchain as tc  # noqa: E402
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 PLACEHOLDER = re.compile(r"^todo", re.IGNORECASE)
 ABSENT = ("", "-")
-KINDS = ("data", "const", "vtable", "callback")
+KINDS = ("data", "const", "vtable", "callback", "function")
+CODE_KINDS = ("callback", "function")  # rows whose address is a function start (a code section)
 STATUSES = ("verified", "hypothesis")
 SDA_SPAN = 0x8000  # a signed 16-bit displacement reaches [base - 0x8000, base + 0x8000)
 
@@ -338,6 +344,29 @@ def references(lay: Layout, address: int, size: int) -> list[Ref]:
     return out
 
 
+def branch_references(lay: Layout, address: int, size: int) -> list[Ref]:
+    """Branches of the code [address, address + size) out of it or inside it (b, bl, bc, bcl; absolute or relative):
+    one Ref per branch, its target as the address (rule 4 of a row of kind function)."""
+    words = _words(lay.text, address, size)
+    if words is None:
+        raise SystemExit(f"{address:08X}+0x{size:X}: outside the code sections")
+    out: list[Ref] = []
+    for i, w in enumerate(words):
+        op = w >> 26
+        if op == 18:
+            off = w & 0x03FFFFFC
+            off = off - (1 << 26) if off & 0x02000000 else off
+        elif op == 16:
+            off = _sext16(w & 0xFFFC)
+        else:
+            continue
+        at = address + 4 * i
+        target = (off if w & 2 else at + off) & 0xFFFFFFFF
+        mnem = ("bl" if w & 1 else "b") if op == 18 else ("bcl" if w & 1 else "bc")
+        out.append(Ref(4 * i, target, "branch", f"{mnem} {target:08X}", -1, 4))
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Function ranges (used_by)
 # ---------------------------------------------------------------------------------------------------------------
@@ -418,8 +447,8 @@ def _check_contents(row: Row, version: str, lays: dict[str, Layout], rows: list[
                     addr: dict[str, int]) -> str | None:
     """Rule 3 for `version` against the reference version (None: identical or explained word by word)."""
     ref = fns.ref
-    if version == ref or row.kind == "callback" or lays[version].sections[row.section][2] is None:
-        return None  # a callback is checked by the transposition (its code may differ by relocations only)
+    if version == ref or row.kind in CODE_KINDS or lays[version].sections[row.section][2] is None:
+        return None  # a callback or a function is checked by the transposition (code may differ by relocations)
     a, b = row.addresses[ref], row.addresses[version]
     if a is None:
         return f"no {ref} address to compare the contents with"
@@ -497,13 +526,13 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                 reasons.append(f"{a:08X}+0x{row.size:X} is not inside {row.section} ({lo:08X}-{hi:08X}; the "
                                f"address is in {lay.section_of(a) or 'no section'})")
             is_text = lo in [t for t, _ in lay.text]
-            if row.kind == "callback" and not is_text:
-                reasons.append(f"kind callback in {row.section}, not a code section")
-            if row.kind != "callback" and is_text:
+            if row.kind in CODE_KINDS and not is_text:
+                reasons.append(f"kind {row.kind} in {row.section}, not a code section")
+            if row.kind not in CODE_KINDS and is_text:
                 reasons.append(f"kind {row.kind} in the code section {row.section}")
             if row.kind in ("const", "vtable") and blob is None:
                 reasons.append(f"kind {row.kind} in the BSS section {row.section}")
-        if not reasons and row.kind == "callback":
+        if not reasons and row.kind in CODE_KINDS:
             paired = _pairs(fns, version, a)
             if paired is None:
                 reasons.append(f"{a:08X} is not an established function start of {version}")
@@ -520,7 +549,8 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                 if isinstance(here, str):
                     reasons.append(f"used_by {user}: {here}")
                     continue
-                refs = [r for r in references(lay, *here) if a <= r.address < a + row.size]
+                scan = branch_references if row.kind == "function" else references
+                refs = [r for r in scan(lay, *here) if a <= r.address < a + row.size]
                 if not refs:
                     reasons.append(f"used_by {user}: its {version} code ({here[0]:08X}+0x{here[1]:X}) references no "
                                    f"address of {a:08X}+0x{row.size:X}")
@@ -531,7 +561,7 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                     if isinstance(there, str) or ra is None:
                         reasons.append(f"used_by {user}: no {ref} counterpart to compare instruction positions")
                         continue
-                    ref_refs = [r for r in references(lays[ref], *there) if ra <= r.address < ra + row.size]
+                    ref_refs = [r for r in scan(lays[ref], *there) if ra <= r.address < ra + row.size]
                     mine = [(r.offset, r.address - a) for r in refs]
                     theirs = [(r.offset, r.address - ra) for r in ref_refs]
                     if mine != theirs:

@@ -7,7 +7,7 @@
 # it makes, charged where they run); a whole number when every call costs the same, otherwise the mean to 4 decimals
 # (the gateway charges it in 1/256 cycle and carries the remainder: a mean is off by at most 1/512 cycle per call).
 # Numbers about the game's code only, like the size column of functions.tsv. Path-dependent originals (least and most
-# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: b1-o1.
+# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: t2d-o1, t2e-o1.
 name	GGTP01	GGTE01
 mode_owner_is_mode_in_effect	9	9
 state_cell_is_state_active	6.0280	6.0318
@@ -25,6 +25,10 @@ xaction_reset	6	6
 flag_set_clear	9	9
 hsd_pobj_clear_mtx_mark	6	6
 hsd_state_init_tev	3	3
+hsd_state_set_num_chans	14.3801	14.3696
+hsd_state_set_num_tex_gens	13	13
+hsd_state_set_num_tev_stages	13	13
+hsd_state_invalidate_color_channel	23	23
 hsd_mobj_set_current	2	2
 hsd_pobj_clear_flags	6	6
 hsd_pobj_set_flags	6	6
@@ -72,32 +76,41 @@ hsd_texp_assign_color_reg	35.9226	35.9226
 hsd_texp_assign_color_konst	39.9371	39.9371
 hsd_texp_assign_alpha_konst	28.8632	28.8632
 ps_setup_tev_invalid_state	3	3
-ps_alloc_particle	29.0162	29.0153
 hsd_synth_is_stream_started	5	5
+hsd_channel_to_num	18.1622	18.1281
+hsd_tev_stage_to_index	19	19
+hsd_tev_stage_to_num	19	19
+hsd_tex_coord_id_to_num	18.0088	18.0081
+hsd_state_register_tex_gen	13	13
+hsd_state_assign_tev	12	12
 # Path-dependent originals (charge exact only on average):
-#   state_cell_is_state_active GGTP01: 6..9 cycles per call, mean 6.0280 over 424065 calls
-#   state_cell_is_state_active GGTE01: 6..9 cycles per call, mean 6.0318 over 387629 calls
-#   hsd_cobj_mtx_is_dirty GGTP01: 7..18 cycles per call, mean 14.2927 over 39023 calls
-#   hsd_cobj_mtx_is_dirty GGTE01: 7..18 cycles per call, mean 14.1122 over 35201 calls
-#   hsd_jobj_sort_anim GGTP01: 2..75 cycles per call, mean 18.7645 over 15606 calls
-#   hsd_jobj_sort_anim GGTE01: 2..75 cycles per call, mean 18.7245 over 15712 calls
-#   hsd_robj_get_by_type GGTP01: 4..12 cycles per call, mean 8.9010 over 282368 calls
-#   hsd_robj_get_by_type GGTE01: 4..12 cycles per call, mean 8.8917 over 298546 calls
-#   hsd_texp_get_type GGTP01: 4..9 cycles per call, mean 6.6100 over 6658480 calls
-#   hsd_texp_get_type GGTE01: 4..9 cycles per call, mean 6.6100 over 6658480 calls
-#   hsd_texp_ref GGTP01: 9..20 cycles per call, mean 14.3160 over 303302 calls
-#   hsd_texp_ref GGTE01: 9..20 cycles per call, mean 14.3160 over 303302 calls
-#   ps_read_count GGTP01: 6..12 cycles per call, mean 6.1765 over 494131 calls
-#   ps_read_count GGTE01: 6..12 cycles per call, mean 6.1780 over 515638 calls
-#   hsd_tobj_get_current_by_type GGTP01: 8..22 cycles per call, mean 13.6143 over 45702620 calls
-#   hsd_tobj_get_current_by_type GGTE01: 8..22 cycles per call, mean 13.6274 over 46922726 calls
-#   hsd_id_get_data_from_table GGTP01: 28..124 cycles per call, mean 48.1961 over 6941 calls
-#   hsd_id_get_data_from_table GGTE01: 31..124 cycles per call, mean 48.3257 over 6941 calls
-#   hsd_texp_assign_color_reg GGTP01: 35..41 cycles per call, mean 35.9226 over 48651 calls
-#   hsd_texp_assign_color_reg GGTE01: 35..41 cycles per call, mean 35.9226 over 48651 calls
-#   hsd_texp_assign_color_konst GGTP01: 26..49 cycles per call, mean 39.9371 over 98430 calls
-#   hsd_texp_assign_color_konst GGTE01: 26..49 cycles per call, mean 39.9371 over 98430 calls
-#   hsd_texp_assign_alpha_konst GGTP01: 21..36 cycles per call, mean 28.8632 over 1425 calls
-#   hsd_texp_assign_alpha_konst GGTE01: 21..36 cycles per call, mean 28.8632 over 1425 calls
-#   ps_alloc_particle GGTP01: 29..30 cycles per call, mean 29.0162 over 80498 calls
-#   ps_alloc_particle GGTE01: 29..30 cycles per call, mean 29.0153 over 84095 calls
+#   state_cell_is_state_active GGTP01: 6..9 cycles per call, mean 6.0280 over 848130 calls
+#   state_cell_is_state_active GGTE01: 6..9 cycles per call, mean 6.0318 over 775258 calls
+#   hsd_cobj_mtx_is_dirty GGTP01: 7..18 cycles per call, mean 14.2927 over 78046 calls
+#   hsd_cobj_mtx_is_dirty GGTE01: 7..18 cycles per call, mean 14.1122 over 70402 calls
+#   hsd_state_set_num_chans GGTP01: 14..17 cycles per call, mean 14.3801 over 45633204 calls
+#   hsd_state_set_num_chans GGTE01: 14..17 cycles per call, mean 14.3696 over 46850594 calls
+#   hsd_jobj_sort_anim GGTP01: 2..75 cycles per call, mean 18.7645 over 31212 calls
+#   hsd_jobj_sort_anim GGTE01: 2..75 cycles per call, mean 18.7245 over 31424 calls
+#   hsd_robj_get_by_type GGTP01: 4..12 cycles per call, mean 8.9010 over 564736 calls
+#   hsd_robj_get_by_type GGTE01: 4..12 cycles per call, mean 8.8917 over 597092 calls
+#   hsd_texp_get_type GGTP01: 4..9 cycles per call, mean 6.6100 over 13316960 calls
+#   hsd_texp_get_type GGTE01: 4..9 cycles per call, mean 6.6100 over 13316960 calls
+#   hsd_texp_ref GGTP01: 9..20 cycles per call, mean 14.3160 over 606604 calls
+#   hsd_texp_ref GGTE01: 9..20 cycles per call, mean 14.3160 over 606604 calls
+#   ps_read_count GGTP01: 6..12 cycles per call, mean 6.1765 over 988262 calls
+#   ps_read_count GGTE01: 6..12 cycles per call, mean 6.1780 over 1031276 calls
+#   hsd_tobj_get_current_by_type GGTP01: 8..22 cycles per call, mean 13.6143 over 91405240 calls
+#   hsd_tobj_get_current_by_type GGTE01: 8..22 cycles per call, mean 13.6274 over 93845452 calls
+#   hsd_id_get_data_from_table GGTP01: 28..124 cycles per call, mean 48.1961 over 13882 calls
+#   hsd_id_get_data_from_table GGTE01: 31..124 cycles per call, mean 48.3257 over 13882 calls
+#   hsd_texp_assign_color_reg GGTP01: 35..41 cycles per call, mean 35.9226 over 97302 calls
+#   hsd_texp_assign_color_reg GGTE01: 35..41 cycles per call, mean 35.9226 over 97302 calls
+#   hsd_texp_assign_color_konst GGTP01: 26..49 cycles per call, mean 39.9371 over 196860 calls
+#   hsd_texp_assign_color_konst GGTE01: 26..49 cycles per call, mean 39.9371 over 196860 calls
+#   hsd_texp_assign_alpha_konst GGTP01: 21..36 cycles per call, mean 28.8632 over 2850 calls
+#   hsd_texp_assign_alpha_konst GGTE01: 21..36 cycles per call, mean 28.8632 over 2850 calls
+#   hsd_channel_to_num GGTP01: 12..19 cycles per call, mean 18.1622 over 1448728 calls
+#   hsd_channel_to_num GGTE01: 12..19 cycles per call, mean 18.1281 over 1364632 calls
+#   hsd_tex_coord_id_to_num GGTP01: 18..19 cycles per call, mean 18.0088 over 19009438 calls
+#   hsd_tex_coord_id_to_num GGTE01: 18..19 cycles per call, mean 18.0081 over 19550707 calls

@@ -26,10 +26,14 @@ DolRecomp outlined (`loop_<address>`, not read here), an instruction absent from
 
 Call sites (issue #68): the graph also lists the original's reachable call sites (bl, bcl, bcctrl, and the branches
 out of the function: tail calls), each with its target (0 for bcctrl), the cycles charged after it until the next
-conditional branch or the return (`after`, 0 for a tail call) and that branch (`next`). The gateway charges, before
-a guest call of the decompiled code, the walk's cycles minus `after`: the original's cycles up to the call instruction
-(runtime/core/decomp/gc_path.h). A call site whose continuation cannot be followed (it runs off the function: a call
-that does not return at its end) has no entry, and a call there has no known prefix.
+conditional branch or the return (`after`, 0 for a tail call) and that branch (`next`), and the edge it lies on: the
+conditional branch whose outcome starts the edge (`from_node`, ENTRY for the entry edge) and that outcome (`taken`).
+A call instruction on several edges (code after a join) has one entry per edge. The gateway matches a guest call of
+the decompiled code by its target and the walk's current edge, and charges before it the walk's cycles minus `after`:
+the original's cycles up to the call instruction (runtime/core/decomp/gc_path.h). Matching by the next branch alone
+was wrong when two calls of one target on two edges join the same branch with different `after` (review of issue
+#68). A call site whose continuation cannot be followed (it runs off the function: a call that does not return at
+its end) has no entry, and a call there has no known prefix.
 
 Usage (diagnostic): py -3 tools/decomp_path_cost.py <game> --version <ID> [--function NAME ...]
 prints, for each enabled function of the game's table, its constant cost or its graph (path-dependent).
@@ -46,6 +50,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 RETURN = 0xFFFFFFFF  # gc_path.h path_return
+ENTRY = 0xFFFFFFFF   # gc_path.h path_entry: Call.from_node of a call on the entry edge
 
 LABEL = re.compile(r"^label_([0-9A-F]{8}):")
 CHARGE = re.compile(r"ctx->downcount -= (\d+);")
@@ -73,6 +78,8 @@ class Call:
     target: int  # 0: indirect (bcctrl)
     after: int   # cycles charged after the call instruction until `next`
     next: int    # node index or RETURN
+    from_node: int = ENTRY  # the edge the call lies on: node whose outcome starts it, or ENTRY
+    taken: bool = False     # that outcome (False for the entry edge)
 
 
 @dataclass
@@ -129,20 +136,26 @@ class Graph:
             node = e.next
         return cycles if node == RETURN else None
 
-    def prefix(self, outcomes: list[bool], call: int) -> int | None:
-        """Cycles charged before the guest call at the instruction `call`, the outcomes of the conditional branches
-        before it being `outcomes` (gc_abi.cpp call_prefix, for tests); None if no call site of the walk's edge."""
+    def prefix(self, outcomes: list[bool], target: int) -> int | None:
+        """Cycles charged before the first guest call to `target` on the walk's edge, the outcomes of the conditional
+        branches before it being `outcomes`: the call site of that target and edge with the largest `after` (the
+        first one in the original's order), as gc_abi.cpp match_call_site / call_prefix (for tests); None if no call
+        site of the target lies on the walk's edge."""
         cycles, node = self.entry.cycles, self.entry.next
+        edge = (ENTRY, False)
         for taken in outcomes:
             if node == RETURN:
                 return None
             e = self.nodes[node].taken if taken else self.nodes[node].not_taken
+            edge = (node, taken)
             cycles += e.cycles
             node = e.next
+        best = None
         for c in self.calls:
-            if c.address == call and c.next == node:
-                return cycles - c.after
-        return None
+            if (c.from_node, c.taken) == edge and c.next == node and c.target in (target, 0):
+                if best is None or c.after > best.after:
+                    best = c
+        return None if best is None else cycles - best.after
 
 
 def _signed(value: int, bits: int) -> int:
@@ -227,7 +240,8 @@ def build_graph(words: list[int], address: int, charges: dict[int, int],
             todo.append((i, entry))
         return index[(i, entry)]
 
-    def follow(i: int) -> Edge:
+    def follow(i: int, path: list[int] | None = None) -> Edge:
+        """Edge from instruction i; `path` receives the indices of the instructions it runs, in order."""
         cycles, seen = 0, set()
         while True:
             if not 0 <= i < n:
@@ -236,6 +250,8 @@ def build_graph(words: list[int], address: int, charges: dict[int, int],
                 raise ValueError(f"{address + 4 * i:08X}: loop without a conditional branch")
             seen.add(i)
             reached.add(i)
+            if path is not None:
+                path.append(i)
             cycles += charges.get(address + 4 * i, 0)
             k = kinds[i]
             if k[0] == "go":
@@ -245,20 +261,31 @@ def build_graph(words: list[int], address: int, charges: dict[int, int],
             else:
                 return Edge(cycles, node_of(i))
 
-    graph.entry = follow(0)
+    # The instructions each edge runs, keyed by the edge (from_node, taken): its call sites lie on it.
+    edge_paths: dict[tuple[int, bool], list[int]] = {(ENTRY, False): []}
+    graph.entry = follow(0, edge_paths[(ENTRY, False)])
     while todo:
         i, entry = todo.pop()
-        node = graph.nodes[index[(i, entry)]]
+        k = index[(i, entry)]
+        node = graph.nodes[k]
         target = kinds[i][1]
+        edge_paths[(k, True)] = []
+        edge_paths[(k, False)] = []
         if kinds[i][0] == "jump":
-            node.taken = follow(target[entry])
+            node.taken = follow(target[entry], edge_paths[(k, True)])
             more = entry + 2 < len(target)
-            node.not_taken = Edge(0, node_of(i, entry + 1)) if more else follow(target[-1])
+            node.not_taken = (Edge(0, node_of(i, entry + 1)) if more
+                              else follow(target[-1], edge_paths[(k, False)]))
             continue
-        node.taken = follow(target) if target is not None else Edge(0, RETURN)
-        node.not_taken = follow(i + 1)
-    # Call sites of the reachable code (module doc). Every instruction after a reachable call is reachable, and so is
-    # the conditional branch its continuation reaches: following it adds no node.
+        node.taken = follow(target, edge_paths[(k, True)]) if target is not None else Edge(0, RETURN)
+        node.not_taken = follow(i + 1, edge_paths[(k, False)])
+    edges_of: dict[int, list[tuple[int, bool]]] = {}
+    for key in sorted(edge_paths):
+        for j in edge_paths[key]:
+            edges_of.setdefault(j, []).append(key)
+    # Call sites of the reachable code (module doc), one entry per edge they lie on. Every instruction after a
+    # reachable call is reachable, and so is the conditional branch its continuation reaches: following it adds no
+    # node.
     nodes_before = len(graph.nodes)
     for i in sorted(reached):
         w = words[i]
@@ -271,8 +298,11 @@ def build_graph(words: list[int], address: int, charges: dict[int, int],
             if not lk and inside(t):
                 continue  # a branch inside the function
             if not lk:
-                # A branch out of the function (tail call), conditional or not: the path ends there.
-                graph.calls.append(Call(at, t, 0, RETURN))
+                # A branch out of the function (tail call), conditional or not: the path ends there. A conditional
+                # one is the taken edge of its own node; an unconditional one ends the edges that run it.
+                on = [(index[(i, 0)], True)] if op == 16 and not always else edges_of.get(i, [])
+                for f, tk in on:
+                    graph.calls.append(Call(at, t, 0, RETURN, f, tk))
                 continue
             target = t
         elif op == 19 and xo == 528 and lk:
@@ -284,7 +314,8 @@ def build_graph(words: list[int], address: int, charges: dict[int, int],
         except ValueError as exc:
             graph.call_errors.append(f"{at:08X}: {exc}")
             continue
-        graph.calls.append(Call(at, target, e.cycles, e.next))
+        for f, tk in edges_of.get(i, []):
+            graph.calls.append(Call(at, target, e.cycles, e.next, f, tk))
     if len(graph.nodes) != nodes_before:
         raise ValueError(f"{address:08X}: a call's continuation reached an unknown conditional branch")
     return graph
@@ -395,7 +426,9 @@ def registry_lines(graphs: dict[int, Graph], wanted: list[int]) -> tuple[list[st
             lines.append(f"const ::gc::abi::path_call {name}_calls[] = {{")
             for c in g.calls:
                 nxt = "::gc::abi::path_return" if c.next == RETURN else f"{c.next}u"
-                lines.append(f"    {{0x{c.address:08X}u, 0x{c.target:08X}u, {c.after}u, {nxt}}},")
+                frm = "::gc::abi::path_entry" if c.from_node == ENTRY else f"{c.from_node}u"
+                lines.append(f"    {{0x{c.address:08X}u, 0x{c.target:08X}u, {c.after}u, {nxt}, {frm}, "
+                             f"{'true' if c.taken else 'false'}}},")
             lines.append("};")
             calls = f"{name}_calls"
         lines.append(f"const ::gc::abi::path_graph {name} = {{{edge(g.entry)}, {len(g.nodes)}u, {nodes}, "
@@ -405,8 +438,10 @@ def registry_lines(graphs: dict[int, Graph], wanted: list[int]) -> tuple[list[st
 
 
 def describe(name: str, g: Graph) -> str:
-    calls = "".join(f"\n  call {c.address:08X} -> {c.target:08X} after {c.after}->{'R' if c.next == RETURN else c.next}"
-                    for c in g.calls) + "".join(f"\n  call without prefix {e}" for e in g.call_errors)
+    def on(c: Call) -> str:
+        return "entry" if c.from_node == ENTRY else f"{c.from_node}{'t' if c.taken else 'n'}"
+    calls = "".join(f"\n  call {c.address:08X} -> {c.target:08X} on {on(c)} after {c.after}->"
+                    f"{'R' if c.next == RETURN else c.next}" for c in g.calls) + "".join(f"\n  call without prefix {e}" for e in g.call_errors)
     c = g.constant()
     if c is not None:
         return f"{name} {g.address:08X} constant {c}" + calls

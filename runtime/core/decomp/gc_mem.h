@@ -1189,6 +1189,30 @@ inline void set_global_table(const std::uint32_t* addresses, std::size_t count) 
     detail::g_globals.count = count;
 }
 
+// A guest function that decompiled code calls (gc::abi::call_guest), named like a global by an identifier of the
+// game: its address in the running version comes from the same table (rows of kind "function" of the game's globals
+// table, checked against each version's code by the build), never from the decompiled code. Guest mode only: once no
+// guest code is left (D3) nothing calls one, and the type does not exist in native mode.
+// Usage:  inline constexpr gc::guest_function<GlobalId::gx_set_num_chans> gx_set_num_chans{};
+//         gc::abi::call_guest<void>(gx_set_num_chans.address(), count);
+template <auto Id> struct guest_function {
+    static_assert(std::is_enum_v<decltype(Id)> || std::is_integral_v<decltype(Id)>,
+                  "gc::guest_function: the identifier must be an enum value or an integer");
+    std::uint32_t address() const {
+        const auto index = static_cast<std::size_t>(Id);
+        const std::uint32_t a = index < detail::g_globals.count ? detail::g_globals.addresses[index] : 0u;
+        if (a == 0u) {
+            char reason[160];
+            std::snprintf(reason, sizeof(reason),
+                          "gc::guest_function identifier %u has no address in this version (global table not "
+                          "installed, or no address for this version in the game's globals table)",
+                          static_cast<unsigned>(index));
+            detail::fault(reason, 0u, 4u);
+        }
+        return a;
+    }
+};
+
 template <class T, auto Id> T& global<T, Id>::get() {
     static_assert(detail::guest_object_ok_v<T>); // virtual functions or bases, composition-only mode
     const auto index = static_cast<std::size_t>(Id);

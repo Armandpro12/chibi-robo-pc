@@ -19,7 +19,8 @@ using gc::be;
 using gc::s32;
 using gc::u32;
 
-// Rendering pass (HSD_RenderPass of cbr_decomp's video.h), stored as a 32-bit word.
+// Rendering pass (HSD_RenderPass of cbr_decomp's video.h), stored as a 32-bit word. The values and their names are
+// cbr_decomp's [hypothesis: not checked in this game's code, which only stores and returns the word here].
 enum class HSD_RenderPass : s32 {
     screen = 0,
     top_half = 1,
