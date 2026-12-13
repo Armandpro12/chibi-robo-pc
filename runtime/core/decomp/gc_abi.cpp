@@ -10,6 +10,7 @@ extern "C" {
 }
 #include "hle/gcrt_hle.h"
 #include "hle/gcrt_native.h"
+#include "hle/gcrt_native_modules.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -28,6 +29,9 @@ struct entry_state {
     // Guest calls made while this function was on the C++ stack, its prefix unknown (no usable graph, or no call site
     // of its original matched the call): its cycles before the call were left to the end of its call (issue #68).
     u64 prefix_unknown = 0;
+    // FPU claimed by the gateway for this function (claim_fpu_if_off: MSR[FP] = 0 at a floating-point argument or
+    // result, left by an interrupt during a guest call).
+    u64 fpu_reclaimed = 0;
 };
 
 GcrtCpu* s_cpu = nullptr;
@@ -38,6 +42,7 @@ bool s_report_registered = false;
 u64 s_cost_charged_cycles = 0;  // guest cycles charged by charge_guest_cost (cycle clock)
 u64 s_cost_uncharged_calls = 0; // calls whose cost was not charged: real-time clock (GCRT_PACING=host)
 bool s_path_error_reported = false; // first path error printed (gc_path.h)
+u64 s_fpu_reclaimed = 0;            // claim_fpu_if_off: FPU claimed by the gateway
 // Calls into guest code (issue #68, gc_abi.h): cycles charged before nested guest runs, as the prefixes of the
 // decompiled functions on the C++ stack (also counted in s_cost_charged_cycles: same total) and as the pending cycles of
 // the generated block that reached the gateway (cycles of recompiled code, not a guest cost); guest calls made by
@@ -236,6 +241,8 @@ void report(std::FILE* out) {
                          static_cast<unsigned long long>(c->path_errors));
         if (e.prefix_unknown)
             std::fprintf(out, " prefix_unknown=%llu", static_cast<unsigned long long>(e.prefix_unknown));
+        if (e.fpu_reclaimed)
+            std::fprintf(out, " fpu_reclaimed=%llu", static_cast<unsigned long long>(e.fpu_reclaimed));
         std::fputc('\n', out);
     }
     u64 dispatch_calls = 0, dispatch_misses = 0;
@@ -243,6 +250,10 @@ void report(std::FILE* out) {
     std::fprintf(out, "DECOMP total functions=%u calls=%llu hle_dispatch=%llu hle_dispatch_misses=%llu\n",
                  static_cast<unsigned>(s_entries.size()), static_cast<unsigned long long>(total),
                  static_cast<unsigned long long>(dispatch_calls), static_cast<unsigned long long>(dispatch_misses));
+    if (s_fpu_reclaimed)
+        std::fprintf(out, "DECOMP fpu_reclaimed=%llu (MSR[FP] = 0 at a floating-point argument or result of decompiled "
+                          "code: FPU claimed as the original's exception would)\n",
+                     static_cast<unsigned long long>(s_fpu_reclaimed));
     // Guest cost actually charged (cycle clock) and calls left uncharged (real-time clock: the cost was inert).
     std::fprintf(out, "DECOMP guest_cost charged_cycles=%llu uncharged_calls=%llu\n",
                  static_cast<unsigned long long>(s_cost_charged_cycles),
@@ -461,6 +472,20 @@ bool decline_without_fpu(u32 address) noexcept {
     oracle_declined_fpu(address);
 #endif
     return true;
+}
+
+void claim_fpu_if_off() noexcept {
+    GcrtCpu* g = s_cpu;
+    if (!g || (g->state.msr & msr_fp) || !gcrt_native_os_active())
+        return;
+    // srr0 of the exception: the gateway's pc (the decompiled function's entry, or the return of its last guest call),
+    // where the original's own floating-point instruction would have raised it [hypothesis: only the scratch words of
+    // the current context differ, overwritten by the next context save].
+    gcrt_native_os_fpu_claim(g, g->state.pc);
+    s_fpu_reclaimed++;
+    if (current_path)
+        if (entry_state* e = lookup(current_path->address))
+            e->fpu_reclaimed++;
 }
 
 bool registered_uses_fpu(u32 address) noexcept {

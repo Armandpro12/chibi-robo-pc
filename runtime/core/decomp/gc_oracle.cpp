@@ -209,6 +209,12 @@ struct function_state {
     std::vector<u32> call_sites;                  // instructions that call or leave the function (sorted)
     u64 recorded_calls = 0, max_calls = 0;        // calls recorded during compared runs of the original
     u64 refused_switches = 0;                     // thread switches refused during a nested run of the original
+    // Real calls not compared because the original took "FPU unavailable" in its own code (anomaly A24): a callee
+    // left MSR[FP] = 0 (an interrupt whose handler used the FPU, delivered during the callee); the original's next
+    // floating-point instruction ran the OS's FPU switch, where the decompiled version claims the FPU at a guest
+    // argument or result instead (gc_abi.h claim_fpu_if_off): the scratch words of the context differ by design. Only
+    // that call is left out (counted in not_compared too); the function stays comparable.
+    u64 fpu_reclaimed_in_original = 0;
     std::vector<u8> call_blocks, call_dead;       // blocks run by the current call of the original
     std::unordered_set<u64> paths;                 // distinct sets of blocks run (not edges, not paths)
     std::set<std::pair<u64, u64>> results;         // distinct results of the original
@@ -309,6 +315,7 @@ bool s_call_active = false;          // a recorded callee is running (nested run
 // stores, those of the handlers included, are the callee's (callee_writes), replayed to the decompiled version: both
 // versions see the same memory after each call. Put into the original's results (R1) when it returns.
 bool s_original_ee = false;
+bool s_fpu_switch_in_original = false; // check_history saw the OS's FPU switch code among F's own blocks (A24)
 constexpr u32 k_msr_ee = 0x00008000u;
 u64 s_callee_cycles = 0;             // guest cycles of the recorded calls of the current game call (exclusive cost)
 u64 s_cost_start = 0;                // g->cycles when the exclusive cost of the current call starts (call prefixes)
@@ -616,6 +623,10 @@ void check_history(GcrtCpu* g, function_state& f, u32 from, u32 to) {
         bool helper = false;
         for (const auto& [start, end] : s_frame_helpers)
             helper |= end && pc >= start && pc < end;
+        if (!helper && gcrt_native_os_fpu_switch_code(pc)) {
+            s_fpu_switch_in_original = true; // "FPU unavailable" in F's own code: this call only (compare_call)
+            continue;
+        }
         if (!helper) {
             char reason[112];
             std::snprintf(reason, sizeof(reason), "ran the block %08X", static_cast<unsigned>(pc));
@@ -954,7 +965,7 @@ void report_at_exit() {
                      "\"synthetic_not_compared\":%llu,\"synthetic_no_return\":%llu,\"journal_reattached\":%llu,"
                      "\"restore_errors\":%llu,"
                      "\"fpu_declined\":%llu,\"fmadds_dolphin_divergent\":%llu,\"paths\":%zu,"
-                     "\"recorded_calls\":%llu,\"max_calls\":%llu,\"refused_switches\":%llu,"
+                     "\"recorded_calls\":%llu,\"max_calls\":%llu,\"refused_switches\":%llu,\"fpu_reclaimed_in_original\":%llu,"
                      "\"cost_calls\":%llu,\"cost_cycles\":%llu,\"cost_min\":%llu,\"cost_max\":%llu,"
                      "\"cost_exclusive\":true,\"cost_callee_cycles\":%llu,\"cost_unmeasured\":%llu,"
                      "\"cost_nested_calls\":%llu,\"cost_nested_cycles\":%llu,\"path_checked\":%llu,"
@@ -974,6 +985,7 @@ void report_at_exit() {
                      static_cast<unsigned long long>(f.fmadds_dolphin_divergent), f.paths.size(),
                      static_cast<unsigned long long>(f.recorded_calls), static_cast<unsigned long long>(f.max_calls),
                      static_cast<unsigned long long>(f.refused_switches),
+                     static_cast<unsigned long long>(f.fpu_reclaimed_in_original),
                      static_cast<unsigned long long>(f.cost_calls), static_cast<unsigned long long>(f.cost_cycles),
                      static_cast<unsigned long long>(f.cost_calls ? f.cost_min : 0),
                      static_cast<unsigned long long>(f.cost_max),
@@ -1254,6 +1266,7 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     s_calls.clear();
     s_synthetic_call_missing = false;
     s_original_no_return = false;
+    s_fpu_switch_in_original = false;
     s_entry_r1 = r0.regs.gpr[1];
     s_entry_lr = 0;
     s_entry_lr_wanted = true;
@@ -1332,6 +1345,13 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     if (!comparable(f.leaf)) {
         if (synthetic)
             undo_original();
+        return not_compared(); // real call: registers and memory are the original's
+    }
+    if (s_fpu_switch_in_original) {
+        if (synthetic)
+            undo_original();
+        else
+            f.fpu_reclaimed_in_original++;
         return not_compared(); // real call: registers and memory are the original's
     }
     if (!f.call_blocks.empty())

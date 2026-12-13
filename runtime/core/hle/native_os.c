@@ -133,6 +133,7 @@ static struct {
     u32 a_reschedule, a_bits, a_hint, a_switch_cb;
     u32 run_queue, idle_context;
     u32 fn_disable_interrupts, fn_exit_thread, fn_save_fpu, fn_load_fpu, fn_switch_fpu;
+    u32 save_fpu_size, load_fpu_size;
     u32 fn_send, fn_receive;
     u32 a_fpe_handler, a_fpscr_enable;
     bool idle;
@@ -174,6 +175,11 @@ bool gcrt_native_os_active(void) { return s_os.ready; }
 /* Thread switches refused because a nested call by the host was running (select_thread); read by the decompilation
  * oracle, which runs originals in nested runs. */
 u64 gcrt_native_os_refused_nested(void) { return s_os.refused_nested; }
+
+bool gcrt_native_os_fpu_switch_code(u32 pc) {
+    return (s_os.fn_save_fpu && pc - s_os.fn_save_fpu < s_os.save_fpu_size) ||
+           (s_os.fn_load_fpu && pc - s_os.fn_load_fpu < s_os.load_fpu_size);
+}
 
 u32 gcrt_native_os_sda(void) { return s_os.sda; }
 
@@ -1275,8 +1281,8 @@ static bool find_variables(GcrtCpu* g) {
     }
     s_os.fn_disable_interrupts = fn_of("OSDisableInterrupts", NULL);
     s_os.fn_exit_thread = fn_of("OSExitThread", NULL);
-    s_os.fn_save_fpu = fn_of("__OSSaveFPUContext", NULL);
-    s_os.fn_load_fpu = fn_of("__OSLoadFPUContext", NULL);
+    s_os.fn_save_fpu = fn_of("__OSSaveFPUContext", &s_os.save_fpu_size);
+    s_os.fn_load_fpu = fn_of("__OSLoadFPUContext", &s_os.load_fpu_size);
     s_os.fn_switch_fpu = fn_of("OSSwitchFPUContext", NULL);
     s_os.fn_send = fn_of("OSSendMessage", NULL);
     s_os.fn_receive = fn_of("OSReceiveMessage", NULL);

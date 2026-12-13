@@ -300,6 +300,14 @@ template <class R> constexpr void check_result() {
         static_assert(is_value_v<R> || is_hidden_struct_v<R>, "gc_abi: result type not supported by the gateway");
 }
 
+// Lazy FPU (gc_abi.cpp). The OS gives a thread its floating-point registers back only when one of its floating-point
+// instructions raises "FPU unavailable" (MSR[FP] = 0 after an interrupt whose handler used the FPU, delivered during
+// a guest call). Decompiled code executes no guest instruction: before it reads or writes a guest floating-point
+// register while MSR[FP] = 0 (a floating-point argument or result), the gateway raises that exception's effect itself,
+// as the original's own floating-point instruction would have; otherwise it would read the registers of another
+// context, or write arguments the callee's exception then overwrites. No effect with MSR[FP] = 1.
+void claim_fpu_if_off() noexcept;
+
 template <auto Fn> struct function_traits;
 template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
     using result = R;
@@ -336,6 +344,8 @@ template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
     static void invoke(const registers& r) {
         (check_argument<A>(), ...);
         check_result<R>();
+        if constexpr (alloc.next_fpr > 1u)
+            claim_fpu_if_off(); // reached with MSR[FP] = 0 only when the original has no floating-point instruction
         if constexpr (std::is_void_v<R>) {
             call(r, std::index_sequence_for<A...>{});
         } else if constexpr (hidden_result) {
@@ -343,9 +353,12 @@ template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
             const R value = call(r, std::index_sequence_for<A...>{});
             *ptr_from_guest_address<R>(destination) = value; // field by field (gc_mem.h); r3 keeps the pointer
         } else {
+            const R value = call(r, std::index_sequence_for<A...>{});
+            if constexpr (is_fpr_v<R>)
+                claim_fpu_if_off(); // a guest call inside Fn may have left MSR[FP] = 0
             write_value<R>(r, slot{is_pair_v<R> ? slot_pair : (is_fpr_v<R> ? slot_fpr : slot_word),
                                    static_cast<u8>(is_fpr_v<R> ? 1 : 3)},
-                           call(r, std::index_sequence_for<A...>{}));
+                           value);
         }
     }
 };
@@ -678,6 +691,8 @@ template <class R, class... A> R call_guest(u32 address, A... args) {
     static_assert(alloc.next_gpr <= 11u && alloc.next_fpr <= 9u, "gc_abi: stack arguments not supported");
     GcrtCpu* g = detail::current_cpu();
     const registers r = registers_of(g);
+    if constexpr (alloc.next_fpr > 1u)
+        detail::claim_fpu_if_off(); // before writing them: the callee's own exception would reload the registers
     unsigned i = 0;
     ((detail::write_value<A>(r, alloc.slots[i++], args)), ...);
     (void)i;
@@ -705,6 +720,8 @@ template <class R, class... A> R call_guest(u32 address, A... args) {
         constexpr detail::slot result{detail::is_pair_v<R> ? detail::slot_pair
                                                            : (detail::is_fpr_v<R> ? detail::slot_fpr : detail::slot_word),
                                       static_cast<u8>(detail::is_fpr_v<R> ? 1 : 3)};
+        if constexpr (detail::is_fpr_v<R>)
+            detail::claim_fpu_if_off(); // an interrupt after the callee's last floating-point instruction
         return detail::read_value<R>(r, result);
     }
 }

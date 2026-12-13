@@ -157,6 +157,9 @@ int gcrt_guest_call_depth(void);
 void gcrt_guest_call_set_held_irq_limit(u64 ticks);
 /* Thread switches the native OS refused because a nested call was running (diagnostic, decompilation oracle). */
 u64 gcrt_native_os_refused_nested(void);
+/* True if `pc` is in the guest code the native OS runs for "FPU unavailable" (__OSSaveFPUContext, __OSLoadFPUContext):
+ * the decompilation oracle tells a lazy FPU switch inside a compared original from a transfer out of it. */
+bool gcrt_native_os_fpu_switch_code(u32 pc);
 /* Calls a callback "in exception context", as the SDK interrupt handlers do (e.g. __DVDInterruptHandler):
  * OSClearContext(&tmp); OSSetCurrentContext(&tmp); function(args); OSClearContext(&tmp);
  * OSSetCurrentContext(`context`). `tmp` is an OSContext taken on the guest stack. If
