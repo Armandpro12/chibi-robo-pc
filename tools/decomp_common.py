@@ -18,6 +18,10 @@ tools read the table of decompiled functions the same way:
     symbol maps, in Git) or its gap file gives to THAT reference address. decomp_functions refuses a table row whose
     address in a version is another one (even the start of a function of the same size); decomp_progress does not
     count it.
+  * compiled sources (`compiled_sources`): every .cpp of a decompiled-code folder, except a single source written
+    for two compilers (<name>.cpp next to its clang companion <name>_exports.cpp, which #includes it): only the
+    companion is compiled, or the source would be compiled twice. Read by tools/build.py and tools/decomp_oracle.py;
+    runtime/core/cmake/GcrtDecomp.cmake applies the same rule.
 """
 
 from __future__ import annotations
@@ -165,3 +169,15 @@ def paired_address(ref: int, trans: dict[int, Transposed], gaps_by_ref: dict[int
 
 def is_gated(how: str) -> bool:
     return how.startswith("gap-") and how[4:] in ORACLE_LEVELS
+
+
+COMPANION_SUFFIX = "_exports.cpp"
+
+
+def compiled_sources(folder: Path) -> list[Path]:
+    """The .cpp files of `folder` (subfolders included) that are compiled, sorted: all of them except a source
+    <name>.cpp whose companion <name>_exports.cpp is in the same folder (the companion includes and compiles it)."""
+    sources = sorted(Path(folder).rglob("*.cpp"))
+    companions = {p.parent / (p.name[:-len(COMPANION_SUFFIX)] + ".cpp") for p in sources
+                  if p.name.endswith(COMPANION_SUFFIX)}
+    return [p for p in sources if p not in companions]

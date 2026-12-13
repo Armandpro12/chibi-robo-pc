@@ -208,7 +208,7 @@ def rel_layout(rels: list[Path], rel_base: int) -> list[dict]:
     """Virtual addresses that DolRecomp gives the RELs in folder mode (same rules as src/frontend/container/
     rel.c and src/app/pipeline.c: modules laid out in path order, aligned on 64 KiB; BSS at
     align(base + fixSize)). Adds the location where the runtime moves the end of the file (imports and relocations)
-    when the BSS overlaps it (see notes/hle.md § 4, REL and OSLink)."""
+    when the BSS overlaps it (see notes/hle.md Â§ 4, REL and OSLink)."""
     out = []
     cursor = rel_base
     for path in rels:
@@ -1006,7 +1006,8 @@ def decomp_excluded_sources(game: str, oracle: dict | None = None) -> list[Path]
         return []
     rows = {f.name: f for f in decomp_functions.read_table(game_cfg)}
     out = []
-    for src in sorted((game_cfg["_dir"] / "decomp" / "src").rglob("*.cpp")):
+    import decomp_common  # noqa: E402
+    for src in decomp_common.compiled_sources(game_cfg["_dir"] / "decomp" / "src"):
         names = DECOMP_EXPORT.findall(src.read_text(encoding="utf-8"))
         if names and all(n in rows and not rows[n].enabled for n in names):
             out.append(src.resolve())
