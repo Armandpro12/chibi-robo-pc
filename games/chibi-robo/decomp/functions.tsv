@@ -137,8 +137,8 @@ cfile_read	dol	8019F878	801A20F0	0x60	disabled	-
 cfile_read_check	dol	8019F8D8	801A2150	0x44	verified	yes
 cfile_read_async	dol	8019F91C	801A2194	0x334	disabled	-
 cfile_convert_path_to_entrynum	dol	8019FC50	801A24C8	0x50	unverified	-
-cfile_a_free	dol	8019FCA0	801A2518	0x44	unverified	-
-cfile_a_alloc	dol	8019FCE4	801A255C	0x24	unverified	-
+cfile_a_free	dol	8019FCA0	801A2518	0x44	disabled	-
+cfile_a_alloc	dol	8019FCE4	801A255C	0x24	disabled	-
 cfile_free	dol	8019FD08	801A2580	0x44	disabled	-
 cfile_alloc	dol	8019FD4C	801A25C4	0x2C	disabled	-
 cfile_read_done_callback	dol	8019FD78	801A25F0	0x24	unverified	-
