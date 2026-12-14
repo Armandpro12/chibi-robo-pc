@@ -1245,6 +1245,8 @@ All `[verified: Ghidra]`.
 
 All `[verified: Ghidra + trace]`.
 
+The third loader thread (priority 17; US `0x80380008`, PAL `0x80386E08`) also builds HSD materials: in US `new-game`, `HSD_MObjAlloc` (US `0x801BA494`) runs on it and the main thread (priority 16), made ready by an interrupt, preempts it inside `hsdNew` (during its `memset`). A port that runs a decompiled function as one host call cannot switch threads in the middle of it `[verified: nested-switch trace of the runtime, 2026-12-14]`.
+
 ### Memory card
 
 Wrappers around the CARD API (section 12). All `[verified: Ghidra]`.
