@@ -63,9 +63,12 @@ Promotion rule (report). A row of the game's functions table is proposed `verifi
   * the oracle compared the function at least once, never saw a difference (real calls and synthetic cases), found
     it to be a leaf in every run that called it, could compare every synthetic case, and left at most
     --max-not-compared real calls uncompared (default 0: a call whose original did not return, for instance, is not
-    compared, and is not evidence). Two kinds of calls and cases are counted apart, not as uncompared: entries the
+    compared, and is not evidence). Three kinds of calls and cases are counted apart, not as uncompared: entries the
     gateway declined because MSR[FP] = 0 for a function whose original uses the FPU ("fpu_declined": the original
-    ran, "FPU unavailable" exception included, runtime/core/decomp/gc_abi.h registration_uses_fpu), and synthetic
+    ran, "FPU unavailable" exception included, runtime/core/decomp/gc_abi.h registration_uses_fpu); real calls whose
+    original took "FPU unavailable" in its own code after a callee left MSR[FP] = 0 ("fpu_reclaimed_in_original",
+    anomaly A24: the executable also counts them in not_compared, the report takes them out; a summary with more of
+    them than not_compared is a problem); neither kind ever counts as a compared call or case; and synthetic
     cases of a DISABLED row the executable does not build (header synthetic_skipped_functions; skipping the cases of an
     enabled row or of a name that is not in the table is a problem). Also reported, never part of the verdict: the
     compared calls whose decompiled fmadds under NI = 1 Dolphin would flush to zero and DolRecomp does not
@@ -481,6 +484,16 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                               "journal_reattached", "fpu_declined",
                               "fmadds_dolphin_divergent", "fpu_reclaimed_in_original"):
                         a[k] += int(rec.get(k, 0))
+                    # Real calls whose original took "FPU unavailable" in its own code (gc_oracle.cpp
+                    # fpu_reclaimed_in_original, anomaly A24): the executable counts them in not_compared too. They are
+                    # counted apart, like fpu_declined (decision of 2026-12-14): taken out of not_compared, never
+                    # added to compared (no case, no block hit: compare_call returns before both).
+                    reclaimed = int(rec.get("fpu_reclaimed_in_original", 0))
+                    uncompared = int(rec.get("not_compared", 0))
+                    if reclaimed > uncompared:
+                        problems.append(f"{where}: {name}: fpu_reclaimed_in_original {reclaimed} > not_compared "
+                                        f"{uncompared} (the executable counts each reclaimed call in not_compared)")
+                    a["not_compared"] -= min(reclaimed, uncompared)
                     if "fpu_declined" not in rec:
                         problems.append(f"{path.name}: {name}: summary without fpu_declined (oracle executable older "
                                         f"than the FPU decline of the gateway: rebuild and rerun)")
@@ -904,8 +917,9 @@ def cmd_report(args) -> int:
                       f"compared): {a['fpu_declined']}; compared calls with an fmadds that Dolphin would flush "
                       f"under NI = 1 and DolRecomp does not: {a['fmadds_dolphin_divergent']}")
                 if a["fpu_reclaimed_in_original"]:
-                    print(f"{'':44}not compared, FPU reclaimed in the original's own code (a callee left "
-                          f"MSR[FP] = 0; counted in not compared): {a['fpu_reclaimed_in_original']}")
+                    print(f"{'':44}FPU reclaimed in the original's own code (a callee left MSR[FP] = 0; counted "
+                          f"apart like the declined ones, neither compared nor not compared): "
+                          f"{a['fpu_reclaimed_in_original']}")
                 print(f"{'':44}paths of the stored cases: {', '.join(sorted(a['paths'])) or '-'}")
                 if a.get("path_checked") or a.get("path_mismatches") or a.get("synthetic_path_checked"):
                     print(f"{'':44}cost by path: {a.get('path_checked', 0)} calls checked against the original's "
