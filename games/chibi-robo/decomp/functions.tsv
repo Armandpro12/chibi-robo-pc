@@ -107,7 +107,7 @@ hsd_dobj_resolve_refs_all	dol	801B7E5C	801BA758	0x6C	unverified	-
 hsd_dobj_count_vertices	dol	801B7EC8	801BA7C4	0x88	unverified	-
 hsd_dobj_disp	dol	801B7F50	801BA84C	0xC0	disabled	-
 dobj_release	dol	801B8010	801BA90C	0x5C	unverified	-
-dobj_amnesia	dol	801B806C	801BA968	0x48	unverified	-
+dobj_amnesia	dol	801B806C	801BA968	0x48	disabled	-
 dobj_info_init	dol	801B80B4	801BA9B0	0x80	unverified	-
 hsd_state_get_num_tev_stages	dol	801B8754	801BB050	0x8	verified	yes
 hsd_state_invalidate_tev_stage	dol	801B8E1C	801BB718	0xC	verified	yes
