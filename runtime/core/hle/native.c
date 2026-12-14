@@ -8,6 +8,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #include "hle/gcrt_native.h"
+#include "hle/gcrt_guest_fibers.h"
 #include "hle/gcrt_native_modules.h"
 #include "platform/gcrt_path.h"
 #include "platform/gcrt_save_file.h"
@@ -40,6 +41,8 @@ void gcrt_native_install(GcrtCpu* g, const char* disc_root) {
     char text[256];
     gcrt_trace_printf(GCRT_TRACE_NATIVE, "subsystems: %s", gcrt_native_describe(text, sizeof(text)));
     gcrt_nirq_init(g);
+    /* Guest fibers: the guest code runs on runner fibers from the first run on (hle/gcrt_guest_fibers.h). */
+    gcrt_guest_fibers_install(g);
     /* Milestone 10b: native OS (threads, contexts, FPU, idle) then alarms; the other replacements rely on them. */
     gcrt_native_os_install(g);
     gcrt_native_os_alarm_install(g);
@@ -58,6 +61,7 @@ void gcrt_native_report(FILE* out) {
     char text[256];
     fprintf(out, "subsystems: %s\n", gcrt_native_describe(text, sizeof(text)));
     gcrt_nirq_report(out);
+    gcrt_guest_fibers_report(out);
     gcrt_native_os_report(out);
     gcrt_native_os_alarm_report(out);
     gcrt_native_os_sys_report(out);

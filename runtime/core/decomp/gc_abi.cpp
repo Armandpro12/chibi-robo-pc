@@ -8,6 +8,7 @@
 extern "C" {
 #include "cpu/gcrt_cpu.h"
 }
+#include "hle/gcrt_guest_fibers.h"
 #include "hle/gcrt_hle.h"
 #include "hle/gcrt_native.h"
 #include "hle/gcrt_native_modules.h"
@@ -18,6 +19,10 @@ extern "C" {
 #include <vector>
 
 namespace gc::abi {
+
+namespace detail {
+void register_host_stack_state() noexcept;
+} // namespace detail
 
 namespace {
 
@@ -120,6 +125,7 @@ void install(GcrtCpu* g, const registration* table, unsigned count) {
     // for an event with MSR[EE] = 0) stops with GCRT_STOP_HELD_INTERRUPT and a message, instead of running until its
     // block budget (hle/native_irq.c). Production and oracle builds alike.
     gcrt_guest_call_set_held_irq_limit(GCRT_TB_HZ);
+    detail::register_host_stack_state();
     s_entries.assign(count, entry_state{});
     std::size_t size = 16;
     while (size < 2u * count)
@@ -506,6 +512,13 @@ void store_guest_word(u32 address, u32 value) {
     gc::store(*ptr_from_guest_address<gc::be<u32>>(address), value); // seen by the store hook and the observer
 }
 } // namespace
+
+// Guest fibers (hle/gcrt_guest_fibers.h): the chain of path walks and the open guest frames belong to the host stack
+// (the C++ frames of the decompiled functions in progress), so each parked thread keeps its own.
+void register_host_stack_state() noexcept {
+    gcrt_guest_fiber_local(&current_path, sizeof(current_path));
+    gcrt_guest_fiber_local(&s_open_frame, sizeof(s_open_frame));
+}
 
 } // namespace detail
 

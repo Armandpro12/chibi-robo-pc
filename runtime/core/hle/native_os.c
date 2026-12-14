@@ -33,6 +33,7 @@
  *
  * Generic: no reference to a game; the addresses of the OS static variables are found in the code recognized by
  * signature (gcrt_hle_decode_*). */
+#include "hle/gcrt_guest_fibers.h"
 #include "hle/gcrt_hle.h"
 #include "hle/gcrt_native_modules.h"
 #include "platform/trace.h"
@@ -140,6 +141,7 @@ static struct {
     Cont conts[MAX_CONTS];
     u64 switches, idles, idle_waits, yields, yield_waits, fpu_switches, syscalls, saves, loads, refused_nested;
     bool in_interrupt_exit; /* select_thread called by gcrt_os_interrupt_exit (nested switch trace only) */
+    unsigned select_nest;   /* finish_select in progress (a continuation applied by load_context may select again) */
     u64 cb_calls;
     char missing[512];
     unsigned replaced;
@@ -455,7 +457,8 @@ static void switch_callback(GcrtCpu* g, u32 from, u32 to) {
 
 static void enter_idle(GcrtCpu* g) {
     CPUState* c = &g->state;
-    switch_callback(g, R32(g, LOW_CUR_THREAD), 0);
+    const u32 prev = R32(g, LOW_CUR_THREAD);
+    switch_callback(g, prev, 0);
     W32(g, LOW_CUR_THREAD, 0);
     gcrt_os_set_current_context(g, s_os.idle_context);
     c->msr |= MSR_EE; /* OSEnableInterrupts */
@@ -464,6 +467,9 @@ static void enter_idle(GcrtCpu* g) {
     s_os.idles++;
     reset_spin();
     GCRT_TRACE(GCRT_TRACE_OS, "idle (no thread ready)");
+    /* Guest fibers: the outgoing thread may keep host frames (outermost switch only, see finish_select). */
+    if (!s_os.select_nest)
+        gcrt_guest_fibers_thread_switched(g, prev, 0);
 }
 
 /* Head of the best ready queue: it becomes the current thread, its context is reloaded. */
@@ -489,7 +495,14 @@ static void finish_select(GcrtCpu* g) {
                       prev && s_os.in_interrupt_exit ? R32(g, prev + CTX_SRR0) : 0u);
     reset_spin();
     GCRT_TRACE(GCRT_TRACE_OS, "thread %08X -> %08X (priority %u)", prev, next, prio);
+    s_os.select_nest++;
     load_context(g, next);
+    s_os.select_nest--;
+    /* Guest fibers: host stacks follow the threads (park the outgoing one if it has host frames, resume the incoming
+     * one where it was parked). Only for the outermost switch: a continuation applied by load_context may switch
+     * again, the thread current at the end is the one that runs. */
+    if (!s_os.select_nest)
+        gcrt_guest_fibers_thread_switched(g, prev, R32(g, LOW_CUR_THREAD));
 }
 
 /* SelectThread(yield). Returns true if the processor state now belongs to another thread (or to the same thread
@@ -507,8 +520,10 @@ static bool select_thread(GcrtCpu* g, bool yield, const Cont* cont) {
     if (cur && !yield && R16(g, cur + TH_STATE) == ST_RUNNING &&
         (s32)R32(g, cur + TH_PRIORITY) <= (s32)cntlzw(bits(g)))
         return false;
-    if (gcrt_guest_call_depth() > 0) {
-        /* Nested call by the host: impossible to switch threads in the middle (as with a suspended scheduler). */
+    if (gcrt_guest_call_depth() > 0 && !gcrt_guest_fibers_can_park(g)) {
+        /* Nested call by the host: impossible to switch threads in the middle (as with a suspended scheduler), unless
+         * the outgoing thread can be parked on its host stack (guest fibers: every nested level is a call of
+         * decompiled code into guest code). */
         /* During a call of decompiled code into guest code, the refusal is a deferred switch: the run stops when
          * the outermost nested call returns (native_irq.c, gcrt_guest_call_note_refused_switch). */
         s_os.refused_nested++;
@@ -885,6 +900,7 @@ static bool hle_create_thread(GcrtCpu* g, u32 address) {
         return true;
     }
     cont_drop(t);
+    gcrt_guest_fibers_forget_thread(t);
     W16(g, t + TH_STATE, ST_READY);
     W16(g, t + TH_ATTR, (u16)(attr & ATTR_DETACH));
     W32(g, t + TH_BASE, (u32)prio);
@@ -1318,6 +1334,7 @@ static bool find_variables(GcrtCpu* g) {
 
 void gcrt_native_os_install(GcrtCpu* g) {
     memset(&s_os, 0, sizeof(s_os));
+    gcrt_guest_fiber_local(&s_os.in_interrupt_exit, sizeof(s_os.in_interrupt_exit)); /* guest fibers: host-stack state */
     if (!find_variables(g)) {
         /* Since step 10b there are no more exception vectors nor mini-interpreter: without the native OS, the game
          * would stop further on at its first exception. So stop right away, with a clear message. */

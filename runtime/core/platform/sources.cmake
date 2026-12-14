@@ -34,6 +34,12 @@ target_sources(gcrt PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/gcrt_game_config.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/console.cpp"
 )
+# Fibers (gcrt_fiber.h, hle/guest_fibers.c): one backend per platform; fiber_none.c where there is none.
+if(WIN32)
+  target_sources(gcrt PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fiber_win32.c")
+else()
+  target_sources(gcrt PRIVATE "${CMAKE_CURRENT_LIST_DIR}/fiber_none.c")
+endif()
 # aurora_host.cpp uses Aurora's internal render worker (lib/gfx/render_worker.hpp) for one crash-handler test
 # (GCRT_CRASH_TEST=render): include path limited to this file, as for the GX bridge (gx/sources.cmake). Turn the option
 # off if an Aurora update changes that internal header: only the test is lost.

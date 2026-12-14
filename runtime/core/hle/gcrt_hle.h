@@ -163,6 +163,8 @@ int gcrt_hle_rel_selftest(GcrtCpu* g, const char* path);
 /* Calls a guest function (r3...r6) and runs until it returns (at most `max_blocks` blocks);
  * the register state is restored afterwards. Returns true if the function returned; *result = r3. */
 bool gcrt_hle_call_guest(GcrtCpu* g, u32 function, const u32* args, unsigned arg_count, u64 max_blocks, u32* result);
+/* True while a gcrt_hle_call_guest runs on the current host stack (guest fibers: such a run is not parked). */
+bool gcrt_hle_call_guest_active(void);
 
 #ifdef __cplusplus
 }
