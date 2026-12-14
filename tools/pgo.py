@@ -207,6 +207,7 @@ def train(game: str, version: str, tag: str | None, scenarios: list[str], jobs: 
         raise SystemExit(f"PGO: no training scenario ([pgo] scenarios in games/{game}/game.toml).")
     out = local_dir(game, version)
     out.mkdir(parents=True, exist_ok=True)
+    build.lock_generated(tc.GENERATED / game / version)  # one build per generated folder (already held under build.py)
     disc_root, recomp_dir, state = build.prepare(game, game_cfg, version, force_recomp=False, no_symbols=False, jobs=jobs)
     print(f"== PGO 1/3: instrumented build ({version})")
     gen_exe = build.configure_and_build(game, version, CONFIG, disc_root, recomp_dir, state, jobs,

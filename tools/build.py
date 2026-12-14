@@ -1143,6 +1143,49 @@ def configure_and_build(game: str, version: str, config: str, disc_root: Path, r
 # After a build with a profile, the functions whose profile clang considers stale are counted (build-summary.json).
 
 
+# One build at a time per generated/<game>/<ID>/ (lesson L-008): every tag of a version shares its recompiled C, so a
+# second build (another tag, an oracle and a production build) regenerates or reads it while the first compiles from
+# it (lot 4: a chunk deleted under the other build, a PAL executable built from the other tag's hooks). The lock is the
+# system's lock on GENERATED_LOCK, held until the process ends and released by the system when it dies, so a crashed
+# build leaves no lock behind and a reused process id cannot keep one (no stale-lock rule of our own). A second build
+# is refused, not queued: waiting would hide that two builds were started, and a hung holder would block it forever.
+GENERATED_LOCK = "build.lock"
+LOCK_OFFSET = 1 << 20  # the locked byte, past the holder's note so that a refused build can still read the note
+_held_locks: dict[str, object] = {}  # folders this process holds: tools/pgo.py train runs inside tools/build.py
+
+
+def lock_generated(folder: Path) -> None:
+    """Takes generated/<game>/<ID>/ (`folder`) for this process until it ends, or stops with a message naming the build
+    that holds it. Nothing an oracle run measures depends on it: the lock file is no input of the recompilation."""
+    folder.mkdir(parents=True, exist_ok=True)
+    key = os.path.normcase(str(folder.resolve()))
+    if key in _held_locks:
+        return
+    handle = (folder / GENERATED_LOCK).open("a+b")  # never truncates the holder's note before the lock is ours
+    try:
+        handle.seek(LOCK_OFFSET)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.seek(0)
+        note = handle.read(4096).decode("utf-8", errors="replace").strip() or "(no note yet)"
+        handle.close()
+        raise SystemExit(f"tools/build.py refused: another build holds {folder} ({note}). Two builds on one "
+                         f"generated folder overwrite each other's recompiled code (any tag of this version shares "
+                         f"it): wait for that build to end, then build again. The system frees the lock when its "
+                         f"process ends, crashed or killed included.")
+    handle.seek(0)
+    handle.truncate()
+    handle.write(json.dumps({"pid": os.getpid(), "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+                             "command": " ".join(sys.argv)}).encode("utf-8"))
+    handle.flush()
+    _held_locks[key] = handle
+
+
 def prepare(game: str, game_cfg: dict, version: str, force_recomp: bool = False, no_symbols: bool = False,
             jobs: int | None = None) -> tuple[Path, Path, dict]:
     """Extraction (if needed) and up-to-date generated code: (disc root, generated code folder, state)."""
@@ -1240,6 +1283,7 @@ def main() -> int:
     version = args.version or game_cfg["game"]["default_version"]
     if version not in {v["game_id"] for v in game_cfg.get("versions", [])}:
         raise SystemExit(f"Unknown version {version} in games/{args.game}/game.toml.")
+    lock_generated(tc.GENERATED / args.game / version)  # until this build ends (lesson L-008)
     disc_root, recomp_dir, state = prepare(args.game, game_cfg, version, args.force_recomp, args.no_symbols, args.jobs)
     if args.recomp_only:
         return 0
