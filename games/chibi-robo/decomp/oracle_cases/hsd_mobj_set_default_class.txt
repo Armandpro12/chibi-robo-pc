@@ -1,0 +1,11 @@
+# Synthetic cases of the decompilation oracle for hsd_mobj_set_default_class (format:
+# runtime/core/decomp/gc_oracle.cpp, "Synthetic cases"). Hand-written starting states with invented values (no game
+# data). A class that does not derive from the material class: hsdIsDescendantOf returns 0, the assertion block; its
+# call to __assert ([decomp.no_return]) ends the case on both sides, before the global is written.
+# In a synthetic case the callees do not run: one `call` line each (hsdIsDescendantOf, then __assert).
+
+case hsd_mobj_set_default_class not_a_material_class
+r3 = S
+call r3 = 0
+call
+end
