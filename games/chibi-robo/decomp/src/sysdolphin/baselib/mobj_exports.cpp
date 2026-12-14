@@ -211,7 +211,7 @@ GC_DECOMP_EXPORT(hsd_mobj_get_default_class, hsd_mobj::HSD_MObjGetDefaultClass,
 GC_DECOMP_EXPORT(hsd_mobj_load_desc, hsd_mobj::HSD_MObjLoadDesc, gc::abi::flag_none);
 GC_DECOMP_EXPORT(mobj_make_texp, hsd_mobj::MObjMakeTExp, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_mobj_compile_tev, hsd_mobj::HSD_MObjCompileTev, gc::abi::flag_none);
-GC_DECOMP_EXPORT(mobj_setup_tev, hsd_mobj::MObjSetupTev, gc::abi::flag_none);
+GC_DECOMP_EXPORT(mobj_setup_tev, hsd_mobj::MObjSetupTev, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_mobj_setup, hsd_mobj::HSD_MObjSetup, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_mobj_unset, hsd_mobj::HSD_MObjUnset, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_mobj_set_toon_texture_image, hsd_mobj::HSD_MObjSetToonTextureImage, gc::abi::flag_none);

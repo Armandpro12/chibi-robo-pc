@@ -45,6 +45,8 @@ void gcrt_native_os_alarm_report(FILE* out);
 bool gcrt_native_os_active(void);
 /* The game's r13 (small data base), read in __init_registers; 0 if unknown. */
 u32 gcrt_native_os_sda(void);
+/* Current thread (0 when idle) and, if `priority` is given, its effective priority (-1 when idle). Reads only. */
+u32 gcrt_os_current_thread(GcrtCpu* g, s32* priority);
 /* Native OS services for the other replacements (same effects as the SDK functions). */
 s32 gcrt_os_disable_scheduler(GcrtCpu* g);                 /* OSDisableScheduler: previous value */
 s32 gcrt_os_enable_scheduler(GcrtCpu* g);                  /* OSEnableScheduler */

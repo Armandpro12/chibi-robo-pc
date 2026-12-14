@@ -193,6 +193,37 @@ static unsigned s_nt_events, s_nt_refusals, s_nt_would;
 static u64 s_nt_begin_ticks, s_nt_begin_cycles, s_nt_refusal_ticks, s_nt_refusal_cycles;
 /* Totals: outermost interruptible calls, those that saw an event, a refusal, a refusal that would have switched. */
 static u64 s_nt_calls, s_nt_calls_event, s_nt_calls_refusal, s_nt_calls_would, s_nt_events_total;
+/* Outermost interruptible calls per (outermost nested function, callee, current thread, its priority at the call),
+ * with their refusals: on which threads decompiled code calls guest code, even when nothing happens in the call
+ * ("thread" lines of the summary). Open addressing; keys past the table's size are counted as lost. */
+#define NT_KEYS 4096u
+typedef struct {
+    u32 outer, callee, thread;
+    s32 prio;
+    u64 calls, refusals, would;
+} NestedTraceKey;
+static NestedTraceKey s_nt_keys[NT_KEYS];
+static unsigned s_nt_key_count;
+static u64 s_nt_keys_lost;
+static NestedTraceKey* s_nt_key; /* key of the outermost interruptible call in progress, NULL if lost */
+
+static NestedTraceKey* nested_trace_key(u32 outer, u32 callee, u32 thread, s32 prio) {
+    u32 h = (outer * 2654435761u) ^ (callee * 40503u) ^ (thread * 2246822519u) ^ (u32)prio;
+    for (unsigned i = 0; i < NT_KEYS; i++) {
+        NestedTraceKey* k = &s_nt_keys[(h + i) % NT_KEYS];
+        if (!k->calls) {
+            if (s_nt_key_count >= NT_KEYS - 1u)
+                break;
+            s_nt_key_count++;
+            k->outer = outer, k->callee = callee, k->thread = thread, k->prio = prio;
+            return k;
+        }
+        if (k->outer == outer && k->callee == callee && k->thread == thread && k->prio == prio)
+            return k;
+    }
+    s_nt_keys_lost++;
+    return NULL;
+}
 
 static void nested_trace_open(GcrtCpu* g) {
     s_nested_trace_cpu = g;
@@ -231,6 +262,10 @@ void gcrt_nested_trace_refusal(bool would_switch) {
     }
     s_nt_refusals++;
     s_nt_would += would_switch ? 1u : 0u;
+    if (s_nt_key) {
+        s_nt_key->refusals++;
+        s_nt_key->would += would_switch ? 1u : 0u;
+    }
 }
 
 /* Begin and end of a nested call (trace on only). */
@@ -241,12 +276,18 @@ static void nested_trace_begin(GcrtCpu* g, u32 function, bool interruptible) {
         s_nt_events = s_nt_refusals = s_nt_would = 0;
         s_nt_begin_ticks = g->ticks;
         s_nt_begin_cycles = g->cycles;
+        s32 prio = -1;
+        const u32 thread = gcrt_native_os_active() ? gcrt_os_current_thread(g, &prio) : 0u;
+        s_nt_key = nested_trace_key(s_nt_stack[0], function, thread, prio);
+        if (s_nt_key)
+            s_nt_key->calls++;
     }
 }
 
 static void nested_trace_end(GcrtCpu* g, u32 function, bool interruptible) {
     if (!interruptible || s_interruptible_depth != 1)
         return;
+    s_nt_key = NULL;
     s_nt_calls++;
     s_nt_calls_event += s_nt_events ? 1u : 0u;
     s_nt_calls_refusal += s_nt_refusals ? 1u : 0u;
@@ -775,6 +816,14 @@ void gcrt_nirq_report(FILE* out) {
                           (unsigned long long)s_nt_calls, (unsigned long long)s_nt_calls_event,
                           (unsigned long long)s_nt_events_total, (unsigned long long)s_nt_calls_refusal,
                           (unsigned long long)s_nt_calls_would);
+        for (unsigned i = 0; i < NT_KEYS; i++) {
+            const NestedTraceKey* k = &s_nt_keys[i];
+            if (k->calls)
+                gcrt_nested_trace("thread outer %08X callee %08X thread %08X prio %d calls %llu refusals %llu would %llu",
+                                  k->outer, k->callee, k->thread, k->prio, (unsigned long long)k->calls,
+                                  (unsigned long long)k->refusals, (unsigned long long)k->would);
+        }
+        gcrt_nested_trace("thread-keys %u lost %llu", s_nt_key_count, (unsigned long long)s_nt_keys_lost);
         fflush(s_nested_trace);
     }
 }

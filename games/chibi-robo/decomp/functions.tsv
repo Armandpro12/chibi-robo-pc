@@ -186,7 +186,7 @@ hsd_mobj_get_default_class	dol	801B95AC	801BBEA8	0x18	unverified	-
 hsd_mobj_load_desc	dol	801B95C4	801BBEC0	0xA0	disabled	-
 mobj_make_texp	dol	801B9664	801BBF60	0x9CC	disabled	-
 hsd_mobj_compile_tev	dol	801BA030	801BC92C	0x120	disabled	-
-mobj_setup_tev	dol	801BA150	801BCA4C	0x78	disabled	-
+mobj_setup_tev	dol	801BA150	801BCA4C	0x78	unverified	-
 hsd_mobj_setup	dol	801BA1C8	801BCAC4	0x144	disabled	-
 hsd_mobj_unset	dol	801BA30C	801BCC08	0x24	disabled	-
 hsd_mobj_set_toon_texture_image	dol	801BA330	801BCC2C	0x7C	disabled	-

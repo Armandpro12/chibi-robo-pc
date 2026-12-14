@@ -7,7 +7,7 @@
 # it makes, charged where they run); a whole number when every call costs the same, otherwise the mean to 4 decimals
 # (the gateway charges it in 1/256 cycle and carries the remainder: a mean is off by at most 1/512 cycle per call).
 # Numbers about the game's code only, like the size column of functions.tsv. Path-dependent originals (least and most
-# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01).
+# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01), l4m3-o1 (mobj_setup_tev: load-game).
 name	GGTP01	GGTE01
 mode_owner_is_mode_in_effect	9	9
 state_cell_is_state_active	6.0280	6.0318
@@ -125,7 +125,7 @@ hsd_mobj_get_default_class	3.0143	3.0243
 hsd_mobj_load_desc	-	-
 mobj_make_texp	-	-
 hsd_mobj_compile_tev	-	-
-mobj_setup_tev	-	-
+mobj_setup_tev	26	26
 hsd_mobj_setup	-	-
 hsd_mobj_unset	-	-
 hsd_mobj_set_toon_texture_image	-	-

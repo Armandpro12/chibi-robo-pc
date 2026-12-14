@@ -577,7 +577,7 @@ void HSD_MObjCompileTev(PTR(HSD_MObj) mobj)
  * `setup_tev`). */
 void MObjSetupTev(PTR(HSD_MObj) mobj, PTR(HSD_TObj) tobj, u32 rendermode)
 {
-    if (mobj->tevdesc == NULL)
+    if (GC_FALLS_THROUGH(mobj->tevdesc == NULL))
         MOBJ_ASSERT_FAILED(798, GC_TEXT(mobj_assert_tevdesc, "mobj->tevdesc"));
     HSD_TExpSetupTev(mobj->tevdesc, mobj->texp);
     HSD_TObjSetupVolatileTev(tobj, rendermode);

@@ -1247,6 +1247,8 @@ All `[verified: Ghidra + trace]`.
 
 The third loader thread (priority 17; US `0x80380008`, PAL `0x80386E08`) also builds HSD materials: in US `new-game`, `HSD_MObjAlloc` (US `0x801BA494`) runs on it and the main thread (priority 16), made ready by an interrupt, preempts it inside `hsdNew` (during its `memset`). A port that runs a decompiled function as one host call cannot switch threads in the middle of it `[verified: nested-switch trace of the runtime, 2026-12-14]`.
 
+In `load-game` (up to `new-game`), the third loader thread also runs `CFile::ReadCheck` (US `0x8019F8D8`, PAL `0x801A2150`) 120 times in both versions, which calls `DCInvalidateRange` there; the two loader threads of priority 16 run `CFile::ReadCheck` too, and one of them `CFile::ConvertPathToEntrynum`. The material TEV setup (`MObjSetupTev`, US `0x801BA150`, PAL `0x801BCA4C`) runs only on the main thread in that scenario (1.87 million calls in US, 1.95 million in PAL) `[verified: per-thread census of the runtime's nested-switch trace, 2026-12-14]`.
+
 ### Memory card
 
 Wrappers around the CARD API (section 12). All `[verified: Ghidra]`.
