@@ -7,7 +7,7 @@
 # it makes, charged where they run); a whole number when every call costs the same, otherwise the mean to 4 decimals
 # (the gateway charges it in 1/256 cycle and carries the remainder: a mean is off by at most 1/512 cycle per call).
 # Numbers about the game's code only, like the size column of functions.tsv. Path-dependent originals (least and most
-# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01), l4m3-o1 (mobj_setup_tev: load-game), fibd-o1 (mobj_release: new-game and load-game in GGTE01, new-game in GGTP01, with hsd_mobj_remove left recompiled so that its calls reach the comparison); mobj_info_init: the constant cost of its original's path graph (tools/decomp_path_cost.py, checked by tools/build.py), never called outside another comparison.
+# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01), l4m3-o1 (mobj_setup_tev: load-game), fibd-o1 (mobj_release: new-game and load-game in GGTE01, new-game in GGTP01, with hsd_mobj_remove left recompiled so that its calls reach the comparison); mobj_info_init: the constant cost of its original's path graph (tools/decomp_path_cost.py, checked by tools/build.py), never called outside another comparison. l5m1-o1 (rows of aobj.c, lot 5 M1: new-game then load-game); hsd_aobj_free: called only by the decompiled HSD_AObjRemove (a direct call, never through the oracle), so never measured: its cell is the cycles of its path graph for a non-null animation (10..14, tools/decomp_path_cost.py), charged only after a path error since the gateway walks its graph.
 name	GGTP01	GGTE01
 mode_owner_is_mode_in_effect	9	9
 state_cell_is_state_active	6.0280	6.0318
@@ -140,6 +140,16 @@ hsd_mobj_delete_shadow_texture	-	-
 mobj_release	41	41
 mobj_amnesia	-	-
 mobj_info_init	45	45
+hsd_aobj_init_alloc_data	13	13
+hsd_aobj_get_flags	4	4
+hsd_aobj_invoke_callbacks	13.0025	13.0024
+hsd_aobj_req_anim	12.3656	12.3435
+hsd_aobj_remove	13.9307	13.9307
+hsd_aobj_alloc	24	24
+hsd_aobj_free	14	14
+hsd_aobj_set_rate	4	4
+hsd_aobj_set_rewind_frame	4	4
+hsd_aobj_set_end_frame	4	4
 # Path-dependent originals (charge exact only on average):
 #   hsd_cobj_mtx_is_dirty GGTP01: 7..18 cycles per call, mean 14.2927 over 78046 calls
 #   hsd_cobj_mtx_is_dirty GGTE01: 7..18 cycles per call, mean 14.1122 over 70402 calls
@@ -199,3 +209,9 @@ mobj_info_init	45	45
 #   hsd_mobj_get_default_class GGTE01: 3..6 cycles per call, mean 3.0243 over 247 calls
 #   hsd_mobj_add_shadow_texture GGTP01: 19..24 cycles per call, mean 21.5000 over 4 calls
 #   hsd_mobj_add_shadow_texture GGTE01: 19..24 cycles per call, mean 21.5000 over 4 calls
+#   hsd_aobj_invoke_callbacks GGTP01: 13..20 cycles per call, mean 13.0025 over 510467 calls
+#   hsd_aobj_invoke_callbacks GGTE01: 13..20 cycles per call, mean 13.0024 over 500031 calls
+#   hsd_aobj_req_anim GGTP01: 10..17 cycles per call, mean 12.3656 over 12138 calls
+#   hsd_aobj_req_anim GGTE01: 10..17 cycles per call, mean 12.3435 over 11906 calls
+#   hsd_aobj_remove GGTP01: 12..28 cycles per call, mean 13.9307 over 18712 calls
+#   hsd_aobj_remove GGTE01: 12..28 cycles per call, mean 13.9307 over 18712 calls

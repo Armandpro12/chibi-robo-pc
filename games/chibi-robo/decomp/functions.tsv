@@ -203,7 +203,7 @@ mobj_amnesia	dol	801BA6B4	801BCFB0	0x64	disabled	-
 mobj_info_init	dol	801BA718	801BD014	0xB0	unverified	-
 hsd_aobj_init_alloc_data	dol	801BA7C8	801BD0C4	0x30	unverified	-
 hsd_aobj_get_flags	dol	801BA7F8	801BD0F4	0x18	unverified	-
-hsd_aobj_set_flags	dol	801BA810	801BD10C	0x1C	unverified	-
+hsd_aobj_set_flags	dol	801BA810	801BD10C	0x1C	disabled	-
 hsd_aobj_invoke_callbacks	dol	801BA83C	801BD138	0x5C	unverified	-
 hsd_aobj_req_anim	dol	801BA898	801BD194	0x40	unverified	-
 hsd_aobj_interpret_anim	dol	801BA8D8	801BD1D4	0x1B8	disabled	-
