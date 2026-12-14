@@ -732,12 +732,17 @@ def compile_copy(build: Build, source: Path, headers: list[Path], folder: Path, 
     return obj if r.returncode == 0 and obj.exists() else None
 
 
-def link(build: Build, replaced: dict[Path, Path], folder: Path) -> Path | None:
+def link(build: Build, replaced: dict[Path, Path], folder: Path, errors: list[str] | None = None) -> Path | None:
+    """The replay with the objects of `replaced`; None if the link fails (its output appended to `errors`)."""
     exe = folder / f"replay{tc.EXE}"
     objects = [replaced.get(s, o) for s, o in build.objects.items()] + build.extra_objects
     r = subprocess.run([build.clang, "/nologo", *[str(o) for o in objects], f"/Fe{exe}"], capture_output=True, text=True,
                        env=build.env, cwd=folder)
-    return exe if r.returncode == 0 and exe.exists() else None
+    if r.returncode == 0 and exe.exists():
+        return exe
+    if errors is not None:
+        errors.append((r.stdout + r.stderr).strip())
+    return None
 
 
 # --- running -----------------------------------------------------------------------------------------------------------
@@ -954,9 +959,10 @@ def run(args, oracle) -> int:
     t0 = time.monotonic()
     objects, others, flags, clang, env = oracle.build_replay_objects(game, game_cfg, out / "base", [extra])
     build = Build(clang, flags, env, objects, others, out / "work")
-    baseline = link(build, {}, out / "base")
+    link_errors: list[str] = []
+    baseline = link(build, {}, out / "base", link_errors)
     if not baseline:
-        raise SystemExit("link of the unchanged replay failed")
+        raise SystemExit("link of the unchanged replay failed:\n" + "\n".join(link_errors))
     print(f"   baseline replay built in {time.monotonic() - t0:.1f} s")
     globals_files = {}
     for version in versions:

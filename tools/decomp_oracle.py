@@ -1091,6 +1091,11 @@ def replay_sources(game: str, game_cfg: dict, out: Path, negative: Path | None,
     return src, table
 
 
+# Gateway pieces the replay needs besides oracle_replay.cpp (guest frame, claim_fpu_if_off: anomaly A27), kept out of
+# runtime/core/decomp so that the oracle's proofs stay fresh (see the file).
+REPLAY_GATEWAY = tc.ROOT / "tools" / "oracle_replay_gateway.cpp"
+
+
 def replay_flags(out: Path, negative: Path | None) -> list[str]:
     """Compiler flags of the replay (the same for the plain replay and for every mutant)."""
     core = tc.ROOT / "runtime" / "core"
@@ -1110,7 +1115,7 @@ def build_replay(game: str, game_cfg: dict, out: Path, negative: Path | None, ex
     src, table = replay_sources(game, game_cfg, out, negative, extra)
     exe = out / f"oracle_replay{tc.EXE}"
     cmd = [clang, "/nologo", *replay_flags(out, negative),
-           str(tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp"), str(table),
+           str(tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp"), str(REPLAY_GATEWAY), str(table),
            *[str(s) for s in src], f"/Fo{out}\\", f"/Fe{exe}"]
     r = subprocess.run(cmd, capture_output=True, text=True, env=tc.msvc_env())
     if r.returncode != 0:
@@ -1125,7 +1130,7 @@ def build_replay_objects(game: str, game_cfg: dict, out: Path, extra: list[Path]
     clang = find_clang()
     src, table = replay_sources(game, game_cfg, out, None, extra)
     flags, env = replay_flags(out, None), tc.msvc_env()
-    others = [tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp", table]
+    others = [tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp", REPLAY_GATEWAY, table]
 
     def compile_one(source: Path) -> Path:
         obj = out / f"{source.stem}.obj"
