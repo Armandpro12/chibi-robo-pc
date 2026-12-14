@@ -709,6 +709,13 @@ static void apply_cont(GcrtCpu* g, const Cont* k) {
  * Replacements: scheduler
  * --------------------------------------------------------------------------------------------- */
 
+u32 gcrt_os_current_thread(GcrtCpu* g, s32* priority) {
+    const u32 cur = R32(g, LOW_CUR_THREAD);
+    if (priority)
+        *priority = cur ? (s32)R32(g, cur + TH_PRIORITY) : -1;
+    return cur;
+}
+
 s32 gcrt_os_disable_scheduler(GcrtCpu* g) {
     const s32 old = (s32)R32(g, s_os.a_reschedule);
     W32(g, s_os.a_reschedule, (u32)(old + 1));

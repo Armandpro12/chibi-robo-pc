@@ -104,7 +104,9 @@ void gcrt_timeline(const char* fmt, ...)
 /* Diagnostic trace of the thread switches around calls of decompiled code into guest code
  * (GCRT_TRACE_NESTED_SWITCH=file, issue #69 measurements): one line per event delivered during such a call, per thread
  * made ready, per thread switch refused or made, "ticks cycles pc irq_depth call_depth interruptible_depth message",
- * and a summary in gcrt_nirq_report. Observation only (reads the CPU state and guest memory, never writes them); zero
+ * and a summary in gcrt_nirq_report, followed by one "thread" line per (outermost nested function, callee, current
+ * thread, its priority) of the outermost interruptible calls, with their calls, refusals and refusals that would have
+ * switched (on which threads such calls run, even when nothing happens in them). Observation only (reads the CPU state and guest memory, never writes them); zero
  * cost when it is off (one test). */
 extern bool g_gcrt_nested_trace_on;
 void gcrt_nested_trace(const char* fmt, ...)

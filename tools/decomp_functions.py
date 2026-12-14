@@ -1249,7 +1249,9 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
     `observed`: {site: targets seen at run time}, followed too, but what was seen is not all that can happen: the site
     stays unknown and the function partial, and a path through one is reported as such (`observed_path`).
     `declared`: {site: targets} proven by indirect_call_targets: followed like direct calls, the site is known
-    ("declared": the declared sites met)."""
+    ("declared": the declared sites met). A callable value (an `argument` site, lot 4 M2) gives the targets for the
+    closure walked so far (`parent`) and the entry, or None: called again until the closure stops growing, and the
+    site stays unknown if the final closure leaves it unknown."""
     rel_bases = rel_bases or set()
     observed = observed or {}
     declared = declared or {}
@@ -1268,37 +1270,56 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
         table_sites: dict[int, None] = {}
         seen_at: dict[int, list[int]] = {}
         declared_sites: dict[int, None] = {}
-        while queue:
-            f = queue.pop(0)
-            if f != entry and f in natives:
-                if found is None and hooks[f] in switching:
-                    found = f
-                continue  # native: its guest body does not run
-            if f not in cache:
-                cache[f] = _local_scan(ranges, f, rel_bases, natives, tables)
-            scan = cache[f]
-            for site in scan.indirect:
-                if site in declared:
-                    declared_sites[site] = None
-                    for c in declared[site]:
-                        if c not in parent:
-                            parent[c] = f
-                            queue.append(c)
-            indirect.update(dict.fromkeys(x for x in scan.indirect if x not in declared))
-            other.update(dict.fromkeys(scan.outside))
-            unresolved.update(dict.fromkeys(scan.unresolved))
-            table_sites.update(dict.fromkeys(scan.tables))
-            for c in sorted(scan.callees):
-                if c not in parent:
-                    parent[c] = f
-                    queue.append(c)
-            for site in (x for x in scan.indirect if x not in declared):
-                seen_at[site] = sorted(observed.get(site, ()))
-                for c in seen_at[site]:
+        deferred: dict[int, int] = {}  # `argument` site met -> its function (targets depend on the closure, lot 4 M2)
+        while True:
+            while queue:
+                f = queue.pop(0)
+                if f != entry and f in natives:
+                    if found is None and hooks[f] in switching:
+                        found = f
+                    continue  # native: its guest body does not run
+                if f not in cache:
+                    cache[f] = _local_scan(ranges, f, rel_bases, natives, tables)
+                scan = cache[f]
+                for site in scan.indirect:
+                    if site in declared and callable(declared[site]):
+                        deferred[site] = f
+                    elif site in declared:
+                        declared_sites[site] = None
+                        for c in declared[site]:
+                            if c not in parent:
+                                parent[c] = f
+                                queue.append(c)
+                indirect.update(dict.fromkeys(x for x in scan.indirect if x not in declared))
+                other.update(dict.fromkeys(scan.outside))
+                unresolved.update(dict.fromkeys(scan.unresolved))
+                table_sites.update(dict.fromkeys(scan.tables))
+                for c in sorted(scan.callees):
                     if c not in parent:
                         parent[c] = f
-                        through[c] = site
                         queue.append(c)
+                for site in (x for x in scan.indirect if x not in declared):
+                    seen_at[site] = sorted(observed.get(site, ()))
+                    for c in seen_at[site]:
+                        if c not in parent:
+                            parent[c] = f
+                            through[c] = site
+                            queue.append(c)
+            # The `argument` sites met: their targets are the values the callers reached so far pass; a target not yet
+            # reached is walked, which may reach more callers: repeated until nothing new (the closure only grows).
+            for site, f in deferred.items():
+                for c in declared[site](parent, entry) or ():
+                    if c not in parent:
+                        parent[c] = f
+                        queue.append(c)
+            if not queue:
+                break
+        for site, f in deferred.items():
+            if declared[site](parent, entry) is None:   # unknown in the final closure: the site stays unknown
+                indirect[site] = None
+                seen_at[site] = sorted(observed.get(site, ()))
+            else:
+                declared_sites[site] = None
         path = None
         observed_path: list[int] = []
         if found is not None:
@@ -1319,8 +1340,8 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
     return out
 
 
-INDIRECT_KINDS = ("virtual", "unset", "class_table", "stored")
-NO_CLASS_KINDS = ("unset", "stored")
+INDIRECT_KINDS = ("virtual", "unset", "class_table", "stored", "table_walk", "list_walk", "argument")
+NO_CLASS_KINDS = ("unset", "stored", "table_walk", "list_walk")
 
 
 def read_indirect_calls(game_cfg: dict) -> list[dict]:
@@ -1331,7 +1352,10 @@ def read_indirect_calls(game_cfg: dict) -> list[dict]:
     it, tools/rtti_scan.py); `unset` (class "-": a call through a function pointer read from a global that no code
     stores to, so the call never happens: no target); `class_table` (class = the function that registers the class
     tables, [decomp.class_tables.<name>]: a call through a word of a registered table); `stored` (class "-": a call
-    through the pointer of a global word, whose targets are every value the program stores there)."""
+    through the pointer of a global word, whose targets are every value the program stores there); lot 4 M2:
+    `table_walk` and `list_walk` (class "-": a call through a word of the elements of a constant table walked to its
+    sentinel, or of the nodes of a list walked from a global head) and `argument` (class = the registering function
+    of the class tables whose words the callers may pass: a call through a function pointer received as argument)."""
     rel = game_cfg.get("decomp", {}).get("indirect_calls")
     path = game_cfg["_dir"] / rel if rel else None
     if path is None or not path.exists():
@@ -1355,7 +1379,7 @@ def read_indirect_calls(game_cfg: dict) -> list[dict]:
             errors.append(f"{path}:{n}: kind {row['kind']!r}, expected one of {INDIRECT_KINDS}")
         elif (row["class"] == "-") != (row["kind"] in NO_CLASS_KINDS):
             errors.append(f"{path}:{n}: class {row['class']!r}: a class for `virtual` (the registering function for "
-                          f"`class_table`), '-' for {', '.join(f'`{k}`' for k in NO_CLASS_KINDS)}")
+                          f"`class_table` and `argument`), '-' for {', '.join(f'`{k}`' for k in NO_CLASS_KINDS)}")
         else:
             try:
                 row["sites"] = {v: int(row[c], 16) for v, c in columns.items()}
@@ -1480,10 +1504,12 @@ class VirtualSources:
 # Data flow of one function, for the `class_table` and `stored` indirect calls (lot 3 M1). Values of the general
 # registers: ("c", v) a constant (r2 and r13 hold their small-data bases); ("in", r, k) the value register r had at the
 # entry, plus k (r1: the stack pointer; r3..r10: the arguments); ("mem", r, k) the word at the entry value of r plus k
-# (r other than r1), read before any store whose address is unknown or relative to an argument. A stack word of the
+# (r other than r1), read before any store whose address is unknown or relative to an argument; ("g", a) a value the
+# word at the constant address a held when it was read (lot 4 M2). A stack word of the
 # function (address ("in", 1, k)) keeps the value last stored there. Anything else is unknown (absent). Direct
 # branches and proven jump tables (jump_analysis) are followed; at a join a value is kept only when every way in
-# agrees. A call (bl, bctrl, blrl) forgets r0 and r3..r12 (volatile in the PowerPC EABI) and keeps the stack words.
+# agrees. A call (bl, bctrl, blrl) forgets r0 and r3..r12 (volatile in the PowerPC EABI) and keeps the stack words;
+# a call of a save or restore ladder of the ABI forgets only the registers it restores (register_ladder, lot 4 M2).
 # [hypothesis: a callee does not write the caller's stack frame; a store to a constant address never reaches an
 # argument structure (the callers checked by the `stored` kind pass stack structures).]
 @dataclass
@@ -1502,9 +1528,25 @@ _FLOW_X31_STORES = frozenset({150, 151, 183, 215, 247, 407, 439, 661, 662, 663, 
 
 
 def _flow_add(v: tuple | None, k: int) -> tuple | None:
-    if v is None or v[0] == "mem":
+    if v is None or v[0] not in ("c", "in"):
         return None
     return ("c", (v[1] + k) & 0xFFFFFFFF) if v[0] == "c" else ("in", v[1], v[2] + k)
+
+
+def register_ladder(prog, t: int) -> tuple[int, ...] | None:
+    """General registers that a call of `t` writes when `t` enters a save or restore ladder of the ABI (_savegpr_N,
+    _restgpr_N, _savefpr_N, _restfpr_N: only `stw/lwz/stfd/lfd rN, d(r11)` up to a blr; lot 4 M2): () for a save, the
+    restored registers for a restore. None for any other code: a call of it forgets the volatile registers."""
+    written: list[int] = []
+    for at in range(t, t + 4 * 40, 4):
+        w = prog.word(at)
+        if w == 0x4E800020:                                             # blr
+            return tuple(written) if at > t else None
+        if w is None or w >> 26 not in (32, 36, 50, 54) or (w >> 16) & 31 != 11:
+            return None
+        if w >> 26 == 32:
+            written.append((w >> 21) & 31)
+    return None
 
 
 def function_flow(prog, address: int, size: int, sda: dict[int, int], entry: dict | None = None,
@@ -1551,7 +1593,8 @@ def function_flow(prog, address: int, size: int, sda: dict[int, int], entry: dic
             t = _branch_target(w, at)
             if w & 1:
                 out.calls.append((at, t, dict(regs), dict(stack)))
-                for r in _FLOW_VOLATILE:
+                ladder = register_ladder(prog, t)
+                for r in _FLOW_VOLATILE if ladder is None else ladder:
                     regs.pop(r, None)
             elif address <= t < end:
                 nexts = [t]
@@ -1634,6 +1677,8 @@ def function_flow(prog, address: int, size: int, sda: dict[int, int], entry: dic
                     value = stack.get(ea[2])
                 elif ea is not None and ea[0] == "in" and not clob:
                     value = ("mem", ea[1], ea[2])
+                elif ea is not None and ea[0] == "c":
+                    value = ("g", ea[1])                                # a value the global word held (lot 4 M2)
             for r in written:
                 regs.pop(r, None)
             if op in (33, 37, 39, 45, 53, 55) and ea is not None:       # update forms: rA = the address
@@ -1677,6 +1722,7 @@ class ProgramIndex:
         self.sizes = sizes
         self.flows: dict[tuple, Flow] = {}
         self.formed_sorted: list[int] = []
+        self.jumps: dict[int, list[int]] | None = None
 
     def function_of(self, at: int) -> int | None:
         import bisect
@@ -1685,6 +1731,17 @@ class ProgramIndex:
 
     def address_taken(self, f: int) -> bool:
         return f in self.formed or f in self.data_words
+
+    def tail_jumps(self, f: int) -> list[int]:
+        """Direct branches without link (b, bc) from outside the function at `f` to its first instruction."""
+        if self.jumps is None:
+            self.jumps = {}
+            for s in self.prog.code_segments():
+                for i in range(0, len(s.data) - 3, 4):
+                    w = int.from_bytes(s.data[i:i + 4], "big")
+                    if w >> 26 in (16, 18) and not w & 1:
+                        self.jumps.setdefault(_branch_target(w, s.addr + i), []).append(s.addr + i)
+        return [s for s in self.jumps.get(f, []) if not f <= s < f + self.sizes.get(f, 0)]
 
     def flow(self, f: int, entry: dict | None = None, prune: Callable | None = None, key=None) -> Flow:
         k = (f, key)
@@ -1954,7 +2011,334 @@ def _argument_prune(index: ProgramIndex, h: int) -> Callable | None | str:
     return prune
 
 
-def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[dict]) -> dict[int, tuple[int, ...]]:
+_LOAD_OPS = frozenset({32, 33, 34, 35, 40, 41, 42, 43, 48, 49, 50, 51})    # lwz(u) lbz(u) lhz(u) lha(u) lfs(u) lfd(u)
+_STORE_OPS = frozenset({36, 37, 38, 39, 44, 45, 52, 53, 54, 55})          # stw(u) stb(u) sth(u) stfs(u) stfd(u)
+
+
+def _successors(w: int, at: int, start: int, end: int, jumps: JumpAnalysis) -> list[int] | str:
+    """Next instructions of the instruction `w` at `at` inside the function [start, end); a call goes on after it."""
+    op, xo = w >> 26, (w >> 1) & 0x3FF
+    if op == 18 and not w & 1:
+        t = _branch_target(w, at)
+        return [t] if start <= t < end else []                          # a tail call leaves
+    if op == 16:
+        if w & 1:
+            return f"conditional call at {at:08X}"
+        t = _branch_target(w, at)
+        return [t] if (w >> 21) & 0x14 == 0x14 else [t, at + 4]
+    if op == 19 and xo in (16, 528):
+        if w & 1:
+            return [at + 4]
+        if xo == 528 and at in jumps.tables:
+            table = jumps.tables[at]
+            return sorted(set(table.entries) | ({table.default} if table.default is not None else set()))
+        if xo == 528 and at in jumps.refused:
+            return f"jump table at {at:08X} not proven"
+        return [at + 4] if (w >> 21) & 0x14 != 0x14 else []
+    if op == 19 and xo == 50:                                           # rfi
+        return []
+    return [at + 4]
+
+
+def _guard(index: ProgramIndex, at: int, base: int, walk: str) -> tuple[int, int] | None:
+    """(edge taken when the tested word is not 0, the other edge) of the guard ending with the conditional branch at
+    `at`: `cmpwi/cmplwi crN, rX, 0` then `beq/bne` on crN, right before it, with rX = `base` for a list, or rX loaded
+    by `lwz rX, C(base)` just before the compare for a table (its C is checked by the caller: _walk_guard_word)."""
+    w, cmp = index.prog.word(at), index.prog.word(at - 4)
+    if w is None or cmp is None or w >> 26 != 16 or w & 3:
+        return None
+    if cmp >> 26 not in (10, 11) or cmp & 0xFFFF or (cmp >> 21) & 1:   # cmpli / cmpi with 0, 32 bits
+        return None
+    field, tested = (cmp >> 23) & 7, (cmp >> 16) & 31
+    bo, bi = (w >> 21) & 31, (w >> 16) & 31
+    if bi != 4 * field + 2 or bo not in (4, 12):                        # bne / beq on that field
+        return None
+    if walk == "list" and tested != base:
+        return None
+    if walk == "table":
+        load = index.prog.word(at - 8)
+        if load is None or load >> 26 != 32 or (load >> 21) & 31 != tested or (load >> 16) & 31 != base:
+            return None
+    taken, fall = _branch_target(w, at), at + 4
+    return (taken, fall) if bo == 4 else (fall, taken)
+
+
+def _walk_guard_word(index: ProgramIndex, at: int) -> int:
+    d = index.prog.word(at - 8) & 0xFFFF
+    return d - 0x10000 if d & 0x8000 else d
+
+
+def _walk(index: ProgramIndex, site: int, base: int, walk: str) -> tuple | str:
+    """Proof that the indirect call at `site`, through `lwz r12,D(rB)` with rB = `base`, reads its pointer from an
+    element of a walk (lot 4 M2). `walk` "table": rB is set once to a constant address T (`lis rX,hi; addi rB,rX,lo`,
+    the init) and advanced by `addi rB,rB,S` (S > 0); "list": rB is set from a global word (`lwz rB,G`, the head) and
+    advanced by `lwz rB,K(rB)` (the next pointer). The walk is guarded: a step and the call are reached only from an
+    element whose guard passed (table: `lwz rG,C(rB); cmpwi rG,0; bne/beq`, the sentinel; list: `cmplwi rB,0`), and
+    never with another value of rB (the caller's, a restored one). While rB holds an element, it is only a load base, a
+    compared register or the step: never stored, copied, or a store base. Returns ("table", T, S, C, inits) or
+    ("list", G, K, inits), or the reason. [hypothesis: rB, a nonvolatile register (r14..r31), keeps its value across a
+    call, as the EABI requires; no branch of the function lands between the load and the compare of a guard (checked)
+    nor elsewhere than its instructions (direct branches and proven tables only).]"""
+    f = index.function_of(site)
+    if f is None:
+        return "no function of the DOL holds the site"
+    if not 14 <= base <= 31:
+        return f"r{base} is volatile"
+    size = index.sizes[f]
+    end = f + size
+    try:
+        jumps = jump_analysis(index.prog, f, size)
+    except ValueError as e:
+        return str(e)
+    fl = index.flow(f)
+    if fl.refused:
+        return f"flow of {f:08X}: {fl.refused}"
+    words = {a: index.prog.word(a) for a in range(f, end, 4)}
+    if any(w is None for w in words.values()):
+        return f"{f:08X} is not readable code"
+    landing = set()
+    for a, w in words.items():
+        succ = _successors(w, a, f, end, jumps)
+        if isinstance(succ, str):
+            return succ
+        landing.update(t for t in succ if t != a + 4)
+    inits: dict[int, int] = {}       # init instruction -> start (table: T; list: the global word G)
+    steps: dict[int, int] = {}       # step instruction -> S (table) or K (list)
+    for a, w in words.items():
+        op, rd, ra = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+        simm = (w & 0xFFFF) - 0x10000 if w & 0x8000 else w & 0xFFFF
+        if walk == "table" and op == 14 and rd == base and ra == base and simm > 0:
+            steps[a] = simm
+        elif walk == "table" and op == 14 and rd == base and ra not in (0, base):
+            for b in range(a - 4, max(f, a - 4 * 8) - 4, -4):
+                p = words[b]
+                if _is_branch(p) or b + 4 in landing:
+                    break
+                written = _gpr_written(p)
+                if written is None or ra in written:
+                    if p >> 26 == 15 and (p >> 21) & 31 == ra and not (p >> 16) & 31:
+                        inits[a] = ((p & 0xFFFF) << 16) + simm & 0xFFFFFFFF
+                    break
+        elif walk == "list" and op == 32 and rd == base and ra == base:
+            steps[a] = simm
+        elif walk == "list" and op == 32 and rd == base and fl.loads.get(a) and fl.loads[a][0] == "c":
+            inits[a] = fl.loads[a][1]
+    if not inits:
+        return f"no {walk} start of r{base} in {f:08X}"
+    if walk == "table" and len(set(steps.values())) != 1:
+        return f"steps of r{base} {sorted(set(steps.values()))}: one positive step expected"
+    # Abstract run of rB: states (holds an element of the walk, its guard passed since it was set).
+    states: dict[int, frozenset] = {f: frozenset({(False, False)})}
+    work = [f]
+    guards: dict[int, tuple[int, int]] = {}
+    for a in words:
+        g = _guard(index, a, base, walk) if words[a] >> 26 == 16 else None
+        if g is not None:
+            if a in landing or walk == "table" and a - 4 in landing:  # entering at the test itself is fine
+                return f"a branch lands inside the guard at {a:08X}"
+            guards[a] = g
+    while work:
+        a = work.pop()
+        now = states[a]
+        w = words[a]
+        op, rs, ra, rb = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31
+        element = any(e for e, _ in now)
+        if a in inits:
+            after = frozenset({(True, False)})
+        elif a in steps:
+            if now != {(True, True)}:
+                return f"the step at {a:08X} is reached from {sorted(now)}, not only from a checked element"
+            after = frozenset({(True, False)})
+        else:
+            if element:
+                if op in _STORE_OPS and (ra == base or rs == base and op < 44) or op == 47 and rs <= base:
+                    return f"{a:08X} stores r{base} or through it while it holds an element"
+                if op not in _LOAD_OPS and op not in (10, 11, 16, 17, 18, 19, 46) and (
+                        base in (rs, ra) or op == 31 and rb == base):
+                    return f"{a:08X} uses r{base} while it holds an element"
+            written = _gpr_written(w)
+            ladder = register_ladder(index.prog, _branch_target(w, a)) if op == 18 and w & 1 else None
+            if written is None and op not in (16, 18, 19):
+                return f"instruction {w:08X} at {a:08X} is not modelled"
+            after = frozenset({(False, False)}) if base in (written or ()) or ladder and base in ladder else now
+        if a == site and after != {(True, True)}:
+            return f"the call is reached from {sorted(after)}, not only from a checked element"
+        succ = _successors(w, a, f, end, jumps)
+        for t in succ:
+            out = after
+            if a in guards:
+                out = frozenset((e, c or (e and t == guards[a][0])) for e, c in after)
+            if not f <= t < end:
+                continue
+            old = states.get(t, frozenset())
+            if not out <= old:
+                states[t] = old | out
+                work.append(t)
+    if site not in states:
+        return "the call is never reached"
+    if walk == "table":
+        checks = {_walk_guard_word(index, a) for a in guards}
+        if len(checks) != 1:
+            return f"guards read words {sorted(checks)}: one sentinel word expected"
+        return "table", set(inits.values()), next(iter(steps.values())), checks.pop(), set(inits)
+    return "list", set(inits.values()), set(steps.values()), set(inits)
+
+
+def _table_walk_targets(index: ProgramIndex, site: int, base: int, d: int) -> tuple[int, ...] | str:
+    """Targets of a call through word `d` of the elements of a constant table walked to its sentinel (`table_walk`
+    kind, _walk): the words d of the elements before the first whose sentinel word is 0. The table is read only: no
+    address inside it is formed by the code except at the walk's start, none is held by a data word, and the walk
+    never stores through rB (_walk)."""
+    import bisect
+    found = _walk(index, site, base, "table")
+    if isinstance(found, str):
+        return found
+    _, starts, step, check, inits = found
+    if len(starts) != 1:
+        return f"two table starts {sorted(f'{t:08X}' for t in starts)}"
+    t = starts.pop()
+    targets, n = set(), 0
+    while True:
+        sentinel = index.prog.word(t + step * n + check)
+        if sentinel is None or n > 4096:
+            return f"no sentinel word 0 in the table at {t:08X} (element {n})"
+        if not sentinel:
+            break
+        v = index.prog.word(t + step * n + d)
+        if v is None or v and not _is_function(index, v):
+            return f"word {d:#x} of element {n} of the table at {t:08X} is {v}, not a function"
+        if v:
+            targets.add(v)
+        n += 1
+    hi = max(t + step * n + check + 4, t + step * max(n - 1, 0) + d + 4)
+    if not index.formed_sorted:
+        index.formed_sorted = sorted(index.formed)
+    for a in index.formed_sorted[bisect.bisect_left(index.formed_sorted, t):bisect.bisect_left(index.formed_sorted, hi)]:
+        if set(index.formed[a]) - inits:
+            return f"the address {a:08X} inside the table is formed at {[f'{x:08X}' for x in index.formed[a]]}"
+    if any(t <= w < hi for w in index.data_words):
+        return f"a data word points inside the table [{t:08X}, {hi:08X})"
+    return tuple(sorted(targets))
+
+
+def _list_walk_targets(index: ProgramIndex, site: int, base: int) -> tuple[int, ...] | str:
+    """Targets of a call through a word of the nodes of a list walked from a global head (`list_walk` kind, _walk):
+    none when the program only ever stores 0 to the head and it starts at 0 (_stored_targets gives no function), so
+    the walk stops at its first guard. A head that may hold a node is refused (its nodes are not followed)."""
+    found = _walk(index, site, base, "list")
+    if isinstance(found, str):
+        return found
+    for head in sorted(found[1]):
+        stored = _stored_targets(index, head)
+        if isinstance(stored, str):
+            return f"head {head:08X}: {stored}"
+        if stored:
+            return f"head {head:08X} may hold {[f'{x:08X}' for x in stored]}: its nodes are not followed"
+    return ()
+
+
+class ArgumentTargets:
+    """Targets of a call through a function pointer that its function `holder` receives in register `register` and
+    keeps (`argument` kind, lot 4 M2), seen from one decompiled function: the values its callers pass, among the
+    callers reached by that function's closure (a call made while it runs comes from a function of its closure; the
+    holder's address is never taken, so every call of it is a direct `bl` of the program). A caller that passes its
+    own argument is followed to its callers the same way (its address never taken), except the decompiled function
+    itself (its arguments come from anywhere). A value is a constant function (0: no call), a global word
+    (_stored_targets), or word D of a class table read from an object (`lwz rC,0(rX); lwz rV,D(rC)`, the
+    `class_table` targets of `register_function`); anything else leaves the site unknown in that closure.
+    __call__(within, entry) -> targets, or None when unknown; resolve() also says why."""
+
+    def __init__(self, index: ProgramIndex, game_cfg: dict, version: str, holder: int, register: int,
+                 register_function: str, class_cache: dict):
+        self.index, self.cfg, self.version = index, game_cfg, version
+        self.holder, self.register, self.register_function, self.class_cache = holder, register, register_function, class_cache
+        self.sources: dict[tuple[int, int], list[tuple[int, str, object]]] = {}
+
+    def _sources(self, h: int, r: int) -> list[tuple[int, str, object]]:
+        """(caller function, "targets" | "pass" | "unknown", targets | register | reason) for each call of h."""
+        key = (h, r)
+        if key in self.sources:
+            return self.sources[key]
+        index = self.index
+        out: list[tuple[int, str, object]] = []
+        if index.address_taken(h) or index.tail_jumps(h):
+            out.append((-1, "unknown", f"{h:08X} may be called otherwise than by a bl"))
+        for site in index.calls.get(h, []):
+            g = index.function_of(site)
+            if g is None:
+                out.append((-1, "unknown", f"call of {h:08X} at {site:08X} outside the functions of the DOL"))
+                continue
+            fl = index.flow(g)
+            rec = next((c for c in fl.calls if c[0] == site), None)
+            if fl.refused or rec is None:
+                out.append((g, "unknown", f"flow of {g:08X}: {fl.refused or 'does not reach the call'}"))
+                continue
+            v = rec[2].get(r)
+            if v and v[0] == "c" and (v[1] == 0 or _is_function(index, v[1])):
+                out.append((g, "targets", {v[1]} - {0}))
+            elif v and v[0] == "in" and 3 <= v[1] <= 10 and v[2] == 0:
+                out.append((g, "pass", v[1]))
+            elif v and v[0] == "g":
+                found = _stored_targets(index, v[1])
+                out.append((g, "unknown", found) if isinstance(found, str) else (g, "targets", set(found)))
+            else:
+                d = _class_word_at(index, site, r)
+                found = (_class_table_targets(index, self.cfg, self.version, self.register_function, d,
+                                              self.class_cache) if d is not None else f"r{r} is {v} at {site:08X}")
+                out.append((g, "unknown", found) if isinstance(found, str) else (g, "targets", set(found)))
+        self.sources[key] = out
+        return out
+
+    def resolve(self, within, entry: int) -> tuple[tuple[int, ...] | None, str]:
+        """(targets, "") or (None, why they are unknown) for the closure `within` of the decompiled function `entry`."""
+        return self._resolve(self.holder, self.register, set(within), entry, set())
+
+    def _resolve(self, h: int, r: int, within: set, entry: int, seen: set) -> tuple[tuple[int, ...] | None, str]:
+        if h == entry:
+            return None, f"the argument r{r} of the decompiled function itself"
+        out: set[int] = set()
+        for g, kind, value in self._sources(h, r):
+            if g != -1 and g not in within:
+                continue
+            if kind == "unknown":
+                return None, value
+            if kind == "targets":
+                out |= value
+            elif (g, value) not in seen:
+                sub, why = self._resolve(g, value, within, entry, seen | {(h, r)})
+                if sub is None:
+                    return None, why
+                out.update(sub)
+        return tuple(sorted(out)), ""
+
+    def __call__(self, within, entry: int) -> tuple[int, ...] | None:
+        return self.resolve(within, entry)[0]
+
+
+def _class_word_at(index: ProgramIndex, site: int, r: int, window: int = 12) -> int | None:
+    """D when register r at the call `site` was last written by `lwz r,D(rC)` with rC last written by `lwz rC,0(rX)`
+    (word D of the class table of the object rX, the shape of a `class_table` call), in the block before the call."""
+    want, d = r, None
+    for at in range(site - 4, site - 4 - 4 * window, -4):
+        w = index.prog.word(at)
+        if w is None or _is_branch(w):
+            return None
+        written = _gpr_written(w)
+        if written is None or want in written:
+            if w >> 26 != 32 or (w >> 21) & 31 != want:
+                return None
+            base, disp = (w >> 16) & 31, w & 0xFFFF
+            if d is None:
+                if base == 0:
+                    return None
+                d, want = disp, base
+                continue
+            return d if disp == 0 and base not in (0, want) else None
+    return None
+
+
+def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[dict]
+                          ) -> dict[int, "tuple[int, ...] | ArgumentTargets"]:
     """{site: targets} of the indirect calls of [decomp] indirect_calls for `version`, each proven from the program
     (DOL and RELs, tools/gcimage.py) or refused with its reason (SystemExit), never taken on trust:
     - `virtual`: the site loads slot k of a vtable (`_site_load`, D = 8 + 4k: word 0 is the type descriptor, word 1
@@ -1979,7 +2363,14 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
     - `stored` (lot 3 M1): the site reads a word at a constant address (the cell); the targets are the cell's
       initial word and every value the program stores there (_stored_targets): constant functions, or the words a
       setter copies from the structure or the value its callers pass, followed to every caller (a caller in a switch
-      case that the callers' constant arguments never select is not counted: _argument_prune)."""
+      case that the callers' constant arguments never select is not counted: _argument_prune). Lot 4 M2: when the
+      `lwz r12` shape is refused (r12 tested before the call), the value r12 holds at the call in the flow, a word
+      read at a constant address (("g", cell)).
+    - `table_walk`, `list_walk` (lot 4 M2): _table_walk_targets, _list_walk_targets (the walk proven by _walk).
+    - `argument` (lot 4 M2): r12 at the call holds the value an argument register had at the entry of the function
+      holding the site (function_flow), whose address is never taken and which no branch enters but a bl; the targets
+      depend on the decompiled function whose closure is walked: an ArgumentTargets (callable), resolved by
+      switching_reach."""
     rows = read_indirect_calls(game_cfg)
     if not rows:
         return {}
@@ -1999,11 +2390,40 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
         site = row["sites"][version]
         where = f"{row['name']} at {site:08X} ({row['kind']})"
         load = _site_load(prog, site)
-        if load is None:
+        if load is None and row["kind"] not in ("argument", "stored"):
             errors.append(f"{where}: not `lwz r12,D(rB); mtctr r12; bctrl`")
             continue
-        base, d = load
-        if row["kind"] == "virtual":
+        base, d = load or (None, None)
+        if row["kind"] in ("table_walk", "list_walk", "argument") and index is None:
+            index = ProgramIndex(game_cfg, version, prog, sda)
+        if row["kind"] == "table_walk":
+            found = _table_walk_targets(index, site, base, d)
+            if isinstance(found, str):
+                errors.append(f"{where}: {found}")
+            else:
+                out[site] = found
+        elif row["kind"] == "list_walk":
+            found = _list_walk_targets(index, site, base)
+            if isinstance(found, str):
+                errors.append(f"{where}: {found}")
+            else:
+                out[site] = found
+        elif row["kind"] == "argument":
+            f = index.function_of(site)
+            fl = index.flow(f) if f is not None else None
+            rec = next((c for c in fl.calls if c[0] == site and c[1] is None), None) if fl and not fl.refused else None
+            v = rec[2].get(12) if rec else None
+            if not (v and v[0] == "in" and 3 <= v[1] <= 10 and v[2] == 0):
+                errors.append(f"{where}: r12 at the call is {v}, not an argument the function received "
+                              f"({fl.refused if fl is not None else 'no function holds the site'})")
+            elif index.address_taken(f) or index.tail_jumps(f):
+                errors.append(f"{where}: the address of {f:08X} is taken or it is entered by a jump: its callers "
+                              "are not all known")
+            elif row["class"] not in game_cfg.get("decomp", {}).get("class_tables", {}):
+                errors.append(f"{where}: no [decomp.class_tables.{row['class']}]")
+            else:
+                out[site] = ArgumentTargets(index, game_cfg, version, f, v[1], row["class"], class_cache)
+        elif row["kind"] == "virtual":
             if scan is None:
                 scan = rtti_scan.Scan(prog, sda)
             if row["class"] not in scan.classes or d < 8 or d % 4:
@@ -2039,6 +2459,11 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
                 fl = index.flow(f) if f is not None else None
                 load = _site_load_address(prog, site)
                 cell = fl.loads.get(load) if fl is not None and not fl.refused and load is not None else None
+                if load is None and fl is not None and not fl.refused:
+                    # Lot 4 M2: a load the shape check refuses (a test of r12 between): the value of r12 at the call.
+                    rec = next((c for c in fl.calls if c[0] == site and c[1] is None), None)
+                    held = rec[2].get(12) if rec else None
+                    cell = ("c", held[1]) if held and held[0] == "g" else None
                 found = (_stored_targets(index, cell[1]) if cell and cell[0] == "c"
                          else f"the pointer is not read from a constant address ({cell}; "
                               f"{fl.refused if fl is not None else 'no function holds the site'})")
