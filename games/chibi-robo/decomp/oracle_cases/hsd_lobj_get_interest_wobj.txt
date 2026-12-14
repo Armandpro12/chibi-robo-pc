@@ -1,0 +1,12 @@
+# Synthetic cases of the decompilation oracle for hsd_lobj_get_interest_wobj (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# Light at S: interest object at +0x1C.
+
+case hsd_lobj_get_interest_wobj no_light
+r3 = 0
+end
+
+case hsd_lobj_get_interest_wobj light
+r3 = S
+mem S+1C 4 S+80
+end

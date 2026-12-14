@@ -1,0 +1,13 @@
+# Synthetic cases of the decompilation oracle for hsd_setup_channel (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# Channel at S: channel at +4. Only the early returns: the other branches compare the channel with the game's
+# records (globals), which a synthetic case cannot set.
+
+case hsd_setup_channel no_channel
+r3 = 0
+end
+
+case hsd_setup_channel null_channel
+r3 = S
+mem S+4 4 FF
+end

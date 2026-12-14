@@ -1,0 +1,16 @@
+# Synthetic cases of the decompilation oracle for hsd_lobj_set_spot (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# Light at S: cutoff (f32) at +0x20, spot function at +0x24.
+
+case hsd_lobj_set_spot no_light
+r3 = 0
+f1 = 4046800000000000
+r4 = 2
+end
+
+case hsd_lobj_set_spot set
+r3 = S
+f1 = 4046800000000000
+p1 = 4046800000000000
+r4 = 3
+end

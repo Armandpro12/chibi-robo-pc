@@ -44,6 +44,24 @@ typedef double f64;
 #define NULL 0
 #endif
 
+/* Single-precision arithmetic the original does with fmuls, fsubs, fadds (operands in the instruction's order: frA, frC
+ * for a product); the absolute value of a float, compared in double precision (the compiler's intrinsic). */
+#define GC_FMULS(a, c) ((a) * (c))
+#define GC_FSUBS(a, b) ((a) - (b))
+#define GC_FADDS(a, b) ((a) + (b))
+#define GC_FABS(x) __fabs(x)
+
+/* A pointer to a C function stored in guest memory (a field of a class description, a callback), called like a
+ * function: GC_FUNCTION_POINTER(result, name, (parameters)) declares it. GC_GUEST_FUNCTION(name, function) is the
+ * address of `function` stored into such a field: the function itself here; in the clang companion, `name` (the
+ * guest address of the original, an object with address()). */
+#define GC_FUNCTION_POINTER(result, name, parameters) result(*name) parameters
+#define GC_GUEST_FUNCTION(name, function) function
+/* Conversion of a pointer to guest data into a pointer to another type (a C cast). */
+#define GC_PTR_CAST(type, pointer) ((type*)(pointer))
+/* Pointer to an object of guest memory (a global of the unit, a field): `&object`. */
+#define GC_ADDRESS_OF(object) (&(object))
+
 /* Text the source passes to a function (a message, a format): the literal itself here. In the clang companion the
  * same place names `name`, the game's copy of that text in guest memory (an extern global of the version's table). */
 #define GC_TEXT(name, literal) literal
@@ -79,8 +97,11 @@ template <class U, class T> inline U* ptr_cast(T* pointer) { return (U*)pointer;
 
 #include "decomp/gc_abi.h"
 #include "decomp/gc_mem.h"
+#include "decomp/gc_float.h"
 #include "decomp/gc_path.h"
 
+#include <cmath>
+#include <tuple>
 #include <type_traits>
 
 #define GC_ORIGINAL_COMPILER 0
@@ -106,6 +127,16 @@ using f64 = double;
 #define GC_CALL(function) ::gcsrc::decompiled_call<&function>{}
 
 #define GC_TEXT(name, literal) name
+/* Single-precision operations with the console's results (decomp/gc_float.h): the companion defines GC_FP_MODE, the
+ * floating-point mode (FPSCR[NI]) the game runs with, before it includes the source. */
+#define GC_FMULS(a, c) ::gc::fp::fmuls(GC_FP_MODE, (a), (c))
+#define GC_FSUBS(a, b) ::gc::fp::fsubs(GC_FP_MODE, (a), (b))
+#define GC_FADDS(a, b) ::gc::fp::fadds(GC_FP_MODE, (a), (b))
+#define GC_FABS(x) ::std::fabs(static_cast<double>(x))
+#define GC_FUNCTION_POINTER(result, name, parameters) ::gcsrc::guest_function_pointer<result parameters> name
+#define GC_GUEST_FUNCTION(name, function) name
+#define GC_PTR_CAST(type, pointer) ::gc::ptr_cast<type>(pointer)
+#define GC_ADDRESS_OF(object) ::gc::address_of(object)
 /* Every access of a guest field is a load or a store of guest memory (gc_mem.h): none is kept in a register across
  * a call. */
 #define GC_VOLATILE
@@ -189,19 +220,46 @@ public:
     }
 };
 
+/* --- C function pointers stored in guest memory --------------------------------------------------------------- */
+/* The guest address of a function, called through the gateway (gc::abi::call_address: the decompiled function
+ * registered at that address, or the guest code). Assigned from an object that gives a guest address (address()). */
+template <class F> class guest_function_pointer;
+template <class R, class... P> class guest_function_pointer<R(P...)> {
+    ::gc::be<u32> address_;
+
+public:
+    u32 address() const { return ::gc::load(address_); }
+    template <class A> guest_function_pointer& operator=(const A& function) {
+        address_ = function.address();
+        return *this;
+    }
+    R operator()(P... args) const { return ::gc::abi::call_address<R, P...>(address(), args...); }
+};
+/* Passed to a guest function: its guest address. */
+template <class F> u32 guest_argument(const guest_function_pointer<F>& function) { return function.address(); }
+
 /* --- calls of guest functions with the source's arguments ------------------------------------------------------- */
-/* An argument as a guest register holds it: a field's value, a guest pointer, the guest address of an object of
- * guest memory given by a host pointer (a field, `this`), or of a game global. */
+/* An argument as a guest register holds it: a field's value, a guest pointer, the address of a game global; then, in
+ * the call's guest frame (gc::abi::frame_argument), the guest address of an object given by a host pointer (a field
+ * or `this` in guest memory as it is; a local of the decompiled code copied into a slot, and back after the call),
+ * or of a copy of an aggregate passed by value. */
 template <class T> T guest_argument(T value) { return value; }
 template <class T> T guest_argument(::gc::be<T> value) { return ::gc::load(value); }
-template <class T> ::gc::ptr<T> guest_argument(T* object) { return ::gc::address_of(*object); }
 template <class T, auto Id> auto guest_argument(const ::gc::global<T, Id>& global) { return global.address(); }
 
 template <class R, class... A> R call_guest(u32 address, A... args) {
-    return ::gc::abi::call_guest<R>(address, guest_argument(args)...);
+    ::gc::abi::guest_frame frame;
+    /* braces: the arguments are converted (and their slots placed) from left to right */
+    const std::tuple converted{::gc::abi::frame_argument(frame, guest_argument(args))...};
+    frame.enter();
+    return std::apply([address](auto... a) { return ::gc::abi::call_guest<R>(address, a...); }, converted);
 }
 template <class... A> [[noreturn]] void call_guest_no_return(u32 address, A... args) {
-    ::gc::abi::call_no_return(address, guest_argument(args)...);
+    ::gc::abi::guest_frame frame;
+    const std::tuple converted{::gc::abi::frame_argument(frame, guest_argument(args))...};
+    frame.enter();
+    std::apply([address](auto... a) { ::gc::abi::call_no_return(address, a...); }, converted);
+    __builtin_unreachable();
 }
 } // namespace gcsrc
 

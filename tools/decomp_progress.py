@@ -2,7 +2,7 @@
 
 Usage:
   py -3 tools/decomp_progress.py <game> [--version ID[,ID]] [--module NAME[,NAME]] [--list] [--json]
-                                        [--root CHECKOUT] [--require-complete]
+                                        [--root CHECKOUT] [--require-complete] [--require-readable]
                                         [--routes] [--closure] [--function NAME|ADDRESS[,...]] [--top N]
                                         [--cov ID:NAME:PATH ...] [--cov-hooks ID:PATH ...]
                                         [--parity] [--proof [--require-fresh]] [--proof-file PATH]
@@ -18,6 +18,8 @@ Usage:
                       every function has an address in every version, and no automatic name is left in the
                       decompiled code (the stage's final criterion). Always computed on every version and every
                       module of game.toml: --version and --module only filter what is printed.
+  --require-readable  exit code 1 if the decompiled code folder holds an automatic name or fails a readability check
+                      (section "Readability checks" below): the condition of every batch, not only of the end
   --routes            planning view, per version (section "Routes" below). Printed instead of the progress table;
                       with --json the view is added to the report. Needs the coverage of that version.
   --closure           planning view, per version (section "Closure" below). Same printing rule. Not
@@ -41,7 +43,7 @@ Usage:
                       version of game.toml, like --require-complete
   --proof-file        digest file to read instead
 
-Exit codes: 0 report printed; 1 --require-complete or --require-fresh not met; 2 usage or configuration error, or an input of --routes
+Exit codes: 0 report printed; 1 --require-complete, --require-readable or --require-fresh not met; 2 usage or configuration error, or an input of --routes
 or --closure missing (an absent input is never read as "nothing was reached").
 
 Game-specific parameters: [decomp] section of `games/<game>/game.toml` (all paths are relative):
@@ -124,6 +126,20 @@ and string literals left out, and in the names of the table, and (2) among the f
 from the symbol maps (<ID>.map, <ID>-rel.tsv) and the dtk names (also with the dtk filter of tools/symbols.py).
 Read-only: the script writes nothing.
 
+Readability checks (blocking, notes/decisions.md 2026-12-13, track V3), in the decompiled code folder, comments and
+literals left out, line by line (an expression split over two lines is not seen):
+  goto              the keyword goto, and while (0) / while (false) (the do { } while (0) idiom)
+  opaque block      any use of a padding field not_described_here* other than its declaration, offsetof or sizeof:
+                    indexing or arithmetic on bytes that no field describes
+  raw guest offset  NAME + 0x.., NAME - 0x.., NAME += 0x.., NAME[0x..] where NAME is declared ptr<...> in the same
+                    file or in any header of the folder (a variable, parameter or field holding a guest pointer): a
+                    byte offset instead of a field
+  Constants named after their value (k1C, value_6, offset_0x1C) are automatic names (AUTO_PATTERNS).
+
+Twins: the verified functions that have the same machine code as another function of the scope (tools/decomp_twins.py,
+levels N1c and N1) are counted again apart, per version and module (JSON key "twins"): they count as decompiled, but
+were written once. Needs the extracted discs under --root; a version without one says so instead of a figure.
+
 Routes (--routes): what to aim for so that a scenario reaches a function no run reached. The tool says what to aim for,
 not how to get there: the real cost stays the scenario. Static call graph of tools/decomp_graph.py, in each version from
 that version's own code, with the REL relocations applied.
@@ -188,6 +204,7 @@ import decomp_common as dcom  # noqa: E402
 import toolchain as tc  # noqa: E402
 
 CODE_EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp"}
+HEADER_EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp"}
 # Automatic names produced by the usual tools (kind, regular expression, optional check of the match).
 # Generic: no game in here. Rules, so that ordinary names do not match:
 #  - a name starts after a character that is neither a letter nor a digit (an underscore is allowed, so
@@ -235,7 +252,18 @@ AUTO_PATTERNS = [
     ("m2c temporary", NB + r"(?:var|temp|phi|saved_reg)_(?:r\d+|f\d+|cr\d+|lr|ctr)(?:_\d+)?" + END + r"|" + NB
      + r"arg\d+" + END + r"|" + NB + r"M2C_\w+", None),
     ("m2c stack slot", NB + r"sp[0-9A-F]{1,4}" + END, _m2c_stack),
+    # A constant named after its value (track V3): k434, k1C, value_6, offset_0x1C; not after an underscore
+    # (max_value_2), and k<hex> needs a decimal digit (kFace, kAdd are words).
+    ("constant named after its value", r"(?<![A-Za-z0-9_])(?:k(?=[0-9A-Fa-f]*[0-9])[0-9A-Fa-f]+|value_\d+"
+     r"|offset_0x[0-9A-Fa-f]+)" + END, None),
 ]
+# Readability checks (track V3; see the module docstring). Applied to code with comments and literals blanked.
+GOTO_RE = re.compile(r"\bgoto\b|\bwhile\s*\(\s*(?:0|false)\s*\)")
+OPAQUE_RE = re.compile(r"\bnot_described_here\w*")
+OPAQUE_DECL_BEFORE = re.compile(r">\s*$")
+OPAQUE_DECL_AFTER = re.compile(r"^\s*;")
+OPAQUE_ALLOWED_IN = re.compile(r"\b(?:offsetof|sizeof)\s*\([^()]*$")
+GUEST_PTR_DECL_RE = re.compile(r"\bptr<[^;(){}]*?>\s*&?\s*(\w+)")
 REGION_ALIASES = {"ntsc-u": "us", "ntsc-j": "jp", "pal": "pal", "ntsc-k": "kr"}
 NO_ADDRESS = {"", "-", "0", "none", "n/a", "absent"}
 TRANSPOSITION_CANDIDATES = 8   # tools/symbols.py writes at most 8 candidates per function in its report
@@ -750,14 +778,39 @@ def check_table_address(cfg: dict, f: Fn, vid: str, a: tuple[str, int], taken: d
 # Automatic names in the decompiled code
 
 
+def readability_hits(files: list[tuple[str, str]]) -> list[dict]:
+    """Readability checks (module docstring) on [(file label, code with comments and literals blanked)]."""
+    # Guest pointers seen by a file: its own declarations, and the fields and functions of every header.
+    shared = {m for f, code in files if Path(f).suffix.lower() in HEADER_EXTENSIONS
+              for m in GUEST_PTR_DECL_RE.findall(code)}
+    out = []
+    for f, code in files:
+        names = shared | set(GUEST_PTR_DECL_RE.findall(code))
+        offset_re = (re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, names))) + r")\s*(?:[+-]=?\s*|\[\s*)0[xX]")
+                     if names else None)
+        for n, line in enumerate(code.splitlines(), 1):
+            for m in GOTO_RE.finditer(line):
+                out.append({"file": f, "line": n, "text": m.group(0), "kind": "goto"})
+            for m in OPAQUE_RE.finditer(line):
+                before, after = line[:m.start()], line[m.end():]
+                if not ((OPAQUE_DECL_BEFORE.search(before) and OPAQUE_DECL_AFTER.search(after))
+                        or OPAQUE_ALLOWED_IN.search(before)):
+                    out.append({"file": f, "line": n, "text": m.group(0), "kind": "opaque block"})
+            for m in offset_re.finditer(line) if offset_re else ():
+                out.append({"file": f, "line": n, "text": m.group(0), "kind": "raw guest offset"})
+    return out
+
+
 def scan_code(cfg: dict, table_names: list[tuple[int, str]]) -> dict:
     d = cfg["decomp_dir"]
     hits = []
+    files = []
     if d.exists():
         for p in sorted(d.rglob("*")):
             if p.suffix.lower() not in CODE_EXTENSIONS or not p.is_file():
                 continue
             code = strip_comments(p.read_text(encoding="utf-8", errors="replace"))
+            files.append((rel_path(p), code))
             for n, line in enumerate(code.splitlines(), 1):
                 for kind, name in auto_matches(line, cfg["extra_patterns"]):
                     hits.append({"file": rel_path(p), "line": n, "name": name, "kind": kind})
@@ -765,8 +818,11 @@ def scan_code(cfg: dict, table_names: list[tuple[int, str]]) -> dict:
     for n, name in table_names:
         if is_auto(name, cfg["extra_patterns"], dtk_name=False):
             hits.append({"file": table, "line": n, "name": name or "(empty)", "kind": "table name"})
+    readability = readability_hits(files)
     return {"path": rel_path(d), "present": d.exists(), "count": len(hits),
-            "by_kind": dict(Counter(h["kind"] for h in hits)), "hits": hits}
+            "by_kind": dict(Counter(h["kind"] for h in hits)), "hits": hits,
+            "readability": {"count": len(readability), "by_kind": dict(Counter(h["kind"] for h in readability)),
+                            "hits": readability}}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -808,7 +864,7 @@ def report(cfg: dict, fns: list[Fn] | None, versions: list[str], modules: set[st
            "partition": {}, "versions": {}, "auto_names": {"decomp_dir": {k: v for k, v in code.items()
                                                                            if want_list or k != "hits"}},
            "warnings": warnings}
-    complete = fns is not None and code["count"] == 0
+    complete = fns is not None and code["count"] == 0 and code["readability"]["count"] == 0
     if fns is not None:
         part = defaultdict(lambda: {"functions": 0, "bytes": 0})
         for f in fns:
@@ -869,6 +925,33 @@ def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict
     return res
 
 
+def twins_summary(cfg: dict, fns: list[Fn] | None, versions: list[str], modules: set[str] | None) -> dict:
+    """Verified functions that have a twin (same machine code as another function of the scope, tools/decomp_twins.py):
+    still counted as decompiled above, but written once. Per version and module, at the levels N1c (strict) and N1."""
+    import decomp_twins as dtw  # noqa: E402
+    res = {"tool": "tools/decomp_twins.py", "levels": ["N1c", "N1"], "versions": {}}
+    work = [f for f in fns or [] if f.category not in cfg["excluded"] and f.category != "rel-excluded"]
+    for vid in versions:
+        done = [f for f in work if vid in f.done and (not modules or f.module in modules)]
+        if not done:
+            continue
+        try:
+            groups, _missing = dtw.version_groups(cfg, fns, vid, version_sizes(cfg, vid))
+        except FileNotFoundError as e:
+            res["versions"][vid] = {"error": str(e)}
+            continue
+        members = dtw.twin_members(groups)
+        per = {}
+        for f in done:
+            m = per.setdefault(f.module, {"verified": 0, "N1c": 0, "N1": 0})
+            m["verified"] += 1
+            for lv in ("N1c", "N1"):
+                m[lv] += (f.module, f.ref) in members[lv]
+        res["versions"][vid] = {"modules": per, "total": {k: sum(m[k] for m in per.values())
+                                                          for k in ("verified", "N1c", "N1")}}
+    return res
+
+
 def print_text(out: dict, want_list: bool) -> None:
     print(f"Decompilation progress: {out['game']} (reference {out['reference']}; bytes = sizes of the "
           f"{out['reference']} functions)")
@@ -907,18 +990,35 @@ def print_text(out: dict, want_list: bool) -> None:
         print(f"\nMatched with the original compiler ({mc['path']}; counted apart, not as decompiled):")
         for vid, v in sorted(mc["versions"].items()):
             print(f"  {vid}: {v['matched']} of {v['rows']} functions checked, {v['matched_bytes']} B")
+    tw = out.get("twins", {}).get("versions", {})
+    if tw:
+        print("\nVerified functions that are twins of another function (tools/decomp_twins.py; counted above, "
+              "but written once):")
+        for vid, v in tw.items():
+            if "error" in v:
+                print(f"  {vid}: not measured ({v['error']})")
+                continue
+            tot = v["total"]
+            print(f"  {vid}: N1c (strict) {tot['N1c']} of {tot['verified']}, N1 {tot['N1']} of {tot['verified']}; "
+                  + ", ".join(f"{m} {s['N1c']}/{s['N1']}/{s['verified']}" for m, s in v["modules"].items())
+                  + " (N1c/N1/verified)")
     c = out["auto_names"]["decomp_dir"]
     print(f"\nAutomatic names in {c['path']}" + ("" if c["present"] else " (folder missing)") + f": {c['count']}"
           + (" (" + ", ".join(f"{k} {n}" for k, n in c["by_kind"].items()) + ")" if c["by_kind"] else ""))
     if want_list:
         for h in c.get("hits", []):
             print(f"  {h['file']}:{h['line']}: {h['name']} ({h['kind']})")
+    r = c["readability"]
+    print(f"Readability checks (goto, opaque block, raw guest offset; blocking): {r['count']}"
+          + (" (" + ", ".join(f"{k} {n}" for k, n in r["by_kind"].items()) + ")" if r["by_kind"] else ""))
+    for h in r["hits"]:
+        print(f"  {h['file']}:{h['line']}: {h['text']} ({h['kind']})")
     if out["warnings"]:
         print(f"\nWarnings ({len(out['warnings'])}):")
         for w in out["warnings"]:
             print(f"  - {w}")
     print("\nComplete (every version and module, whatever the filters: 100 %, every address known, no automatic "
-          f"name): {'yes' if out['complete'] else 'no'}")
+          f"name, no readability alert): {'yes' if out['complete'] else 'no'}")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1420,6 +1520,8 @@ def main() -> int:
     ap.add_argument("--decomp-dir", type=Path, help="decompiled code folder to scan instead")
     ap.add_argument("--map-dir", type=Path, help="folder of the symbol maps (<ID>.map, <ID>-rel.tsv) to read instead")
     ap.add_argument("--require-complete", action="store_true", help="exit 1 unless everything is decompiled")
+    ap.add_argument("--require-readable", action="store_true",
+                    help="exit 1 on an automatic name or a readability alert in the decompiled code")
     ap.add_argument("--routes", action="store_true", help="routes to the functions no run reached")
     ap.add_argument("--closure", action="store_true", help="what decompiled code still depends on (not "
                     "decomp_oracle.py report --closure: whether a callee of an enabled function can wait)")
@@ -1467,6 +1569,7 @@ def main() -> int:
     table = apply_table(cfg, fns, rows, warnings) if rows is not None else None
     code = scan_code(cfg, table["names"] if table else [])
     out = report(cfg, fns, versions, modules, ns.list, table, code, warnings)
+    out["twins"] = twins_summary(cfg, fns, versions, modules)
     if ns.routes or ns.closure:
         if fns is None:
             print("error: --routes and --closure need the function inventory (see the warnings)", file=sys.stderr)
@@ -1534,6 +1637,8 @@ def main() -> int:
     else:
         print_text(out, ns.list)
     if ns.require_complete and not out["complete"]:
+        return 1
+    if ns.require_readable and (code["count"] or code["readability"]["count"]):
         return 1
     if ns.require_fresh:
         stale = sum(c[dp.STALE_UNIT] for c in out["proof"]["versions"].values())

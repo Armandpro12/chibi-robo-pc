@@ -356,7 +356,8 @@ def new_aggregate(rec: dict) -> dict:
             "paths": set(), "synthetic_cases": 0, "synthetic_compared": 0, "synthetic_mismatches": 0,
             "synthetic_not_compared": 0, "synthetic_no_return": 0, "blocks": None, "block_hits": {}, "dead_blocks": None,
             "dead_block_hits": {}, "results": set(), "results_count": 0, "path_count": 0, "synthetic_labels": set(),
-            "journal_reattached": 0, "restore_errors": 0, "fpu_declined": 0, "fmadds_dolphin_divergent": 0}
+            "journal_reattached": 0, "restore_errors": 0, "fpu_declined": 0, "fmadds_dolphin_divergent": 0,
+            "fpu_reclaimed_in_original": 0}
 
 
 def new_seen() -> dict[str, dict]:
@@ -478,7 +479,7 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                     for k in ("calls", "compared", "mismatches", "not_compared", "synthetic_compared",
                               "synthetic_mismatches", "synthetic_not_compared", "synthetic_no_return",
                               "journal_reattached", "fpu_declined",
-                              "fmadds_dolphin_divergent"):
+                              "fmadds_dolphin_divergent", "fpu_reclaimed_in_original"):
                         a[k] += int(rec.get(k, 0))
                     if "fpu_declined" not in rec:
                         problems.append(f"{path.name}: {name}: summary without fpu_declined (oracle executable older "
@@ -902,6 +903,9 @@ def cmd_report(args) -> int:
                 print(f"{'':44}declined, FPU off (MSR[FP] = 0: the original ran, not counted as calls nor as not "
                       f"compared): {a['fpu_declined']}; compared calls with an fmadds that Dolphin would flush "
                       f"under NI = 1 and DolRecomp does not: {a['fmadds_dolphin_divergent']}")
+                if a["fpu_reclaimed_in_original"]:
+                    print(f"{'':44}not compared, FPU reclaimed in the original's own code (a callee left "
+                          f"MSR[FP] = 0; counted in not compared): {a['fpu_reclaimed_in_original']}")
                 print(f"{'':44}paths of the stored cases: {', '.join(sorted(a['paths'])) or '-'}")
                 if a.get("path_checked") or a.get("path_mismatches") or a.get("synthetic_path_checked"):
                     print(f"{'':44}cost by path: {a.get('path_checked', 0)} calls checked against the original's "
@@ -1087,6 +1091,11 @@ def replay_sources(game: str, game_cfg: dict, out: Path, negative: Path | None,
     return src, table
 
 
+# Gateway pieces the replay needs besides oracle_replay.cpp (guest frame, claim_fpu_if_off: anomaly A27), kept out of
+# runtime/core/decomp so that the oracle's proofs stay fresh (see the file).
+REPLAY_GATEWAY = tc.ROOT / "tools" / "oracle_replay_gateway.cpp"
+
+
 def replay_flags(out: Path, negative: Path | None) -> list[str]:
     """Compiler flags of the replay (the same for the plain replay and for every mutant)."""
     core = tc.ROOT / "runtime" / "core"
@@ -1106,7 +1115,7 @@ def build_replay(game: str, game_cfg: dict, out: Path, negative: Path | None, ex
     src, table = replay_sources(game, game_cfg, out, negative, extra)
     exe = out / f"oracle_replay{tc.EXE}"
     cmd = [clang, "/nologo", *replay_flags(out, negative),
-           str(tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp"), str(table),
+           str(tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp"), str(REPLAY_GATEWAY), str(table),
            *[str(s) for s in src], f"/Fo{out}\\", f"/Fe{exe}"]
     r = subprocess.run(cmd, capture_output=True, text=True, env=tc.msvc_env())
     if r.returncode != 0:
@@ -1121,7 +1130,7 @@ def build_replay_objects(game: str, game_cfg: dict, out: Path, extra: list[Path]
     clang = find_clang()
     src, table = replay_sources(game, game_cfg, out, None, extra)
     flags, env = replay_flags(out, None), tc.msvc_env()
-    others = [tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp", table]
+    others = [tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp", REPLAY_GATEWAY, table]
 
     def compile_one(source: Path) -> Path:
         obj = out / f"{source.stem}.obj"

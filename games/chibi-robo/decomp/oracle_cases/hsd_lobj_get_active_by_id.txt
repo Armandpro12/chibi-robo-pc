@@ -1,0 +1,20 @@
+# Synthetic cases of the decompilation oracle for hsd_lobj_get_active_by_id (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# Reads the game's active light table; ids whose slot is the first, a middle one, the ambient's.
+# An invalid identifier fails an assertion in HSD_LightID2Index: not written.
+# HSD_LightID2Index does not run in a synthetic case: its result is the `call` line.
+
+case hsd_lobj_get_active_by_id id_1
+r3 = 1
+call r3 = 0
+end
+
+case hsd_lobj_get_active_by_id id_10
+r3 = 10
+call r3 = 4
+end
+
+case hsd_lobj_get_active_by_id id_100
+r3 = 100
+call r3 = 8
+end

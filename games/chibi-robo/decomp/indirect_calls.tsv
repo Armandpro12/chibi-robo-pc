@@ -4,6 +4,10 @@
 # kind `virtual`: a virtual call on an object of static type `class`; the targets are that slot (read from the code at
 #   the site) in the vtables of the class and of every class derived from it, found in the program (tools/rtti_scan.py).
 # kind `unset`: a call through a function pointer that no code ever stores (class "-"): it never runs.
+# kind `class_table` (lot 3 M1): a call through a word of an HSD class table (class = the registering function,
+#   [decomp.class_tables] of game.toml); the targets are that word in every registered table and their parents.
+# kind `stored` (lot 3 M1): a call through the pointer held at a constant address (class "-"); the targets are every
+#   value the program stores there, followed through the setters to their callers.
 # Every line is checked against the program at each build; a line that does not hold refuses the build.
 name	us_addr	pal_addr	kind	class	reason
 hsd_panic_callback	801DD308	801DFC04	unset	-	HSD_Panic calls the panic callback when it is set; no code of the DOL or the RELs stores to it (tools/gcimage.py code_references: loads only), and it starts at 0
@@ -19,3 +23,135 @@ cfile_read_read_async	8019F89C	801A2114	virtual	CFile	CFile::Read: this->ReadAsy
 cfile_read_read_check	8019F8B8	801A2130	virtual	CFile	CFile::Read: this->ReadCheck() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
 cfile_read_async_close	8019F9B0	801A2228	virtual	CFile	CFile::ReadAsync: this->Close() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
 cfile_read_async_alloc	8019FAC8	801A2340	virtual	CFile	CFile::ReadAsync: this->Alloc() (static type from games/chibi-robo/decomp/src/game/system/cfile.cpp)
+pobj_class_method_801ae58c	801AE58C	801B0E88	class_table	hsdInitClassInfo	pobj.c: call through word 0x30 of the object's class table
+pobj_class_method_801ae5a0	801AE5A0	801B0E9C	class_table	hsdInitClassInfo	pobj.c: call through word 0x34 of the object's class table
+pobj_class_method_801ae664	801AE664	801B0F60	class_table	hsdInitClassInfo	pobj.c: call through word 0x44 of the object's class table
+tobj_class_method_801aef14	801AEF14	801B1810	class_table	hsdInitClassInfo	tobj.c: call through word 0x30 of the object's class table
+tobj_class_method_801aef28	801AEF28	801B1824	class_table	hsdInitClassInfo	tobj.c: call through word 0x34 of the object's class table
+tobj_class_method_801b0c28	801B0C28	801B3524	class_table	hsdInitClassInfo	tobj.c: call through word 0x3c of the object's class table
+tobj_class_method_801b117c	801B117C	801B3A78	class_table	hsdInitClassInfo	tobj.c: call through word 0x40 of the object's class table
+dobj_class_method_801b7d6c	801B7D6C	801BA668	class_table	hsdInitClassInfo	dobj.c: call through word 0x40 of the object's class table
+dobj_class_method_801b7dc4	801B7DC4	801BA6C0	class_table	hsdInitClassInfo	dobj.c: call through word 0x30 of the object's class table
+dobj_class_method_801b7dd8	801B7DD8	801BA6D4	class_table	hsdInitClassInfo	dobj.c: call through word 0x34 of the object's class table
+dobj_class_method_801b7f98	801B7F98	801BA894	class_table	hsdInitClassInfo	dobj.c: call through word 0x3c of the object's class table
+dobj_class_method_801b7fc0	801B7FC0	801BA8BC	class_table	hsdInitClassInfo	dobj.c: call through word 0x3c of the object's class table
+dobj_class_method_801b7fec	801B7FEC	801BA8E8	class_table	hsdInitClassInfo	dobj.c: call through word 0x50 of the object's class table
+dobj_class_method_801b8054	801B8054	801BA950	class_table	hsdInitClassInfo	dobj.c: call through word 0x30 of the object's class table
+dobj_class_method_801b80a0	801B80A0	801BA99C	class_table	hsdInitClassInfo	dobj.c: call through word 0x38 of the object's class table
+mobj_class_method_801b9634	801B9634	801BBF30	class_table	hsdInitClassInfo	mobj.c: call through word 0x40 of the object's class table
+mobj_class_method_801b9b54	801B9B54	801BC450	class_table	hsdInitClassInfo	mobj.c: call through word 0x44 of the object's class table
+mobj_class_method_801b9e30	801B9E30	801BC72C	class_table	hsdInitClassInfo	mobj.c: call through word 0x44 of the object's class table
+mobj_class_method_801b9f40	801B9F40	801BC83C	class_table	hsdInitClassInfo	mobj.c: call through word 0x44 of the object's class table
+mobj_class_method_801ba118	801BA118	801BCA14	class_table	hsdInitClassInfo	mobj.c: call through word 0x44 of the object's class table
+mobj_class_method_801ba2d0	801BA2D0	801BCBCC	class_table	hsdInitClassInfo	mobj.c: call through word 0x48 of the object's class table
+mobj_class_method_801ba468	801BA468	801BCD64	class_table	hsdInitClassInfo	mobj.c: call through word 0x30 of the object's class table
+mobj_class_method_801ba47c	801BA47C	801BCD78	class_table	hsdInitClassInfo	mobj.c: call through word 0x34 of the object's class table
+mobj_class_method_801ba69c	801BA69C	801BCF98	class_table	hsdInitClassInfo	mobj.c: call through word 0x30 of the object's class table
+mobj_class_method_801ba704	801BA704	801BD000	class_table	hsdInitClassInfo	mobj.c: call through word 0x38 of the object's class table
+lobj_class_method_801be568	801BE568	801C0E64	class_table	hsdInitClassInfo	lobj.c: call through word 0x30 of the object's class table
+lobj_class_method_801be57c	801BE57C	801C0E78	class_table	hsdInitClassInfo	lobj.c: call through word 0x34 of the object's class table
+lobj_class_method_801be6dc	801BE6DC	801C0FD8	class_table	hsdInitClassInfo	lobj.c: call through word 0x30 of the object's class table
+lobj_class_method_801be6f0	801BE6F0	801C0FEC	class_table	hsdInitClassInfo	lobj.c: call through word 0x34 of the object's class table
+lobj_class_method_801bec6c	801BEC6C	801C1568	class_table	hsdInitClassInfo	lobj.c: call through word 0x30 of the object's class table
+lobj_class_method_801bec80	801BEC80	801C157C	class_table	hsdInitClassInfo	lobj.c: call through word 0x34 of the object's class table
+lobj_class_method_801bed00	801BED00	801C15FC	class_table	hsdInitClassInfo	lobj.c: call through word 0x30 of the object's class table
+lobj_class_method_801bed14	801BED14	801C1610	class_table	hsdInitClassInfo	lobj.c: call through word 0x34 of the object's class table
+lobj_class_method_801bee00	801BEE00	801C16FC	class_table	hsdInitClassInfo	lobj.c: call through word 0x30 of the object's class table
+lobj_class_method_801bee14	801BEE14	801C1710	class_table	hsdInitClassInfo	lobj.c: call through word 0x34 of the object's class table
+lobj_class_method_801bee90	801BEE90	801C178C	class_table	hsdInitClassInfo	lobj.c: call through word 0x30 of the object's class table
+lobj_class_method_801beea4	801BEEA4	801C17A0	class_table	hsdInitClassInfo	lobj.c: call through word 0x34 of the object's class table
+lobj_class_method_801bf04c	801BF04C	801C1948	class_table	hsdInitClassInfo	lobj.c: call through word 0x3c of the object's class table
+lobj_class_method_801bf1b0	801BF1B0	801C1AAC	class_table	hsdInitClassInfo	lobj.c: call through word 0x30 of the object's class table
+lobj_class_method_801bf1c4	801BF1C4	801C1AC0	class_table	hsdInitClassInfo	lobj.c: call through word 0x34 of the object's class table
+lobj_class_method_801bf238	801BF238	801C1B34	class_table	hsdInitClassInfo	lobj.c: call through word 0x30 of the object's class table
+lobj_class_method_801bf24c	801BF24C	801C1B48	class_table	hsdInitClassInfo	lobj.c: call through word 0x34 of the object's class table
+lobj_class_method_801bf268	801BF268	801C1B64	class_table	hsdInitClassInfo	lobj.c: call through word 0x30 of the object's class table
+lobj_class_method_801bf2d0	801BF2D0	801C1BCC	class_table	hsdInitClassInfo	lobj.c: call through word 0x38 of the object's class table
+cobj_class_method_801c1ac4	801C1AC4	801C43C0	class_table	hsdInitClassInfo	cobj.c: call through word 0x3c of the object's class table
+cobj_class_method_801c1b14	801C1B14	801C4410	class_table	hsdInitClassInfo	cobj.c: call through word 0x2c of the object's class table
+cobj_class_method_801c1bf8	801C1BF8	801C44F4	class_table	hsdInitClassInfo	cobj.c: call through word 0x30 of the object's class table
+cobj_class_method_801c1c0c	801C1C0C	801C4508	class_table	hsdInitClassInfo	cobj.c: call through word 0x34 of the object's class table
+cobj_class_method_801c1c88	801C1C88	801C4584	class_table	hsdInitClassInfo	cobj.c: call through word 0x30 of the object's class table
+cobj_class_method_801c1c9c	801C1C9C	801C4598	class_table	hsdInitClassInfo	cobj.c: call through word 0x34 of the object's class table
+cobj_class_method_801c1cc8	801C1CC8	801C45C4	class_table	hsdInitClassInfo	cobj.c: call through word 0x30 of the object's class table
+cobj_class_method_801c1d30	801C1D30	801C462C	class_table	hsdInitClassInfo	cobj.c: call through word 0x38 of the object's class table
+jobj_class_method_801c674c	801C674C	801C9048	class_table	hsdInitClassInfo	jobj.c: call through word 0x3c of the object's class table
+jobj_class_method_801c6814	801C6814	801C9110	class_table	hsdInitClassInfo	jobj.c: call through word 0x3c of the object's class table
+jobj_class_method_801c6d50	801C6D50	801C964C	class_table	hsdInitClassInfo	jobj.c: call through word 0x30 of the object's class table
+jobj_class_method_801c6d64	801C6D64	801C9660	class_table	hsdInitClassInfo	jobj.c: call through word 0x34 of the object's class table
+jobj_class_method_801c6da8	801C6DA8	801C96A4	class_table	hsdInitClassInfo	jobj.c: call through word 0x4c of the object's class table
+jobj_class_method_801c6df4	801C6DF4	801C96F0	class_table	hsdInitClassInfo	jobj.c: call through word 0x30 of the object's class table
+jobj_class_method_801c6e08	801C6E08	801C9704	class_table	hsdInitClassInfo	jobj.c: call through word 0x34 of the object's class table
+jobj_class_method_801c6e9c	801C6E9C	801C9798	class_table	hsdInitClassInfo	jobj.c: call through word 0x30 of the object's class table
+jobj_class_method_801c6eb0	801C6EB0	801C97AC	class_table	hsdInitClassInfo	jobj.c: call through word 0x34 of the object's class table
+jobj_class_method_801c7908	801C7908	801CA204	class_table	hsdInitClassInfo	jobj.c: call through word 0x30 of the object's class table
+jobj_class_method_801c791c	801C791C	801CA218	class_table	hsdInitClassInfo	jobj.c: call through word 0x34 of the object's class table
+jobj_class_method_801c7958	801C7958	801CA254	class_table	hsdInitClassInfo	jobj.c: call through word 0x4c of the object's class table
+jobj_class_method_801c79a4	801C79A4	801CA2A0	class_table	hsdInitClassInfo	jobj.c: call through word 0x30 of the object's class table
+jobj_class_method_801c79b8	801C79B8	801CA2B4	class_table	hsdInitClassInfo	jobj.c: call through word 0x34 of the object's class table
+jobj_class_method_801c7cb8	801C7CB8	801CA5B4	class_table	hsdInitClassInfo	jobj.c: call through word 0x40 of the object's class table
+jobj_class_method_801c8760	801C8760	801CB05C	class_table	hsdInitClassInfo	jobj.c: call through word 0x40 of the object's class table
+jobj_class_method_801c8968	801C8968	801CB264	class_table	hsdInitClassInfo	jobj.c: call through word 0x40 of the object's class table
+jobj_class_method_801c8d1c	801C8D1C	801CB618	class_table	hsdInitClassInfo	jobj.c: call through word 0x2c of the object's class table
+jobj_class_method_801c8e00	801C8E00	801CB6FC	class_table	hsdInitClassInfo	jobj.c: call through word 0x30 of the object's class table
+jobj_class_method_801c8e14	801C8E14	801CB710	class_table	hsdInitClassInfo	jobj.c: call through word 0x34 of the object's class table
+jobj_class_method_801c8e50	801C8E50	801CB74C	class_table	hsdInitClassInfo	jobj.c: call through word 0x4c of the object's class table
+jobj_class_method_801c8e9c	801C8E9C	801CB798	class_table	hsdInitClassInfo	jobj.c: call through word 0x30 of the object's class table
+jobj_class_method_801c8eb0	801C8EB0	801CB7AC	class_table	hsdInitClassInfo	jobj.c: call through word 0x34 of the object's class table
+jobj_class_method_801c8fd4	801C8FD4	801CB8D0	class_table	hsdInitClassInfo	jobj.c: call through word 0x30 of the object's class table
+jobj_class_method_801c8fe8	801C8FE8	801CB8E4	class_table	hsdInitClassInfo	jobj.c: call through word 0x34 of the object's class table
+jobj_class_method_801c9024	801C9024	801CB920	class_table	hsdInitClassInfo	jobj.c: call through word 0x4c of the object's class table
+jobj_class_method_801c9070	801C9070	801CB96C	class_table	hsdInitClassInfo	jobj.c: call through word 0x30 of the object's class table
+jobj_class_method_801c9084	801C9084	801CB980	class_table	hsdInitClassInfo	jobj.c: call through word 0x34 of the object's class table
+jobj_class_method_801c924c	801C924C	801CBB48	class_table	hsdInitClassInfo	jobj.c: call through word 0x4c of the object's class table
+jobj_class_method_801c92ac	801C92AC	801CBBA8	class_table	hsdInitClassInfo	jobj.c: call through word 0x30 of the object's class table
+jobj_class_method_801c9314	801C9314	801CBC10	class_table	hsdInitClassInfo	jobj.c: call through word 0x38 of the object's class table
+displayfunc_class_method_801ca258	801CA258	801CCB54	class_table	hsdInitClassInfo	displayfunc.c: call through word 0x3c of the object's class table
+displayfunc_class_method_801ca338	801CA338	801CCC34	class_table	hsdInitClassInfo	displayfunc.c: call through word 0x44 of the object's class table
+displayfunc_class_method_801ca364	801CA364	801CCC60	class_table	hsdInitClassInfo	displayfunc.c: call through word 0x48 of the object's class table
+displayfunc_class_method_801ca39c	801CA39C	801CCC98	class_table	hsdInitClassInfo	displayfunc.c: call through word 0x48 of the object's class table
+displayfunc_class_method_801ca3c8	801CA3C8	801CCCC4	class_table	hsdInitClassInfo	displayfunc.c: call through word 0x48 of the object's class table
+displayfunc_class_method_801ca6a8	801CA6A8	801CCFA4	class_table	hsdInitClassInfo	displayfunc.c: call through word 0x48 of the object's class table
+displayfunc_class_method_801ca6f0	801CA6F0	801CCFEC	class_table	hsdInitClassInfo	displayfunc.c: call through word 0x48 of the object's class table
+initialize_pointer_801ca840	801CA840	801CD13C	stored	-	initialize.c: call through the function pointer of a global word; targets = every value the program stores there
+wobj_class_method_801d3294	801D3294	801D5B90	class_table	hsdInitClassInfo	wobj.c: call through word 0x3c of the object's class table
+wobj_class_method_801d3700	801D3700	801D5FFC	class_table	hsdInitClassInfo	wobj.c: call through word 0x30 of the object's class table
+wobj_class_method_801d374c	801D374C	801D6048	class_table	hsdInitClassInfo	wobj.c: call through word 0x38 of the object's class table
+memory_pointer_801d4284	801D4284	801D6B80	stored	-	memory.c: call through the function pointer of a global word; targets = every value the program stores there
+memory_pointer_801d42b4	801D42B4	801D6BB0	stored	-	memory.c: call through the function pointer of a global word; targets = every value the program stores there
+memory_pointer_801d42e4	801D42E4	801D6BE0	stored	-	memory.c: call through the function pointer of a global word; targets = every value the program stores there
+memory_pointer_801d4314	801D4314	801D6C10	stored	-	memory.c: call through the function pointer of a global word; targets = every value the program stores there
+memory_pointer_801d434c	801D434C	801D6C48	stored	-	memory.c: call through the function pointer of a global word; targets = every value the program stores there
+class_class_method_801d5c98	801D5C98	801D8594	class_table	hsdInitClassInfo	class.c: call through word 0x0 of the object's class table
+class_class_method_801d6364	801D6364	801D8C60	class_table	hsdInitClassInfo	class.c: call through word 0x0 of the object's class table
+class_class_method_801d6374	801D6374	801D8C70	class_table	hsdInitClassInfo	class.c: call through word 0x28 of the object's class table
+class_class_method_801d639c	801D639C	801D8C98	class_table	hsdInitClassInfo	class.c: call through word 0x0 of the object's class table
+class_class_method_801d63c0	801D63C0	801D8CBC	class_table	hsdInitClassInfo	class.c: call through word 0x2c of the object's class table
+class_class_method_801d63d8	801D63D8	801D8CD4	class_table	hsdInitClassInfo	class.c: call through word 0x34 of the object's class table
+class_class_method_801d6448	801D6448	801D8D44	class_table	hsdInitClassInfo	class.c: call through word 0x0 of the object's class table
+class_class_method_801d6460	801D6460	801D8D5C	class_table	hsdInitClassInfo	class.c: call through word 0x0 of the object's class table
+hash_class_method_801d6514	801D6514	801D8E10	class_table	hsdInitClassInfo	hash.c: call through word 0x3c of the object's class table
+hash_class_method_801d6574	801D6574	801D8E70	class_table	hsdInitClassInfo	hash.c: call through word 0x40 of the object's class table
+psinterpret_class_method_801e4d90	801E4D90	801E768C	class_table	hsdInitClassInfo	psinterpret.c: call through word 0x30 of the object's class table
+psinterpret_class_method_801e4da4	801E4DA4	801E76A0	class_table	hsdInitClassInfo	psinterpret.c: call through word 0x34 of the object's class table
+synth_pointer_801ec2d8	801EC2D8	801EECCC	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801ec6d0	801EC6D0	801EF0C4	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801ec7fc	801EC7FC	801EF1F0	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801ecc08	801ECC08	801EF5FC	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801f0b88	801F0B88	801F357C	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801f0c68	801F0C68	801F365C	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801f123c	801F123C	801F3C30	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801f1318	801F1318	801F3D0C	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801f144c	801F144C	801F3E40	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801f1528	801F1528	801F3F1C	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801f1e80	801F1E80	801F4874	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+synth_pointer_801f1f60	801F1F60	801F4954	stored	-	synth.c: call through the function pointer of a global word; targets = every value the program stores there
+game_class_method_801a3294	801A3294	801A5B0C	class_table	hsdInitClassInfo	game code before the HSD zone: call through word 0x44 of a constant class table (the parent of a registered table)
+pobj_class_method_801abeb4	801ABEB4	801AE7B0	class_table	hsdInitClassInfo	pobj.c: call through word 0x38 of the object's class table
+pobj_class_method_801abfd4	801ABFD4	801AE8D0	class_table	hsdInitClassInfo	pobj.c: call through word 0x30 of the object's class table
+pobj_class_method_801ac0b4	801AC0B4	801AE9B0	class_table	hsdInitClassInfo	pobj.c: call through word 0x40 of the object's class table
+pobj_class_method_801ae738	801AE738	801B1034	class_table	hsdInitClassInfo	pobj.c: call through word 0x44 of the object's class table
+tobj_class_method_801aec90	801AEC90	801B158C	class_table	hsdInitClassInfo	tobj.c: call through word 0x38 of the object's class table
+tobj_class_method_801aed44	801AED44	801B1640	class_table	hsdInitClassInfo	tobj.c: call through word 0x30 of the object's class table
+tobj_class_method_801aed88	801AED88	801B1684	class_table	hsdInitClassInfo	tobj.c: call through word 0x2c of the object's class table
+tobj_class_method_801b1254	801B1254	801B3B50	class_table	hsdInitClassInfo	tobj.c: call through word 0x40 of the object's class table

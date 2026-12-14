@@ -170,6 +170,9 @@ struct call_record {
     u32 reserve_addr_after = 0;
     std::vector<byte_write> written_before; // bytes the function wrote before the call (current values), not the dead stack
     std::vector<byte_write> callee_writes;  // bytes the callee wrote (value before, value after)
+    // Argument registers that point into the original's own frame, with the bytes there ("Arguments in a guest
+    // frame", gc_oracle_compare.h).
+    std::vector<oracle::frame_pointee> pointees;
     // Exclusive cycles of the original from its entry up to this call instruction included (issue #68): the cycles of
     // the run so far, less those of the calls before, plus those still pending in its block. Checked against the
     // prefix the gateway charges before the decompiled version's call (oracle_replay_call).
@@ -206,6 +209,12 @@ struct function_state {
     std::vector<u32> call_sites;                  // instructions that call or leave the function (sorted)
     u64 recorded_calls = 0, max_calls = 0;        // calls recorded during compared runs of the original
     u64 refused_switches = 0;                     // thread switches refused during a nested run of the original
+    // Real calls not compared because the original took "FPU unavailable" in its own code (anomaly A24): a callee
+    // left MSR[FP] = 0 (an interrupt whose handler used the FPU, delivered during the callee); the original's next
+    // floating-point instruction ran the OS's FPU switch, where the decompiled version claims the FPU at a guest
+    // argument or result instead (gc_abi.h claim_fpu_if_off): the scratch words of the context differ by design. Only
+    // that call is left out (counted in not_compared too); the function stays comparable.
+    u64 fpu_reclaimed_in_original = 0;
     std::vector<u8> call_blocks, call_dead;       // blocks run by the current call of the original
     std::unordered_set<u64> paths;                 // distinct sets of blocks run (not edges, not paths)
     std::set<std::pair<u64, u64>> results;         // distinct results of the original
@@ -306,6 +315,7 @@ bool s_call_active = false;          // a recorded callee is running (nested run
 // stores, those of the handlers included, are the callee's (callee_writes), replayed to the decompiled version: both
 // versions see the same memory after each call. Put into the original's results (R1) when it returns.
 bool s_original_ee = false;
+bool s_fpu_switch_in_original = false; // check_history saw the OS's FPU switch code among F's own blocks (A24)
 constexpr u32 k_msr_ee = 0x00008000u;
 u64 s_callee_cycles = 0;             // guest cycles of the recorded calls of the current game call (exclusive cost)
 u64 s_cost_start = 0;                // g->cycles when the exclusive cost of the current call starts (call prefixes)
@@ -613,6 +623,10 @@ void check_history(GcrtCpu* g, function_state& f, u32 from, u32 to) {
         bool helper = false;
         for (const auto& [start, end] : s_frame_helpers)
             helper |= end && pc >= start && pc < end;
+        if (!helper && gcrt_native_os_fpu_switch_code(pc)) {
+            s_fpu_switch_in_original = true; // "FPU unavailable" in F's own code: this call only (compare_call)
+            continue;
+        }
         if (!helper) {
             char reason[112];
             std::snprintf(reason, sizeof(reason), "ran the block %08X", static_cast<unsigned>(pc));
@@ -623,6 +637,27 @@ void check_history(GcrtCpu* g, function_state& f, u32 from, u32 to) {
 }
 
 cpu_snapshot take(const CPUState* c);
+
+// Arguments in a guest frame (gc_oracle_compare.h): each argument register of the call that points into the
+// original's own frame [r1, entry r1), with up to frame_pointee_bytes bytes there and those written during the run.
+void record_pointees(call_record& rec, u32 r1) {
+    const u32 low = oracle::canonical_address(r1), high = oracle::canonical_address(s_entry_r1);
+    for (unsigned r = 3; r <= 10; r++) {
+        const u32 a = oracle::canonical_address(rec.before.gpr[r]);
+        if (a < low || a >= high)
+            continue;
+        oracle::frame_pointee p;
+        p.reg = static_cast<u8>(r);
+        p.address = a;
+        p.length = std::min(oracle::frame_pointee_bytes, high - a);
+        for (u32 i = 0; i < p.length; i++)
+            p.bytes[i] = read_byte(a + i);
+        for (const byte_write& b : s_original_writes.bytes()) // unsorted here: every store of the run so far
+            if (b.address - a < p.length)
+                p.defined |= u64{1} << (b.address - a);
+        rec.pointees.push_back(p);
+    }
+}
 
 bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
     if (s_running != &f || !s_in_original || s_call_active)
@@ -639,7 +674,10 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
     const u32 target = d.target;
     const bool lk = d.kind == oracle::branch_kind::call;
     const u32 ctr_after = d.ctr_after;
-    // The instruction is replaced by the hook: its own side effects first (CTR, LR).
+    // The instruction is replaced by the hook: its own side effects first (cycles, CTR, LR). Cycles: when the
+    // instruction heads its cost group, the recompiled code charges the group after this hook, so never once the hook
+    // has handled it (gc_oracle_branch.h call_site_group_charge).
+    c->downcount -= static_cast<s64>(oracle::call_site_group_charge(address, f.address, f.size, &read_word));
     c->ctr = ctr_after;
     call_record rec;
     rec.site = address;
@@ -650,6 +688,7 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
         c->lr = address + 4u;
     rec.written_before = live_writes(s_original_writes);
     rec.before = take(c).regs;
+    record_pointees(rec, c->gpr[1]);
     {
         const u64 pending = c->downcount < 0 ? static_cast<u64>(-c->downcount) : 0u;
         const u64 run = g->cycles + pending - s_cost_start;
@@ -929,7 +968,7 @@ void report_at_exit() {
                      "\"synthetic_not_compared\":%llu,\"synthetic_no_return\":%llu,\"journal_reattached\":%llu,"
                      "\"restore_errors\":%llu,"
                      "\"fpu_declined\":%llu,\"fmadds_dolphin_divergent\":%llu,\"paths\":%zu,"
-                     "\"recorded_calls\":%llu,\"max_calls\":%llu,\"refused_switches\":%llu,"
+                     "\"recorded_calls\":%llu,\"max_calls\":%llu,\"refused_switches\":%llu,\"fpu_reclaimed_in_original\":%llu,"
                      "\"cost_calls\":%llu,\"cost_cycles\":%llu,\"cost_min\":%llu,\"cost_max\":%llu,"
                      "\"cost_exclusive\":true,\"cost_callee_cycles\":%llu,\"cost_unmeasured\":%llu,"
                      "\"cost_nested_calls\":%llu,\"cost_nested_cycles\":%llu,\"path_checked\":%llu,"
@@ -949,6 +988,7 @@ void report_at_exit() {
                      static_cast<unsigned long long>(f.fmadds_dolphin_divergent), f.paths.size(),
                      static_cast<unsigned long long>(f.recorded_calls), static_cast<unsigned long long>(f.max_calls),
                      static_cast<unsigned long long>(f.refused_switches),
+                     static_cast<unsigned long long>(f.fpu_reclaimed_in_original),
                      static_cast<unsigned long long>(f.cost_calls), static_cast<unsigned long long>(f.cost_cycles),
                      static_cast<unsigned long long>(f.cost_calls ? f.cost_min : 0),
                      static_cast<unsigned long long>(f.cost_max),
@@ -1229,6 +1269,7 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     s_calls.clear();
     s_synthetic_call_missing = false;
     s_original_no_return = false;
+    s_fpu_switch_in_original = false;
     s_entry_r1 = r0.regs.gpr[1];
     s_entry_lr = 0;
     s_entry_lr_wanted = true;
@@ -1307,6 +1348,13 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     if (!comparable(f.leaf)) {
         if (synthetic)
             undo_original();
+        return not_compared(); // real call: registers and memory are the original's
+    }
+    if (s_fpu_switch_in_original) {
+        if (synthetic)
+            undo_original();
+        else
+            f.fpu_reclaimed_in_original++;
         return not_compared(); // real call: registers and memory are the original's
     }
     if (!f.call_blocks.empty())
@@ -1838,12 +1886,37 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
                              static_cast<unsigned long long>(prefix));
         }
     }
-    for (unsigned r = 3; r <= 10; r++)
-        if ((argument_gprs >> r) & 1u && c->gpr[r] != k.before.gpr[r]) {
+    // Arguments in a guest frame (gc_oracle_compare.h): a slot of the decompiled version's frame against a pointer
+    // into the original's frame, compared by content; any other register by value.
+    oracle::pointee_pair pairs[8];
+    std::size_t pair_count = 0;
+    for (unsigned r = 3; r <= 10; r++) {
+        if (!((argument_gprs >> r) & 1u))
+            continue;
+        const u32 slot = guest_frame::slot_size(c->gpr[r]);
+        const oracle::frame_pointee* p = nullptr;
+        for (const oracle::frame_pointee& q : k.pointees)
+            if (q.reg == r)
+                p = &q;
+        if (slot && p) {
+            u8 bytes[oracle::frame_pointee_bytes] = {};
+            const u32 size = std::min(slot, oracle::frame_pointee_bytes);
+            for (u32 i = 0; i < size; i++)
+                bytes[i] = read_byte(c->gpr[r] + i);
+            pairs[pair_count++] = oracle::pointee_pair{p->address, oracle::canonical_address(c->gpr[r]), size};
+            if (const int i = oracle::pointee_difference(*p, bytes, size); i >= 0) {
+                std::snprintf(what, sizeof(what), "call%zu.r%u*", index, r);
+                s_call_diffs.push_back(difference{"", p->address + static_cast<u32>(i), p->bytes[i], bytes[i]});
+                std::snprintf(s_call_diffs.back().what, sizeof(what), "%s", what);
+            }
+            continue;
+        }
+        if (c->gpr[r] != k.before.gpr[r]) {
             std::snprintf(what, sizeof(what), "call%zu.r%u", index, r);
             s_call_diffs.push_back(difference{"", target, k.before.gpr[r], c->gpr[r]});
             std::snprintf(s_call_diffs.back().what, sizeof(what), "%s", what);
         }
+    }
     for (unsigned r = 1; r <= 8; r++) {
         u64 bits;
         std::memcpy(&bits, &c->fpr[r], sizeof(bits));
@@ -1884,9 +1957,16 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
             break; // the first one tells
         }
         // Replay of the callee: its stores (added to the decompiled side's writes, so they are compared and undone).
+        // With a guest frame open, its stores into the original's frame go to the slots or are dropped
+        // (gc_oracle_compare.h replay_target); without one, every store as it was.
+        const bool frame_open = guest_frame::open();
         for (const byte_write& b : k.callee_writes) {
-            s_observer->writes.add(b.address, 1, read_byte(b.address));
-            write_byte(b.address, b.after);
+            u32 to = b.address;
+            if (frame_open && !oracle::replay_target(b.address, pairs, pair_count, true, s_entry_r1,
+                                                     s_compare_dead_stack, &to))
+                continue;
+            s_observer->writes.add(to, 1, read_byte(to));
+            write_byte(to, b.after);
         }
     }
     // Then the registers the callee may change (EABI volatile): r0, r3..r12, f0..f13, CR0, CR1, CR5..CR7, CTR, XER,

@@ -1,0 +1,15 @@
+# Synthetic cases of the decompilation oracle for hsd_lobj_set_position (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# Light at S whose world object (+18) exists, at S+80; the vector at S+E0.
+# No light fails an assertion; no world object allocates one from the game's heap: not written.
+# In a synthetic case the callee does not run: one `call` line (HSD_WObjSetPosition).
+
+case hsd_lobj_set_position existing_object
+r3 = S
+r4 = S+E0
+mem S+18 4 S+80
+mem S+E0 4 3F800000
+mem S+E4 4 40000000
+mem S+E8 4 C0400000
+call
+end

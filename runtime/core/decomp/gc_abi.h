@@ -300,6 +300,14 @@ template <class R> constexpr void check_result() {
         static_assert(is_value_v<R> || is_hidden_struct_v<R>, "gc_abi: result type not supported by the gateway");
 }
 
+// Lazy FPU (gc_abi.cpp). The OS gives a thread its floating-point registers back only when one of its floating-point
+// instructions raises "FPU unavailable" (MSR[FP] = 0 after an interrupt whose handler used the FPU, delivered during
+// a guest call). Decompiled code executes no guest instruction: before it reads or writes a guest floating-point
+// register while MSR[FP] = 0 (a floating-point argument or result), the gateway raises that exception's effect itself,
+// as the original's own floating-point instruction would have; otherwise it would read the registers of another
+// context, or write arguments the callee's exception then overwrites. No effect with MSR[FP] = 1.
+void claim_fpu_if_off() noexcept;
+
 template <auto Fn> struct function_traits;
 template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
     using result = R;
@@ -336,6 +344,8 @@ template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
     static void invoke(const registers& r) {
         (check_argument<A>(), ...);
         check_result<R>();
+        if constexpr (alloc.next_fpr > 1u)
+            claim_fpu_if_off(); // reached with MSR[FP] = 0 only when the original has no floating-point instruction
         if constexpr (std::is_void_v<R>) {
             call(r, std::index_sequence_for<A...>{});
         } else if constexpr (hidden_result) {
@@ -343,9 +353,12 @@ template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
             const R value = call(r, std::index_sequence_for<A...>{});
             *ptr_from_guest_address<R>(destination) = value; // field by field (gc_mem.h); r3 keeps the pointer
         } else {
+            const R value = call(r, std::index_sequence_for<A...>{});
+            if constexpr (is_fpr_v<R>)
+                claim_fpu_if_off(); // a guest call inside Fn may have left MSR[FP] = 0
             write_value<R>(r, slot{is_pair_v<R> ? slot_pair : (is_fpr_v<R> ? slot_fpr : slot_word),
                                    static_cast<u8>(is_fpr_v<R> ? 1 : 3)},
-                           call(r, std::index_sequence_for<A...>{}));
+                           value);
         }
     }
 };
@@ -584,6 +597,90 @@ template <auto Fn> export_record make_export(const char* name, u32 flags) {
                          &detail::guest_cost<Fn>};
 }
 
+// Guest frame of one guest call (decompiled -> recompiled). The original passes an aggregate argument by value as the
+// address of a copy in its own stack frame (EABI: r4 = r1 + 8 or so, the copy made just before the call), and a local
+// whose address it gives to a callee lives in that frame too. Decompiled code keeps its locals on the host stack and
+// never moves the guest stack pointer, so such an argument gets a slot in a temporary frame opened under the guest r1
+// for the call: place() copies the host object into a slot (the same host object twice: the same slot), enter() sets
+// r1 to the frame's base and stores the back chain there as stwu would (4(r1) is left to the callee's LR save, the
+// slots start at 8(r1)), and the destructor puts r1 back, then copies each slot of a non-const object back to the
+// host (the callee's results), unless an exception unwinds the call (call_no_return). The frame lies in the dead
+// stack under the entry r1, where the original's own frame would be; no slot, no frame (r1 untouched). Slots: at most
+// max_slots of at most max_slot_size bytes, sizes a multiple of 4. The oracle compares such an argument by the bytes
+// it points to, not by its address (gc_oracle.cpp "Arguments in a guest frame").
+class guest_frame {
+public:
+    static constexpr u32 max_slots = 8;
+    static constexpr u32 max_slot_size = 0x40;
+    guest_frame() noexcept;
+    ~guest_frame();
+    guest_frame(const guest_frame&) = delete;
+    guest_frame& operator=(const guest_frame&) = delete;
+    // Guest address of the slot holding `size` bytes of `host`; `out`: copied back to there after the call (nullptr:
+    // an input only).
+    u32 place(const void* host, u32 size, void* out);
+    // Opens the frame (nothing without a slot).
+    void enter() noexcept;
+    // Size of the slot that starts at `address` in the innermost open frame of this thread, 0 if none (oracle).
+    static u32 slot_size(u32 address) noexcept;
+    // True while a frame of this thread is open (oracle).
+    static bool open() noexcept;
+
+private:
+    struct slot {
+        const void* host;
+        void* out;
+        u32 address;
+        u32 size;
+    };
+    std::array<slot, max_slots> slots_{};
+    u32 count_ = 0;
+    u32 entry_r1_ = 0;
+    u32 low_ = 0; // lowest slot address so far
+    bool entered_ = false;
+    int exceptions_ = 0; // std::uncaught_exceptions() at construction
+    guest_frame* outer_ = nullptr;
+};
+
+namespace detail {
+// An aggregate passed by value: a guest class (gc_mem.h rules) that is neither ptr nor be.
+template <class T> inline constexpr bool is_aggregate_argument_v = is_hidden_struct_v<T>;
+} // namespace detail
+
+// One argument of a guest call as its register holds it: a pointer to an object of guest memory, its guest address;
+// a pointer to a host object (a local), the address of its slot in `frame` (copied back after the call unless const);
+// an aggregate by value, the address of a copy in `frame`; any other value, itself.
+template <class T> ptr<T> frame_argument(guest_frame& frame, T* object) {
+    static_assert(!std::is_function_v<T>, "gc_abi: a host function is not a guest argument");
+    if (object == nullptr)
+        return nullptr;
+    u32 address = 0;
+    if (::gc::detail::guest_of(object, ::gc::detail::object_size<T>(), &address))
+        return ptr_from_guest_address<T>(address);
+    // A host object goes into a slot, copied by words: at most 0x40 bytes, a multiple of 4 (any other type passed by
+    // a host pointer must designate guest memory, as before the frame: a fault otherwise).
+    if constexpr (sizeof(T) % 4 == 0 && sizeof(T) <= guest_frame::max_slot_size) {
+        void* out = nullptr;
+        if constexpr (!std::is_const_v<T>)
+            out = object;
+        return ptr_from_guest_address<T>(frame.place(object, sizeof(T), out));
+    } else {
+        return address_of(*object);
+    }
+}
+template <class T>
+    requires detail::is_aggregate_argument_v<T>
+ptr<const T> frame_argument(guest_frame& frame, const T& value) {
+    static_assert(sizeof(T) % 4 == 0 && sizeof(T) <= guest_frame::max_slot_size,
+                  "gc_abi: an aggregate passed by value is copied by words into a slot of at most 0x40 bytes");
+    return ptr_from_guest_address<const T>(frame.place(&value, sizeof(T), nullptr));
+}
+template <class T>
+    requires(!detail::is_aggregate_argument_v<T> && !std::is_pointer_v<T>)
+T frame_argument(guest_frame&, T value) {
+    return value;
+}
+
 // Calls the guest function at `address` (decompiled -> recompiled). R: void or a value type (no hidden structure).
 template <class R, class... A> R call_guest(u32 address, A... args) {
     (detail::check_argument<A>(), ...);
@@ -594,6 +691,8 @@ template <class R, class... A> R call_guest(u32 address, A... args) {
     static_assert(alloc.next_gpr <= 11u && alloc.next_fpr <= 9u, "gc_abi: stack arguments not supported");
     GcrtCpu* g = detail::current_cpu();
     const registers r = registers_of(g);
+    if constexpr (alloc.next_fpr > 1u)
+        detail::claim_fpu_if_off(); // before writing them: the callee's own exception would reload the registers
     unsigned i = 0;
     ((detail::write_value<A>(r, alloc.slots[i++], args)), ...);
     (void)i;
@@ -621,6 +720,8 @@ template <class R, class... A> R call_guest(u32 address, A... args) {
         constexpr detail::slot result{detail::is_pair_v<R> ? detail::slot_pair
                                                            : (detail::is_fpr_v<R> ? detail::slot_fpr : detail::slot_word),
                                       static_cast<u8>(detail::is_fpr_v<R> ? 1 : 3)};
+        if constexpr (detail::is_fpr_v<R>)
+            detail::claim_fpu_if_off(); // an interrupt after the callee's last floating-point instruction
         return detail::read_value<R>(r, result);
     }
 }

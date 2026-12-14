@@ -68,16 +68,16 @@ void HSD_RenderInitAllocData(void)
  * bytes (the recorded alpha is kept), an alpha channel alone its alpha byte. */
 static int HSD_RecordChannelColor(s32 chan, HSD_ChanColor* recorded, HSD_ChanColor* color)
 {
-    if (chan == GX_COLOR0A0 || chan == GX_COLOR1A1) {
-        if (color->rgba == recorded->rgba)
+    if (GC_TAKEN(chan == GX_COLOR0A0) || GC_FALLS_THROUGH(chan == GX_COLOR1A1)) {
+        if (GC_TAKEN(color->rgba == recorded->rgba))
             return 0;
         recorded->rgba = color->rgba;
-    } else if (chan == GX_COLOR0 || chan == GX_COLOR1) {
-        if (((color->rgba ^ recorded->rgba) & 0xFFFFFF00) == 0)
+    } else if (GC_TAKEN(chan == GX_COLOR0) || GC_FALLS_THROUGH(chan == GX_COLOR1)) {
+        if (GC_TAKEN(((color->rgba ^ recorded->rgba) & 0xFFFFFF00) == 0))
             return 0;
         recorded->rgba = (color->rgba & 0xFFFFFF00) | (recorded->rgba & 0xFF);
     } else {
-        if (color->color.a == recorded->color.a)
+        if (GC_TAKEN(color->color.a == recorded->color.a))
             return 0;
         recorded->color.a = color->color.a;
     }
@@ -121,9 +121,10 @@ void HSD_SetupChannel(PTR(HSD_Chan) ch)
         }
     }
 
-    if (ch->enable != prev_ch[record].enable || ch->amb_src != prev_ch[record].amb_src
-        || ch->mat_src != prev_ch[record].mat_src || ch->light_mask != prev_ch[record].light_mask
-        || ch->diff_fn != prev_ch[record].diff_fn || ch->attn_fn != prev_ch[record].attn_fn) {
+    if (GC_TAKEN(ch->enable != prev_ch[record].enable) || GC_TAKEN(ch->amb_src != prev_ch[record].amb_src)
+        || GC_TAKEN(ch->mat_src != prev_ch[record].mat_src) || GC_TAKEN(ch->light_mask != prev_ch[record].light_mask)
+        || GC_TAKEN(ch->diff_fn != prev_ch[record].diff_fn)
+        || GC_FALLS_THROUGH(ch->attn_fn != prev_ch[record].attn_fn)) {
         GXSetChanCtrl(chan, ch->enable, ch->amb_src, ch->mat_src, ch->light_mask, ch->diff_fn, ch->attn_fn);
         prev_ch[record].enable = ch->enable;
         prev_ch[record].amb_src = ch->amb_src;
@@ -131,7 +132,7 @@ void HSD_SetupChannel(PTR(HSD_Chan) ch)
         prev_ch[record].light_mask = ch->light_mask;
         prev_ch[record].diff_fn = ch->diff_fn;
         prev_ch[record].attn_fn = ch->attn_fn;
-        if (chan == GX_COLOR0A0 || chan == GX_COLOR1A1) {
+        if (GC_TAKEN(chan == GX_COLOR0A0) || GC_FALLS_THROUGH(chan == GX_COLOR1A1)) {
             /* the pair also sets the alpha channel's control (records 2 and 3) */
             prev_ch[record + 2].enable = ch->enable;
             prev_ch[record + 2].amb_src = ch->amb_src;
@@ -385,13 +386,14 @@ static s32 HSD_Index2TevReg(s32 index)
 /* Gives the GX library every TEV colour register whose value changed since, and marks it set. */
 void HSD_SetTevRegAll(void)
 {
-    u32 index;
-    for (index = 0; index < 4; index++) {
+    u32 index = 0;
+    do { /* original: the bound is tested at the bottom only (the first test is known true) */
         if (GC_FALLS_THROUGH(tev_reg[index].c != 0)) {
             GXSetTevColorS10(HSD_Index2TevReg(index), tev_reg[index].color);
             tev_reg[index].c = 0;
         }
-    }
+        index++;
+    } while (GC_TAKEN(index < 4));
 }
 
 /* Number of texture coordinates up to and including a coordinate identifier: the identifier plus one for coordinates

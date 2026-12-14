@@ -118,6 +118,49 @@ inline bool in_lr_word(u32 address, u32 entry_r1) noexcept {
 }
 } // namespace detail
 
+// Arguments in a guest frame (gc_abi.h guest_frame). The original passes an aggregate by value, or a local whose
+// address a callee gets, as a pointer into its own frame; the decompiled version as a pointer to a slot of the
+// temporary frame it opens for the call. The two addresses differ by construction, so such an argument is compared by
+// the bytes it points to. At each call of the original, every argument register that points into its own frame
+// ([r1 at the call, entry r1)) gets a snapshot of up to frame_pointee_bytes bytes there, with the bytes the original
+// (or a callee before) wrote during this run marked `defined`: only those are compared (a local the callee only
+// writes holds stack garbage on both sides). While the decompiled version replays the callee, the callee's stores
+// into such a pointee are moved to the slot, and its other stores into the dead stack (its own frame, dead after the
+// return) are dropped: they would land on the decompiled version's frame.
+inline constexpr u32 frame_pointee_bytes = 0x40;
+struct frame_pointee {
+    u8 reg = 0;      // argument register (3..10)
+    u32 address = 0; // canonical address in the original's frame
+    u32 length = 0;  // bytes snapshotted (up to the entry r1)
+    u8 bytes[frame_pointee_bytes]{};
+    u64 defined = 0; // bit i: byte i written during the run before the call
+};
+// Offset of the first defined byte of `p` that differs from the decompiled slot's `slot` bytes (`size` of them), or -1.
+inline int pointee_difference(const frame_pointee& p, const u8* slot, u32 size) noexcept {
+    for (u32 i = 0; i < size && i < p.length; i++)
+        if ((p.defined >> i & 1u) && p.bytes[i] != slot[i])
+            return static_cast<int>(i);
+    return -1;
+}
+// One argument whose two sides are compared by content: the original's pointee and the decompiled slot.
+struct pointee_pair {
+    u32 original = 0, decompiled = 0, size = 0;
+};
+// Where the replay of a callee's store of the byte at `address` goes: `*to` (moved into a slot, or as is) and true,
+// or false (dropped: the original's dead stack while the decompiled version has a frame open).
+inline bool replay_target(u32 address, const pointee_pair* pairs, std::size_t count, bool frame_open, u32 entry_r1,
+                          u32 dead_stack, u32* to) noexcept {
+    for (std::size_t i = 0; i < count; i++)
+        if (address - pairs[i].original < pairs[i].size) {
+            *to = pairs[i].decompiled + (address - pairs[i].original);
+            return true;
+        }
+    if (frame_open && detail::in_dead_stack(address, entry_r1, dead_stack))
+        return false;
+    *to = address;
+    return true;
+}
+
 // The one store into the caller's frame that the comparison leaves out. The PowerPC EABI has a function that calls
 // others save its return address in the caller's frame, at 4(r1) on entry (Metrowerks prologues of this kind of game:
 // mflr r0 then stw r0,4(r1) before the stwu, or stw r0,<frame + 4>(r1) after it); the decompiled C++ keeps its return

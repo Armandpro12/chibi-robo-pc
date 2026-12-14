@@ -1,0 +1,268 @@
+# Synthetic cases of the decompilation oracle for lobj_update_func (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# Light at S: flags (u16) at +8 (0x40 raw parameters, 0x20 hidden), colour at +10, parameters at +20.
+# Track value (f32) at S+E0. Types 9 to 0x16 are the jump table's entries.
+
+case lobj_update_func no_light
+r3 = 0
+r4 = C
+r5 = S+E0
+end
+
+case lobj_update_func below_table
+r3 = S
+r4 = 8
+r5 = S+E0
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func above_table
+r3 = S
+r4 = 17
+r5 = S+E0
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func vis_shown
+r3 = S
+r4 = C
+r5 = S+E0
+mem S+8 2 0021
+mem S+E0 4 3F400000
+end
+
+case lobj_update_func vis_hidden
+r3 = S
+r4 = C
+r5 = S+E0
+mem S+8 2 0001
+mem S+E0 4 3E800000
+end
+
+case lobj_update_func track_D_raw
+r3 = S
+r4 = D
+r5 = S+E0
+mem S+8 2 0042
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_D_plain
+r3 = S
+r4 = D
+r5 = S+E0
+mem S+8 2 0002
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_E_raw
+r3 = S
+r4 = E
+r5 = S+E0
+mem S+8 2 0042
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_E_plain
+r3 = S
+r4 = E
+r5 = S+E0
+mem S+8 2 0002
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_F_raw
+r3 = S
+r4 = F
+r5 = S+E0
+mem S+8 2 0042
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_F_plain
+r3 = S
+r4 = F
+r5 = S+E0
+mem S+8 2 0002
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_10_raw
+r3 = S
+r4 = 10
+r5 = S+E0
+mem S+8 2 0042
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_10_plain
+r3 = S
+r4 = 10
+r5 = S+E0
+mem S+8 2 0002
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_11_raw
+r3 = S
+r4 = 11
+r5 = S+E0
+mem S+8 2 0042
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_11_plain
+r3 = S
+r4 = 11
+r5 = S+E0
+mem S+8 2 0002
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_12_raw
+r3 = S
+r4 = 12
+r5 = S+E0
+mem S+8 2 0042
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_12_plain
+r3 = S
+r4 = 12
+r5 = S+E0
+mem S+8 2 0002
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_13_raw
+r3 = S
+r4 = 13
+r5 = S+E0
+mem S+8 2 0042
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_13_plain
+r3 = S
+r4 = 13
+r5 = S+E0
+mem S+8 2 0002
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_14_raw
+r3 = S
+r4 = 14
+r5 = S+E0
+mem S+8 2 0042
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_14_plain
+r3 = S
+r4 = 14
+r5 = S+E0
+mem S+8 2 0002
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_15_raw
+r3 = S
+r4 = 15
+r5 = S+E0
+mem S+8 2 0042
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func track_15_plain
+r3 = S
+r4 = 15
+r5 = S+E0
+mem S+8 2 0002
+mem S+E0 4 3FC00000
+end
+
+case lobj_update_func red_m
+r3 = S
+r4 = 9
+r5 = S+E0
+mem S+E0 4 BF000000
+end
+
+case lobj_update_func red_half
+r3 = S
+r4 = 9
+r5 = S+E0
+mem S+E0 4 3F000000
+end
+
+case lobj_update_func red_two
+r3 = S
+r4 = 9
+r5 = S+E0
+mem S+E0 4 40000000
+end
+
+case lobj_update_func green_m
+r3 = S
+r4 = A
+r5 = S+E0
+mem S+E0 4 BF000000
+end
+
+case lobj_update_func green_half
+r3 = S
+r4 = A
+r5 = S+E0
+mem S+E0 4 3F000000
+end
+
+case lobj_update_func green_two
+r3 = S
+r4 = A
+r5 = S+E0
+mem S+E0 4 40000000
+end
+
+case lobj_update_func blue_m
+r3 = S
+r4 = B
+r5 = S+E0
+mem S+E0 4 BF000000
+end
+
+case lobj_update_func blue_half
+r3 = S
+r4 = B
+r5 = S+E0
+mem S+E0 4 3F000000
+end
+
+case lobj_update_func blue_two
+r3 = S
+r4 = B
+r5 = S+E0
+mem S+E0 4 40000000
+end
+
+case lobj_update_func alpha_m
+r3 = S
+r4 = 16
+r5 = S+E0
+mem S+E0 4 BF000000
+end
+
+case lobj_update_func alpha_half
+r3 = S
+r4 = 16
+r5 = S+E0
+mem S+E0 4 3F000000
+end
+
+case lobj_update_func alpha_two
+r3 = S
+r4 = 16
+r5 = S+E0
+mem S+E0 4 40000000
+end

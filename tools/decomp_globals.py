@@ -82,7 +82,18 @@ SDA_SPAN = 0x8000  # a signed 16-bit displacement reaches [base - 0x8000, base +
 # floating-point loads and stores, with their update forms.
 DFORM = frozenset({14, *range(32, 56)})
 UPDATE_FORMS = frozenset({33, 35, 37, 39, 41, 43, 45, 49, 51, 53, 55})  # lwzu lbzu stwu stbu lhzu lhau sthu lfsu...
-LOADS_TO_GPR = frozenset({14, 32, 33, 34, 35, 40, 41, 42, 43, 46})  # rD written (46 lmw: from rD on)
+# Instructions that write a general-purpose register, from the FL_OUT_D / FL_OUT_A flags of Dolphin's opcode tables
+# (Source/Core/Core/PowerPC/PPCTables.cpp, s_primary_table, s_table31 indexed by the 10-bit extended opcode, s_table4_3
+# by the 6-bit one), plus lmw (rD to r31) and lswi/lswx (several registers from rD on), which Dolphin does not flag.
+GPR_OUT_D = frozenset({7, 8, 12, 13, 14, 15, 32, 33, 34, 35, 40, 41, 42, 43})
+GPR_OUT_A = frozenset({20, 21, 23, 24, 25, 26, 27, 28, 29, 33, 35, 37, 39, 41, 43, 45, 49, 51, 53, 55, 57, 61})
+X31_OUT_D = frozenset({8, 10, 11, 19, 20, 23, 40, 55, 75, 83, 87, 104, 119, 136, 138, 200, 202, 232, 234, 235, 266,
+                       279, 310, 311, 339, 343, 371, 375, 459, 491, 520, 522, 534, 552, 595, 616, 648, 650, 659, 712,
+                       714, 744, 746, 747, 778, 790, 971, 1003})
+X31_OUT_A = frozenset({24, 26, 28, 55, 60, 119, 124, 183, 247, 284, 311, 316, 375, 412, 439, 444, 476, 536, 567, 631,
+                       695, 759, 792, 824, 922, 954})
+X31_STRING_LOADS = frozenset({533, 597})  # lswx, lswi
+X4_OUT_A = frozenset({38, 39})            # psq_lux, psq_stux (opcode 4, 6-bit extended opcode)
 ACCESS_SIZE = {32: 4, 33: 4, 34: 1, 35: 1, 36: 4, 37: 4, 38: 1, 39: 1, 40: 2, 41: 2, 42: 2, 43: 2, 44: 2, 45: 2,
                46: 4, 47: 4, 48: 4, 49: 4, 50: 8, 51: 8, 52: 4, 53: 4, 54: 8, 55: 8}
 MNEMONIC = {14: "addi", 32: "lwz", 33: "lwzu", 34: "lbz", 35: "lbzu", 36: "stw", 37: "stwu", 38: "stb", 39: "stbu",
@@ -304,12 +315,29 @@ def _sext16(v: int) -> int:
     return v - 0x10000 if v & 0x8000 else v
 
 
+def gpr_written(w: int) -> tuple[int, ...] | range:
+    """General-purpose registers the instruction word `w` writes (its rD and/or rA field, see GPR_OUT_D above)."""
+    op, rd, ra = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+    if op == 46:                                  # lmw: rD to r31
+        return range(rd, 32)
+    if op == 31:
+        xo = (w >> 1) & 0x3FF
+        if xo in X31_STRING_LOADS:                # the count wraps past r31: every register, to stay on the safe side
+            return range(32)
+        d, a = xo in X31_OUT_D, xo in X31_OUT_A
+    elif op == 4:
+        d, a = False, ((w >> 1) & 0x3F) in X4_OUT_A
+    else:
+        d, a = op in GPR_OUT_D, op in GPR_OUT_A
+    return tuple(r for r, written in ((rd, d), (ra, a)) if written)
+
+
 def references(lay: Layout, address: int, size: int) -> list[Ref]:
     """References of the code [address, address + size) to global addresses: d(r13), d(r2), and absolute addresses
     built by `lis rX, hi` then a D-form instruction on rX (addi, load, store, with update forms followed). The scan is
-    linear (branches are not followed): a register set by lis stays known until a D-form instruction overwrites it
-    or another lis does; any other instruction writing it is not seen [hypothesis: enough for the compiler's
-    lis/addi and lis/lwz pairs, which are adjacent or close]."""
+    linear (branches are not followed): a register set by lis stays known until an instruction writes it
+    (gpr_written: add, mulli, a load... issue #73) or another lis does [hypothesis: enough for the compiler's
+    lis/addi and lis/lwz pairs, which are adjacent or close; a base reached through a branch is not seen]."""
     words = _words(lay.text, address, size)
     if words is None:
         raise SystemExit(f"{address:08X}+0x{size:X}: outside the code sections")
@@ -323,8 +351,10 @@ def references(lay: Layout, address: int, size: int) -> list[Ref]:
             group[rd] = 4 * i
             continue
         if op not in DFORM:
+            for r in gpr_written(w):
+                hi.pop(r, None)
             continue
-        mnem = MNEMONIC[op]
+        mnem, updated = MNEMONIC[op], None
         if ra in (2, 13):
             base = lay.r13 if ra == 13 else lay.r2
             if base is not None:
@@ -335,12 +365,11 @@ def references(lay: Layout, address: int, size: int) -> list[Ref]:
             target = (hi[ra] + _sext16(imm)) & 0xFFFFFFFF
             out.append(Ref(4 * i, target, "abs", f"lis+{mnem} {target:08X}", group[ra], ACCESS_SIZE.get(op, 0)))
             if op in UPDATE_FORMS:
-                hi[ra] = target  # the base register now holds the effective address
-        if op in LOADS_TO_GPR:
-            hi.pop(rd, None)
-            if op == 46:
-                for r in range(rd, 32):
-                    hi.pop(r, None)
+                updated = target  # the base register now holds the effective address
+        for r in gpr_written(w):
+            hi.pop(r, None)
+        if updated is not None:
+            hi[ra] = updated
     return out
 
 
