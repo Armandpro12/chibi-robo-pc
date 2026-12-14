@@ -145,6 +145,16 @@ bool gcrt_guest_call_prepared(GcrtCpu* g, u32 function);
 bool gcrt_guest_call_interruptible(GcrtCpu* g, u32 function);
 /* Interruptible calls among the nested calls in progress on the current host stack. */
 int gcrt_guest_call_interruptible_depth(void);
+/* Decompilation oracle: like gcrt_guest_call_prepared (MSR[EE] = 0 during the callee's own code, MSR[EE], SRR0 and
+ * SRR1 restored afterwards), but the level may be parked with its thread on a guest fiber when a thread switch falls
+ * due in an interruptible call made above it: the compared original, whose callees the oracle runs as production runs
+ * those of the decompiled version (runtime/core/decomp/gc_oracle.cpp, call_hook). A switch due in its own code (the
+ * innermost level) stays refused. Returns true if the function returned. */
+bool gcrt_guest_call_masked_parkable(GcrtCpu* g, u32 function);
+/* Guest fibers: nested levels on the current host stack that may be parked with their thread (interruptible calls and
+ * parkable masked calls), 0 when the innermost level is not an interruptible call. A thread can be parked when it
+ * equals gcrt_guest_call_depth(). */
+int gcrt_guest_call_parkable_depth(void);
 /* Guest fibers: the current host stack was parked while `blocks` blocks ran elsewhere; its nested block budgets move
  * forward by as much. */
 void gcrt_guest_call_shift_budget(u64 blocks);

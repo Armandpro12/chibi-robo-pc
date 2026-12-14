@@ -514,10 +514,13 @@ void store_guest_word(u32 address, u32 value) {
 } // namespace
 
 // Guest fibers (hle/gcrt_guest_fibers.h): the chain of path walks and the open guest frames belong to the host stack
-// (the C++ frames of the decompiled functions in progress), so each parked thread keeps its own.
+// (the C++ frames of the decompiled functions in progress), so each parked thread keeps its own; so does the entry
+// declined for the nested run of an original in progress on this stack (bypass_address: the oracle, the
+// cross-check), which another thread's entries must not see.
 void register_host_stack_state() noexcept {
     gcrt_guest_fiber_local(&current_path, sizeof(current_path));
     gcrt_guest_fiber_local(&s_open_frame, sizeof(s_open_frame));
+    gcrt_guest_fiber_local(&bypass_address, sizeof(bypass_address));
 }
 
 } // namespace detail
@@ -630,11 +633,21 @@ u32 address_of_function(void (*direct)()) noexcept {
 }
 
 namespace {
-// Nested run of the guest function at `address` for decompiled code. interruptible: the callee runs as plain guest
-// code (events delivered at its block boundaries with the caller's MSR[EE], the MSR[EE] it leaves kept): a call of
-// decompiled code into recompiled code (issue #65, option B). Otherwise MSR[EE] = 0 during the call and restored
-// afterwards: the oracle's run of an original under comparison, the cross-check's second run of an original.
-bool nested_guest_run(GcrtCpu* g, u32 address, bool interruptible) noexcept {
+// How a nested run of guest code for decompiled code runs (nested_guest_run).
+enum class nested_kind {
+    // The callee runs as plain guest code (events delivered at its block boundaries with the caller's MSR[EE], the
+    // MSR[EE] it leaves kept): a call of decompiled code into recompiled code (issue #65, option B).
+    interruptible,
+    // MSR[EE] = 0 during the call and restored afterwards: the cross-check's second run of an original.
+    masked,
+    // Masked, but the level may be parked with its thread when a switch falls due in an interruptible call above it
+    // (gcrt_guest_call_masked_parkable): the oracle's run of an original under comparison, whose callees run
+    // interruptible (gc_oracle.cpp call_hook).
+    masked_parkable,
+};
+
+// Nested run of the guest function at `address` for decompiled code (nested_kind above).
+bool nested_guest_run(GcrtCpu* g, u32 address, nested_kind kind) noexcept {
     // Cycles of the generated block that reached the gateway (DolRecomp: `downcount -= n` at the start of each block,
     // the chassis charges -downcount when the block returns; charge_pending_at_entry left 0 or the real pending). The nested run sets downcount for each of
     // its own blocks and charges them. The outer block's pending cycles are charged before the nested run (issue #68:
@@ -655,8 +668,9 @@ bool nested_guest_run(GcrtCpu* g, u32 address, bool interruptible) noexcept {
     // decompiled functions on the C++ stack here, whose prefixes are charged already.
     path_walk* const outer_walk = current_path;
     current_path = nullptr;
-    const bool returned =
-        interruptible ? gcrt_guest_call_interruptible(g, address) : gcrt_guest_call_prepared(g, address);
+    const bool returned = kind == nested_kind::interruptible ? gcrt_guest_call_interruptible(g, address)
+                          : kind == nested_kind::masked_parkable ? gcrt_guest_call_masked_parkable(g, address)
+                                                                  : gcrt_guest_call_prepared(g, address);
     current_path = outer_walk;
     g->state.downcount = outer_downcount;
     if (!returned)
@@ -670,7 +684,7 @@ bool run_guest(GcrtCpu* g, u32 address) noexcept {
 #if defined(GC_DECOMP_ORACLE)
     guest_calls++; // the oracle tells its own runs of the original from guest calls made by decompiled code
 #endif
-    return nested_guest_run(g, address, true);
+    return nested_guest_run(g, address, nested_kind::interruptible);
 }
 
 bool run_guest_call(GcrtCpu* g, u32 address) noexcept {
@@ -678,11 +692,11 @@ bool run_guest_call(GcrtCpu* g, u32 address) noexcept {
     return run_guest(g, address);
 }
 
-bool run_guest_masked(GcrtCpu* g, u32 address) noexcept {
+bool run_guest_masked(GcrtCpu* g, u32 address, bool parkable) noexcept {
 #if defined(GC_DECOMP_ORACLE)
     guest_calls++;
 #endif
-    return nested_guest_run(g, address, false);
+    return nested_guest_run(g, address, parkable ? nested_kind::masked_parkable : nested_kind::masked);
 }
 
 void stop_after_no_return(u32 address) noexcept {

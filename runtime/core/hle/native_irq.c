@@ -186,6 +186,10 @@ bool g_gcrt_nested_trace_on;
 static FILE* s_nested_trace;
 static GcrtCpu* s_nested_trace_cpu;
 static int s_interruptible_depth; /* calls of decompiled code into guest code in progress (see below) */
+/* Guest fibers: nested levels that may be parked with their thread (the interruptible calls and the parkable masked
+ * calls, gcrt_guest_call_masked_parkable), and whether the innermost level is an interruptible call. */
+static int s_parkable_depth;
+static bool s_innermost_interruptible;
 #define NESTED_TRACE_STACK 16
 static u32 s_nt_stack[NESTED_TRACE_STACK]; /* functions of the nested calls in progress, outermost first */
 /* Outermost interruptible call in progress: events delivered, refusals, refusals that would have switched; ticks and
@@ -379,6 +383,8 @@ void gcrt_guest_call_shift_budget(u64 blocks) {
 
 int gcrt_guest_call_interruptible_depth(void) { return s_interruptible_depth; }
 
+int gcrt_guest_call_parkable_depth(void) { return s_innermost_interruptible ? s_parkable_depth : 0; }
+
 /* Runs a nested call until it returns or stops. Default (no limit, or the outermost call started with EE = 0, e.g. a
  * handler's callback): one run of the chassis with the block budget, as before the limit existed. With the limit:
  * slices of HELD_IRQ_SLICE_BLOCKS blocks (a run of the chassis resumes at the pc where the previous one stopped, on a
@@ -512,8 +518,9 @@ bool gcrt_guest_call(GcrtCpu* g, u32 function, const u32* args, unsigned count, 
     return state.returned;
 }
 
-/* Common part of gcrt_guest_call_prepared and gcrt_guest_call_interruptible (gcrt_native.h). */
-static bool prepared_call(GcrtCpu* g, u32 function, bool interruptible) {
+/* Common part of gcrt_guest_call_prepared, gcrt_guest_call_interruptible and gcrt_guest_call_masked_parkable
+ * (gcrt_native.h). parkable: the level may be parked with its thread (always for an interruptible one). */
+static bool prepared_call(GcrtCpu* g, u32 function, bool interruptible, bool parkable) {
     CPUState* c = &g->state;
     const u32 pc = c->pc, lr = c->lr, msr = c->msr, srr0 = c->srr0, srr1 = c->srr1;
     const GcrtStopReason outer_stop = g->stop;
@@ -528,6 +535,9 @@ static bool prepared_call(GcrtCpu* g, u32 function, bool interruptible) {
         s_outer_ee = (msr & MSR_EE) != 0;
     s_guest_call_depth++;
     s_interruptible_depth += interruptible ? 1 : 0;
+    s_parkable_depth += parkable ? 1 : 0;
+    const bool outer_innermost = s_innermost_interruptible;
+    s_innermost_interruptible = interruptible;
     GCRT_TIMELINE("nested begin %08X depth %d ee %d%s", function, s_guest_call_depth, (msr & MSR_EE) ? 1 : 0,
                   interruptible ? " interruptible" : "");
     if (g_gcrt_nested_trace_on)
@@ -536,6 +546,8 @@ static bool prepared_call(GcrtCpu* g, u32 function, bool interruptible) {
     GCRT_TIMELINE("nested end %08X depth %d", function, s_guest_call_depth);
     if (g_gcrt_nested_trace_on)
         nested_trace_end(g, function, interruptible);
+    s_innermost_interruptible = outer_innermost;
+    s_parkable_depth -= parkable ? 1 : 0;
     s_interruptible_depth -= interruptible ? 1 : 0;
     s_guest_call_depth--;
     c->pc = pc;
@@ -565,11 +577,15 @@ bool gcrt_guest_call_prepared(GcrtCpu* g, u32 function) {
      * propagated), but the caller has set the argument registers and reads the results itself: only PC, LR, MSR[EE],
      * SRR0/1 are restored; integer, floating-point and condition registers keep what the callee left (the caller of a
      * function may not rely on the volatile ones; the callee preserves the others, as the PowerPC EABI requires). */
-    return prepared_call(g, function, false);
+    return prepared_call(g, function, false, false);
 }
 
 bool gcrt_guest_call_interruptible(GcrtCpu* g, u32 function) {
-    return prepared_call(g, function, true);
+    return prepared_call(g, function, true, true);
+}
+
+bool gcrt_guest_call_masked_parkable(GcrtCpu* g, u32 function) {
+    return prepared_call(g, function, false, true);
 }
 
 bool gcrt_guest_call_exception_context(GcrtCpu* g, u32 context, u32 function, const u32* args, unsigned count) {
@@ -816,6 +832,8 @@ void gcrt_nirq_init(GcrtCpu* g) {
     GCRT_FIBER_LOCAL(s_sched_held);
     GCRT_FIBER_LOCAL(s_guest_call_depth);
     GCRT_FIBER_LOCAL(s_interruptible_depth);
+    GCRT_FIBER_LOCAL(s_parkable_depth);
+    GCRT_FIBER_LOCAL(s_innermost_interruptible);
     GCRT_FIBER_LOCAL(s_outer_ee);
     GCRT_FIBER_LOCAL(s_switch_deferred);
     GCRT_FIBER_LOCAL(s_deferred_thread);

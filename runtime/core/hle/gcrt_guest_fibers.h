@@ -3,7 +3,8 @@
  * The guest code runs on "runner" fibers, never on the host's own stack: gcrt_cpu_run called by the host (top level)
  * switches to a runner, which runs the chassis loop and switches back with the stop reason. When the native OS
  * switches threads while the outgoing thread is inside calls of decompiled code into guest code
- * (gcrt_guest_call_interruptible, all nested levels interruptible), that thread keeps its runner, with the host
+ * (gcrt_guest_call_interruptible, every nested level interruptible or a parkable masked call of the decompilation
+ * oracle under an interruptible one, gcrt_guest_call_masked_parkable), that thread keeps its runner, with the host
  * frames of the calls ("parked"), and another runner continues the chassis loop for the incoming thread. When a parked
  * thread is selected again, its runner is resumed where it stopped. A switch without host frames on either side keeps
  * the plain path (no fiber switch). No guest cycle is charged for a fiber switch.
@@ -33,8 +34,9 @@ bool gcrt_guest_fibers_enabled(void);
 /* Registers `size` bytes at `address` as state of the current host stack (see above). Zero is the value of a runner
  * that starts. Idempotent for the same address. */
 void gcrt_guest_fiber_local(void* address, size_t size);
-/* Native OS: a thread switch falls due during a nested call. True if the outgoing thread can be parked (every nested
- * level is an interruptible call, no other host run in progress, a spare runner exists). */
+/* Native OS: a thread switch falls due during a nested call. True if the outgoing thread can be parked (the innermost
+ * nested level is an interruptible call and every level may be parked, gcrt_guest_call_parkable_depth; no other host
+ * run in progress; a spare runner exists). */
 bool gcrt_guest_fibers_can_park(GcrtCpu* g);
 /* Native OS: the current thread changed from `prev` to `next` (0: idle), the processor state is already `next`'s.
  * Parks the running runner if `prev` has host frames on it, resumes `next`'s runner if it has one. Returns when the

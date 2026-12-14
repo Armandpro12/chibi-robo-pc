@@ -206,8 +206,9 @@ bool gcrt_guest_fibers_can_park(GcrtCpu* g) {
     if (!s_gf.active)
         return false;
     const int depth = gcrt_guest_call_depth();
-    if (depth <= 0 || depth != gcrt_guest_call_interruptible_depth())
-        return false; /* a nested level is not an interruptible call (a native's callback): the refusal stays */
+    if (depth <= 0 || depth != gcrt_guest_call_parkable_depth())
+        return false; /* a nested level cannot be parked (a native's callback), or the switch falls due in a masked
+                       * level's own code: the refusal stays */
     if (gcrt_hle_call_guest_active())
         return false; /* a run of gcrt_hle_call_guest is also on this stack, outside the depth count */
     return spare_runner(s_gf.active) != NULL;
