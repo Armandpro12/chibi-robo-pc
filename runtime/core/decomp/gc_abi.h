@@ -467,8 +467,10 @@ bool run_guest(GcrtCpu* g, u32 address) noexcept;
 // pending cycles and the prefix of every decompiled function on the C++ stack (see "Calls into guest code").
 bool run_guest_call(GcrtCpu* g, u32 address) noexcept;
 // Same with MSR[EE] = 0 during the call (gcrt_guest_call_prepared): the oracle's run of an original under comparison
-// and the cross-check's second run of an original, whose stores must be F's alone.
-bool run_guest_masked(GcrtCpu* g, u32 address) noexcept;
+// and the cross-check's second run of an original, whose stores must be F's alone. parkable (the oracle's run, whose
+// callees run interruptible): the thread may be parked on its guest fiber when a switch falls due in such a callee
+// (gcrt_guest_call_masked_parkable); never in the original's own code.
+bool run_guest_masked(GcrtCpu* g, u32 address, bool parkable = false) noexcept;
 #if defined(GC_DECOMP_ORACLE)
 // Oracle builds: a call of decompiled code to the function at `address` (call_guest, call_address, call): run_guest,
 // except while the caller is being compared, where the oracle compares it with the original's call and replays it

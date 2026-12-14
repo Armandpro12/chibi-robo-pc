@@ -213,6 +213,9 @@ typedef struct GcrtCpu {
      * `native_timer_deadline`, whatever MSR[EE] is. */
     void (*native_timer_hook)(struct GcrtCpu* g);
     u64 native_timer_deadline;
+    /* Guest fibers (hle/guest_fibers.c): called by gcrt_cpu_run; returns true if it ran the loop itself (on a fiber,
+     * *reason set), false to run it here. NULL: always here. */
+    bool (*run_hook)(struct GcrtCpu* g, const GcrtRunLimits* limits, GcrtStopReason* reason);
 
     /* Recognized busy waits of the game (cpu/idle_skip.c): replaced by a host wait until the next
      * event; enabled by the platform with real-time pacing. */
@@ -297,8 +300,13 @@ void gcrt_cpu_idle_report(const GcrtCpu* g, FILE* out);
 /* --- Execution --- */
 /* Block function for `pc` (no alias), or NULL. */
 GcrtGuestFn gcrt_cpu_lookup(GcrtCpu* g, u32 pc, const GcrtModule** module_out);
-/* Chassis loop: runs from state.pc until a stop condition. */
+/* Chassis loop: runs from state.pc until a stop condition. With a run_hook (guest fibers), the hook may run the loop
+ * on another host stack and return its result. */
 GcrtStopReason gcrt_cpu_run(GcrtCpu* g, const GcrtRunLimits* limits);
+/* The chassis loop itself, on the calling host stack, without the run_hook. keep_stop: a stop already requested
+ * (g->stop) is kept instead of being cleared, and returned at once (a run that continues another one on a new host
+ * stack, hle/guest_fibers.c). */
+GcrtStopReason gcrt_cpu_run_here(GcrtCpu* g, const GcrtRunLimits* limits, bool keep_stop);
 void gcrt_cpu_request_stop(GcrtCpu* g);
 
 /* --- Diagnostics --- */

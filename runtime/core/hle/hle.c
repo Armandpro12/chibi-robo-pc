@@ -1,6 +1,7 @@
 /* Generic HLE: dispatcher of the replacements, scan by signature, "magic" returns.
  * See gcrt_hle.h and notes/hle.md. */
 #include "hle/gcrt_hle.h"
+#include "hle/gcrt_guest_fibers.h"
 
 #include "boot/gcrt_boot.h"
 #include "platform/gcrt_fatal.h"
@@ -248,7 +249,10 @@ bool gcrt_hle_calls_at(u32 address, u64* calls, u64* hook_calls) {
     return r != NULL;
 }
 
+static void register_fiber_locals(void);
+
 void gcrt_hle_init(GcrtCpu* g, bool trace) {
+    register_fiber_locals();
     memset(s_repl, 0, sizeof(s_repl));
     memset(s_returns, 0, sizeof(s_returns));
     s_repl_count = 0;
@@ -920,6 +924,15 @@ static void call_returned(GcrtCpu* g, u32 original_return, void* data) {
         s_call->result = g->state.gpr[3];
     }
     gcrt_cpu_request_stop(g);
+}
+
+bool gcrt_hle_call_guest_active(void) { return s_call != NULL; }
+
+/* State of the current host stack (guest fibers, gcrt_guest_fibers.h): the dispatch in progress and the host run of
+ * gcrt_hle_call_guest in progress. */
+static void register_fiber_locals(void) {
+    gcrt_guest_fiber_local(&s_from_hook, sizeof(s_from_hook));
+    gcrt_guest_fiber_local(&s_call, sizeof(s_call));
 }
 
 bool gcrt_hle_call_guest(GcrtCpu* g, u32 function, const u32* args, unsigned arg_count, u64 max_blocks, u32* result) {

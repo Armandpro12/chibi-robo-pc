@@ -1,0 +1,11 @@
+# Synthetic cases of the decompilation oracle for hsd_mobj_alloc (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data).
+# hsdNew returns null: the assertion block; its call to __assert ([decomp.no_return]) ends the case on both sides.
+# In a synthetic case the callees do not run: one `call` line each (hsdNew, then __assert).
+# Not written: the branch taken when no default class is set (the class read from a global, which a synthetic case
+# cannot set: only its scratch area is written).
+
+case hsd_mobj_alloc no_object
+call r3 = 0
+call
+end

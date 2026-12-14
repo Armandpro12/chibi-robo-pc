@@ -34,6 +34,18 @@
 // their original): a transfer out of the function the build did not hook, a store the journal does not see (dcbz,
 // dcbz_l), a thread switch refused during the nested run of the original.
 //
+// Guest fibers (hle/gcrt_guest_fibers.h; mission F-D1, notes/decomp.md "Oracle et fibres"). The original's own blocks
+// run masked (MSR[EE] = 0: a switch due there stays refused), its callees interruptible (see "Calls"): a thread switch
+// due in a callee PARKS the thread with the comparison in progress on its host stack (run_guest_masked parkable), and
+// other threads run before the callee returns. Their stores land in the same write journal as the callee's (one
+// journal, no thread attribution) and at points the decompiled version cannot reproduce: "same effects" is then not
+// defined. Such a real call ("parked_in_original") is counted apart, as fpu_reclaimed_in_original: the game goes on with
+// the original's results (nothing undone), the decompiled version does not run, no case, block or cost is recorded
+// from it (cost_unmeasured), and it counts in not_compared too (tools/decomp_oracle.py takes it out: neither a
+// difference nor a compared call nor a missing one). While a comparison is parked, the other threads run in the state
+// of a recorded callee (s_call_active): every decompiled function they enter runs as its original, nothing else is
+// compared; the switches they refuse are not the compared function's (call_hook).
+//
 // Write journal: another part of the runtime may have attached its own journal (hle/native_os.c, idle detection of a
 // looping OSYieldThread). The oracle's journal goes on calling it, so that it sees the original's stores as in a
 // normal build; when that journal detaches or replaces itself during a run (the idle detection does so on its first
@@ -91,6 +103,7 @@ extern "C" {
 #include "cpu/gcrt_cpu.h"
 #include "hle/gcrt_hle.h"
 }
+#include "hle/gcrt_guest_fibers.h"
 #include "hle/gcrt_native.h"
 
 #include <algorithm>
@@ -215,6 +228,9 @@ struct function_state {
     // argument or result instead (gc_abi.h claim_fpu_if_off): the scratch words of the context differ by design. Only
     // that call is left out (counted in not_compared too); the function stays comparable.
     u64 fpu_reclaimed_in_original = 0;
+    // Real calls not compared because the thread was parked during a callee of the original (guest fibers, see the
+    // top): other threads ran and stored before the original returned. Counted in not_compared too.
+    u64 parked_in_original = 0;
     std::vector<u8> call_blocks, call_dead;       // blocks run by the current call of the original
     std::unordered_set<u64> paths;                 // distinct sets of blocks run (not edges, not paths)
     std::set<std::pair<u64, u64>> results;         // distinct results of the original
@@ -709,6 +725,7 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
         const u64 external = s_external_writes;
         check_history(g, f, s_ring_checked, g->ring_pos);
         const u64 refused = gcrt_native_os_refused_nested();
+        const u64 parks = gcrt_guest_fibers_parks();
         // Cycles of the callee (taken out of F's cost: production charges them where the callee runs). The block of
         // F that holds the call keeps its own downcount (see run_guest, gc_abi.cpp): without that, its cycles before
         // the call would be lost and the callee's last block charged twice, once by the nested run and once when F's
@@ -732,7 +749,10 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
         c->msr &= ~k_msr_ee; // F's own blocks go on with MSR[EE] = 0
         s_callee_cycles += g->cycles - cycles_before;
         c->downcount = outer_downcount;
-        f.refused_switches += gcrt_native_os_refused_nested() - refused;
+        // Refusals while the thread was parked are the other threads' (their own nested calls), not this run's; the
+        // parked call is not compared anyway (compare_call).
+        if (gcrt_guest_fibers_parks() == parks)
+            f.refused_switches += gcrt_native_os_refused_nested() - refused;
         s_ring_checked = g->ring_pos;
         s_external_writes = external; // the callee's stores outside RAM are not F's: they stay done
         s_call_active = false;
@@ -918,7 +938,7 @@ void report_at_exit() {
                      "ORACLE %-32s %s %08X calls=%llu compared=%llu mismatches=%llu cases=%zu bad_cases=%zu "
                      "stored=%llu not_compared=%llu leaf=%s blocks=%llu/%zu results=%zu synthetic=%llu/%zu "
                      "synthetic_mismatches=%llu synthetic_no_return=%llu journal_reattached=%llu restore_errors=%llu "
-                     "fpu_declined=%llu "
+                     "fpu_declined=%llu fpu_reclaimed_in_original=%llu parked_in_original=%llu "
                      "fmadds_dolphin_divergent=%llu%s%s\n",
                      f.name, s_version, static_cast<unsigned>(f.address), static_cast<unsigned long long>(f.calls),
                      static_cast<unsigned long long>(f.compared), static_cast<unsigned long long>(f.mismatches),
@@ -930,6 +950,8 @@ void report_at_exit() {
                      static_cast<unsigned long long>(f.journal_reattached),
                      static_cast<unsigned long long>(f.restore_errors),
                      static_cast<unsigned long long>(f.fpu_declined),
+                     static_cast<unsigned long long>(f.fpu_reclaimed_in_original),
+                     static_cast<unsigned long long>(f.parked_in_original),
                      static_cast<unsigned long long>(f.fmadds_dolphin_divergent), f.leaf_reason[0] ? " reason=" : "",
                      f.leaf_reason);
         if (f.cost_calls || f.cost_unmeasured || f.cost_nested_calls)
@@ -969,7 +991,7 @@ void report_at_exit() {
                      "\"restore_errors\":%llu,"
                      "\"fpu_declined\":%llu,\"fmadds_dolphin_divergent\":%llu,\"paths\":%zu,"
                      "\"recorded_calls\":%llu,\"max_calls\":%llu,\"refused_switches\":%llu,\"fpu_reclaimed_in_original\":%llu,"
-                     "\"cost_calls\":%llu,\"cost_cycles\":%llu,\"cost_min\":%llu,\"cost_max\":%llu,"
+                     "\"parked_in_original\":%llu,\"cost_calls\":%llu,\"cost_cycles\":%llu,\"cost_min\":%llu,\"cost_max\":%llu,"
                      "\"cost_exclusive\":true,\"cost_callee_cycles\":%llu,\"cost_unmeasured\":%llu,"
                      "\"cost_nested_calls\":%llu,\"cost_nested_cycles\":%llu,\"path_checked\":%llu,"
                      "\"path_mismatches\":%llu,\"synthetic_path_checked\":%llu,\"synthetic_path_mismatches\":%llu,"
@@ -989,6 +1011,7 @@ void report_at_exit() {
                      static_cast<unsigned long long>(f.recorded_calls), static_cast<unsigned long long>(f.max_calls),
                      static_cast<unsigned long long>(f.refused_switches),
                      static_cast<unsigned long long>(f.fpu_reclaimed_in_original),
+                     static_cast<unsigned long long>(f.parked_in_original),
                      static_cast<unsigned long long>(f.cost_calls), static_cast<unsigned long long>(f.cost_cycles),
                      static_cast<unsigned long long>(f.cost_calls ? f.cost_min : 0),
                      static_cast<unsigned long long>(f.cost_max),
@@ -1289,7 +1312,9 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     s_in_original = true;
     bypass_address = f.address;
     s_original_ee = (r0.msr & k_msr_ee) != 0;
-    const bool returned = run_guest_masked(g, f.address);
+    const u64 parks_before = gcrt_guest_fibers_parks();
+    const bool returned = run_guest_masked(g, f.address, true);
+    const bool parked = gcrt_guest_fibers_parks() != parks_before;
     if (returned)
         c->msr = (c->msr & ~k_msr_ee) | (s_original_ee ? k_msr_ee : 0u); // the EE F's callees left (R1)
     bypass_address = 0;
@@ -1318,6 +1343,15 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
         if (synthetic)
             undo_original();
         return not_compared();
+    }
+    if (parked) {
+        // Other threads ran during a callee (see "Guest fibers" at the top): counted apart. A synthetic case simulates
+        // its callees and cannot be parked; if it were, everything is undone as for any case not compared.
+        if (synthetic)
+            undo_original();
+        else
+            f.parked_in_original++;
+        return not_compared(); // real call: registers and memory are the original's (and the other threads')
     }
     if (s_external_writes) {
         // A store to a hardware register cannot be undone, and the decompiled version cannot be compared on it.
@@ -1742,11 +1776,14 @@ bool oracle_entry(GcrtCpu* g, u32 address, void (*invoke)(const registers&), con
             const u32 outer_bypass = bypass_address;
             bypass_address = address;
             const u64 cycles_before = g->cycles;
+            const u64 parks_before = gcrt_guest_fibers_parks();
             run_guest(g, address);
             bypass_address = outer_bypass;
             // A real game call of this function too (its caller is compared): its cost, kept apart, is exclusive
-            // only for a function without call sites (its own calls are not recorded here).
-            if (function_state* nested = find_function(address); nested && nested->call_sites.empty()) {
+            // only for a function without call sites (its own calls are not recorded here), and only if no thread was
+            // parked meanwhile (the cycles would include other threads').
+            if (function_state* nested = find_function(address);
+                nested && nested->call_sites.empty() && gcrt_guest_fibers_parks() == parks_before) {
                 nested->cost_nested_calls++;
                 nested->cost_nested_cycles += g->cycles - cycles_before;
             }
@@ -1790,10 +1827,12 @@ bool oracle_entry(GcrtCpu* g, u32 address, void (*invoke)(const registers&), con
     // original's recorded calls (call_hook, s_callee_cycles). A run that recorded nothing (not compared) is exclusive
     // only for a function without call sites; otherwise it is counted as unmeasured.
     const u64 cycles_before = g->cycles;
+    const u64 parks_before = gcrt_guest_fibers_parks();
     s_callee_cycles = 0;
     s_cost_start = cycles_before;
     auto note_cost = [&](bool calls_recorded) {
-        if (!calls_recorded && !f->call_sites.empty()) {
+        // A thread parked during the call (guest fibers): its cycles include other threads'.
+        if ((!calls_recorded && !f->call_sites.empty()) || gcrt_guest_fibers_parks() != parks_before) {
             f->cost_unmeasured++;
             return;
         }

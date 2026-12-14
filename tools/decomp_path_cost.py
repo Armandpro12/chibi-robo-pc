@@ -370,20 +370,33 @@ class GeneratedCode:
         return [f for _, f in based[:2]] + [f for f in self.files if f not in {g for _, g in based[:2]}]
 
     def charges(self, address: int, size: int) -> dict[int, int]:
+        """A function DolRecomp cut between chunk files (its code goes on in the next file) takes each instruction's
+        charge from the file that holds it: the charges the recompiled code actually runs."""
         wanted = set(range(address, address + size, 4))
-        for f in self._candidates(address):
-            charges, seen, outlined = self._parse(f)
-            if address not in seen:
-                continue
-            missing = wanted - seen
-            if missing:
-                raise ValueError(f"{address:08X}: instructions {min(missing):08X}... not in {f.name}")
-            loops = sorted(a for a in outlined if a in wanted)
-            if loops:
-                raise ValueError(f"{address:08X}: DolRecomp outlined a loop at {loops[0]:08X} (loop_ functions are not "
-                                 f"read by this tool)")
-            return {a: c for a, c in charges.items() if a in wanted}
-        raise ValueError(f"{address:08X}: not found in the generated code")
+        out: dict[int, int] = {}
+        missing = wanted
+        start = None
+        while missing:
+            first = address if start is None else min(missing)
+            for f in self._candidates(first):
+                charges, seen, outlined = self._parse(f)
+                if first not in seen:
+                    continue
+                part = missing & seen
+                loops = sorted(a for a in outlined if a in part)
+                if loops:
+                    raise ValueError(f"{address:08X}: DolRecomp outlined a loop at {loops[0]:08X} (loop_ functions are "
+                                     f"not read by this tool)")
+                out.update({a: c for a, c in charges.items() if a in part})
+                missing = missing - part
+                start = start or f
+                break
+            else:
+                if start is None:
+                    raise ValueError(f"{address:08X}: not found in the generated code")
+                raise ValueError(f"{address:08X}: instructions {first:08X}... not in {start.name} nor in another "
+                                 f"generated file")
+        return out
 
 
 def graphs_for(recomp_dir: Path, words: dict[int, list[int]],

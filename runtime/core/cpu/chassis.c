@@ -270,9 +270,19 @@ static void profile_window(GcrtCpu* g, u64 now) {
 }
 
 GcrtStopReason gcrt_cpu_run(GcrtCpu* g, const GcrtRunLimits* limits) {
+    GcrtStopReason reason;
+    if (g->run_hook && g->run_hook(g, limits, &reason))
+        return reason;
+    return gcrt_cpu_run_here(g, limits, false);
+}
+
+GcrtStopReason gcrt_cpu_run_here(GcrtCpu* g, const GcrtRunLimits* limits, bool keep_stop) {
     CPUState* cpu = &g->state;
     const double start = now_seconds();
-    g->stop = GCRT_STOP_NONE;
+    if (!keep_stop)
+        g->stop = GCRT_STOP_NONE;
+    else if (g->stop != GCRT_STOP_NONE)
+        return g->stop;
 
     const bool profile = g->profile;
     if (profile && !g->prof_samples) {

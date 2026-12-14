@@ -36,6 +36,8 @@ target_sources(gcrt PRIVATE
   # Milestone 10: native replacements (installation, native interrupts, DVD, PAD).
   "${CMAKE_CURRENT_LIST_DIR}/native.c"
   "${CMAKE_CURRENT_LIST_DIR}/native_irq.c"
+  # Guest fibers: one host stack per guest thread parked during a call of decompiled code into guest code.
+  "${CMAKE_CURRENT_LIST_DIR}/guest_fibers.c"
   "${CMAKE_CURRENT_LIST_DIR}/native_dvd.c"
   "${CMAKE_CURRENT_LIST_DIR}/native_pad.c"
   "${CMAKE_CURRENT_LIST_DIR}/native_ar.c"

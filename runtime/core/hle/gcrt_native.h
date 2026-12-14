@@ -137,17 +137,34 @@ bool gcrt_guest_call_prepared(GcrtCpu* g, u32 function);
 /* Call of decompiled code into guest code (runtime/core/decomp/gc_abi.cpp run_guest): like
  * gcrt_guest_call_prepared, but the callee runs with the caller's MSR[EE] and the chassis delivers the due events at
  * its block boundaries, as for any guest code; MSR[EE], SRR0 and SRR1 keep what the callee (and the interrupts
- * delivered during it) left, as after a plain call. A thread switch that falls due during the call cannot be made
- * (the host stack holds the decompiled caller): it is counted, and the run stops with GCRT_STOP_DEFERRED_SWITCH when
- * the outermost nested call returns. Returns true if the function returned. */
+ * delivered during it) left, as after a plain call. A thread switch that falls due during the call is made: the
+ * thread is parked on its own host stack with the decompiled caller's frames and resumed there when it is selected
+ * again (hle/gcrt_guest_fibers.h). Without fibers (no backend, GCRT_GUEST_FIBERS=0), or when a non-interruptible
+ * nested level is also running, it cannot be made: it is counted, and the run stops with GCRT_STOP_DEFERRED_SWITCH
+ * when the outermost nested call returns. Returns true if the function returned. */
 bool gcrt_guest_call_interruptible(GcrtCpu* g, u32 function);
+/* Interruptible calls among the nested calls in progress on the current host stack. */
+int gcrt_guest_call_interruptible_depth(void);
+/* Decompilation oracle: like gcrt_guest_call_prepared (MSR[EE] = 0 during the callee's own code, MSR[EE], SRR0 and
+ * SRR1 restored afterwards), but the level may be parked with its thread on a guest fiber when a thread switch falls
+ * due in an interruptible call made above it: the compared original, whose callees the oracle runs as production runs
+ * those of the decompiled version (runtime/core/decomp/gc_oracle.cpp, call_hook). A switch due in its own code (the
+ * innermost level) stays refused. Returns true if the function returned. */
+bool gcrt_guest_call_masked_parkable(GcrtCpu* g, u32 function);
+/* Guest fibers: nested levels on the current host stack that may be parked with their thread (interruptible calls and
+ * parkable masked calls), 0 when the innermost level is not an interruptible call. A thread can be parked when it
+ * equals gcrt_guest_call_depth(). */
+int gcrt_guest_call_parkable_depth(void);
+/* Guest fibers: the current host stack was parked while `blocks` blocks ran elsewhere; its nested block budgets move
+ * forward by as much. */
+void gcrt_guest_call_shift_budget(u64 blocks);
 /* Native OS (native_os.c): a thread switch to `thread` was refused because a nested call runs. True if an
  * interruptible call (above) runs, the switch then counts as deferred. */
 bool gcrt_guest_call_note_refused_switch(u32 thread);
 /* Thread switches deferred so far (see gcrt_guest_call_interruptible; expected 0). */
 u64 gcrt_guest_call_deferred_switches(void);
-/* Depth of the nested calls in progress (0: normal execution of the game). No thread switch is allowed during a
- * nested call. */
+/* Depth of the nested calls in progress on the current host stack (0: normal execution of the game). No thread switch
+ * is allowed during a nested call, except a park on a guest fiber when every level is interruptible. */
 int gcrt_guest_call_depth(void);
 /* Opt-in limit on interrupts held by a nested call, in time base ticks (0, the default: no limit, a nested call runs
  * as one run of the chassis with its block budget). A nested call runs with MSR[EE] = 0, so a callee that waits for

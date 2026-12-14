@@ -63,12 +63,15 @@ Promotion rule (report). A row of the game's functions table is proposed `verifi
   * the oracle compared the function at least once, never saw a difference (real calls and synthetic cases), found
     it to be a leaf in every run that called it, could compare every synthetic case, and left at most
     --max-not-compared real calls uncompared (default 0: a call whose original did not return, for instance, is not
-    compared, and is not evidence). Three kinds of calls and cases are counted apart, not as uncompared: entries the
+    compared, and is not evidence). Four kinds of calls and cases are counted apart, not as uncompared: entries the
     gateway declined because MSR[FP] = 0 for a function whose original uses the FPU ("fpu_declined": the original
     ran, "FPU unavailable" exception included, runtime/core/decomp/gc_abi.h registration_uses_fpu); real calls whose
     original took "FPU unavailable" in its own code after a callee left MSR[FP] = 0 ("fpu_reclaimed_in_original",
     anomaly A24: the executable also counts them in not_compared, the report takes them out; a summary with more of
-    them than not_compared is a problem); neither kind ever counts as a compared call or case; and synthetic
+    them than not_compared is a problem); real calls during which the thread was parked on its guest fiber in a
+    callee of the original, other threads running and storing before it returned ("parked_in_original", guest
+    fibers, mission F-D1: same handling as fpu_reclaimed_in_original); neither kind ever counts as a compared call or
+    case; and synthetic
     cases of a DISABLED row the executable does not build (header synthetic_skipped_functions; skipping the cases of an
     enabled row or of a name that is not in the table is a problem). Also reported, never part of the verdict: the
     compared calls whose decompiled fmadds under NI = 1 Dolphin would flush to zero and DolRecomp does not
@@ -360,7 +363,7 @@ def new_aggregate(rec: dict) -> dict:
             "synthetic_not_compared": 0, "synthetic_no_return": 0, "blocks": None, "block_hits": {}, "dead_blocks": None,
             "dead_block_hits": {}, "results": set(), "results_count": 0, "path_count": 0, "synthetic_labels": set(),
             "journal_reattached": 0, "restore_errors": 0, "fpu_declined": 0, "fmadds_dolphin_divergent": 0,
-            "fpu_reclaimed_in_original": 0}
+            "fpu_reclaimed_in_original": 0, "parked_in_original": 0}
 
 
 def new_seen() -> dict[str, dict]:
@@ -482,18 +485,23 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                     for k in ("calls", "compared", "mismatches", "not_compared", "synthetic_compared",
                               "synthetic_mismatches", "synthetic_not_compared", "synthetic_no_return",
                               "journal_reattached", "fpu_declined",
-                              "fmadds_dolphin_divergent", "fpu_reclaimed_in_original"):
+                              "fmadds_dolphin_divergent", "fpu_reclaimed_in_original", "parked_in_original"):
                         a[k] += int(rec.get(k, 0))
                     # Real calls whose original took "FPU unavailable" in its own code (gc_oracle.cpp
                     # fpu_reclaimed_in_original, anomaly A24): the executable counts them in not_compared too. They are
                     # counted apart, like fpu_declined (decision of 2026-12-14): taken out of not_compared, never
                     # added to compared (no case, no block hit: compare_call returns before both).
+                    # Real calls parked in a callee of the original (gc_oracle.cpp parked_in_original, guest fibers,
+                    # mission F-D1): same handling (other threads stored during the call: "same effects" undefined).
                     reclaimed = int(rec.get("fpu_reclaimed_in_original", 0))
+                    parked = int(rec.get("parked_in_original", 0))
                     uncompared = int(rec.get("not_compared", 0))
-                    if reclaimed > uncompared:
-                        problems.append(f"{where}: {name}: fpu_reclaimed_in_original {reclaimed} > not_compared "
-                                        f"{uncompared} (the executable counts each reclaimed call in not_compared)")
-                    a["not_compared"] -= min(reclaimed, uncompared)
+                    if reclaimed + parked > uncompared:
+                        problems.append(f"{where}: {name}: fpu_reclaimed_in_original {reclaimed}"
+                                        + (f" + parked_in_original {parked}" if parked else "")
+                                        + f" > not_compared {uncompared} (the executable counts each of them in "
+                                          f"not_compared)")
+                    a["not_compared"] -= min(reclaimed + parked, uncompared)
                     if "fpu_declined" not in rec:
                         problems.append(f"{path.name}: {name}: summary without fpu_declined (oracle executable older "
                                         f"than the FPU decline of the gateway: rebuild and rerun)")
@@ -920,6 +928,9 @@ def cmd_report(args) -> int:
                     print(f"{'':44}FPU reclaimed in the original's own code (a callee left MSR[FP] = 0; counted "
                           f"apart like the declined ones, neither compared nor not compared): "
                           f"{a['fpu_reclaimed_in_original']}")
+                if a["parked_in_original"]:
+                    print(f"{'':44}parked in a callee of the original (guest fibers: other threads ran during the "
+                          f"call; counted apart, neither compared nor not compared): {a['parked_in_original']}")
                 print(f"{'':44}paths of the stored cases: {', '.join(sorted(a['paths'])) or '-'}")
                 if a.get("path_checked") or a.get("path_mismatches") or a.get("synthetic_path_checked"):
                     print(f"{'':44}cost by path: {a.get('path_checked', 0)} calls checked against the original's "
