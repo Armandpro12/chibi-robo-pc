@@ -962,6 +962,7 @@ static bool hle_create_thread(GcrtCpu* g, u32 address) {
 static bool end_thread(GcrtCpu* g, u32 t, u32 val, bool set_val, const Cont* cont) {
     gcrt_os_clear_context(g, t);
     cont_drop(t);
+    gcrt_guest_fibers_forget_thread(t); /* cancelled while parked: its host stack is never resumed */
     if (R16(g, t + TH_ATTR) & ATTR_DETACH) {
         q_remove(g, LOW_ACTIVE_QUEUE, t, TH_ACTIVE);
         W16(g, t + TH_STATE, ST_NULL);
