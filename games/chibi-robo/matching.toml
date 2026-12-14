@@ -123,3 +123,23 @@ externals = { alpha_one = [0x8065AE45, 0x80661CDD], hsdMObj = [0x80259550, 0x802
 # the long strings after hsdMObj (.data; tobj_toon_desc is an extern hole among them), the short strings (.sdata), the
 # float constants (.sdata2).
 sections = { ".data" = [0x802595A4, 0x802600C4], ".sdata" = [0x8065AE38, 0x80661CD0], ".sdata2" = [0x8065FA10, 0x80666B58] }
+
+[[unit]]
+name = "sysdolphin/baselib/aobj.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/aobj.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# [HSD_AObjInitAllocData, first function of lobj.c): the same 0x2878 bytes in both versions (notes/fonctions.md,
+# section aobj.c, reverse mission L5-R1).
+text = { GGTE01 = [0x801BA7C8, 0x801BD040], GGTP01 = [0x801BD0C4, 0x801BF93C] }
+functions = { HSD_AObjInitAllocData = [0x801BA7C8, 0x801BD0C4], HSD_AObjGetFlags = [0x801BA7F8, 0x801BD0F4], HSD_AObjSetFlags = [0x801BA810, 0x801BD10C], HSD_AObjInitEndCallBack = [0x801BA82C, 0x801BD128], HSD_AObjInvokeCallBacks = [0x801BA83C, 0x801BD138], HSD_AObjReqAnim = [0x801BA898, 0x801BD194], HSD_AObjInterpretAnim = [0x801BA8D8, 0x801BD1D4], HSD_AObjLoadDesc = [0x801BAA90, 0x801BD38C], HSD_AObjRemove = [0x801BABB8, 0x801BD4B4], HSD_AObjAlloc = [0x801BAC28, 0x801BD524], HSD_AObjFree = [0x801BAC94, 0x801BD590], CObjForeachAnim = [0x801BACC8, 0x801BD5C4], LObjForeachAnim = [0x801BB3A8, 0x801BDCA4], DObjForeachAnim = [0x801BBA94, 0x801BE390], JObjForeachAnim = [0x801BC034, 0x801BE930], HSD_ForeachAnim = [0x801BC38C, 0x801BEC88], HSD_AObjSetRate = [0x801BD010, 0x801BF90C], HSD_AObjSetRewindFrame = [0x801BD020, 0x801BF91C], HSD_AObjSetEndFrame = [0x801BD030, 0x801BF92C] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01]: the unit's zero-initialised data (extern,
+# as mobj.c's .sbss globals), the callees, and the register save and restore helpers of the Metrowerks runtime (same
+# addresses as mobj.c's _savegpr_24/_restgpr_24, neighbours at 4-byte steps; PAL = US + 0x28B0 for all eight).
+externals = { aobj_alloc_data = [0x8064AE48, 0x80651CC8], endcallback_list = [0x8065B9A8, 0x80662848], aobj_running_count = [0x8065B9AC, 0x8066284C], aobj_ended_count = [0x8065B9B0, 0x80662850], __va_arg = [0x80150D50, 0x80153600], fmod = [0x8015CB24, 0x8015F3D4], HSD_FObjRemoveAll = [0x801C1E28, 0x801C4724], HSD_FObjReqAnimAll = [0x801C1F4C, 0x801C4848], HSD_FObjStopAnimAll = [0x801C1FF0, 0x801C48EC], HSD_FObjInterpretAnimAll = [0x801C382C, 0x801C6128], HSD_FObjLoadDesc = [0x801C389C, 0x801C6198], HSD_JObjLoadJoint = [0x801C6798, 0x801C9094], HSD_JObjUnref = [0x801C6CD8, 0x801C95D4], HSD_ObjAlloc = [0x801D09E4, 0x801D32E0], HSD_ObjFree = [0x801D0B34, 0x801D3430], HSD_ObjAllocInit = [0x801D0B5C, 0x801D3458], HSD_IDGetDataFromTable = [0x801D2E80, 0x801D577C], _savegpr_23 = [0x801515E0, 0x80153E90], _savegpr_24 = [0x801515E4, 0x80153E94], _savegpr_25 = [0x801515E8, 0x80153E98], _savegpr_27 = [0x801515F0, 0x80153EA0], _restgpr_23 = [0x8015162C, 0x80153EDC], _restgpr_24 = [0x80151630, 0x80153EE0], _restgpr_25 = [0x80151634, 0x80153EE4], _restgpr_27 = [0x8015163C, 0x80153EEC] }
+# Where the original placed the data our object defines itself -> [GGTE01, GGTP01]: two strings, then 26 switch jump
+# tables of the ForeachAnim helpers (one per bctr) and two other words (.data, right after mobj.c's last string; ends where lobj.c's .data starts,
+# 0x80259C5C / 0x8026077C), three short strings (.sdata, up to lobj.c's 0x8065AE70 / 0x80661D08), the float constants
+# 0.0 and 1.0 (.sdata2, up to lobj.c's 0x8065FA28 / 0x80666B70). No .rodata, no extab (C unit).
+sections = { ".data" = [0x802596C0, 0x802601E0], ".sdata" = [0x8065AE60, 0x80661CF8], ".sdata2" = [0x8065FA20, 0x80666B68] }

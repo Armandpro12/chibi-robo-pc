@@ -180,3 +180,4 @@ robj_callback_801d1b4c	801D1B4C	801D4448	argument	hsdInitClassInfo	robj.c: calls
 robj_callback_801d1d44	801D1D44	801D4640	argument	hsdInitClassInfo	robj.c: calls the function it receives (r5), passed down from the joint that owns the reference objects
 robj_callback_801d1d74	801D1D74	801D4670	argument	hsdInitClassInfo	robj.c: calls the function it receives (r5), passed down from the joint that owns the reference objects
 robj_callback_801d2920	801D2920	801D521C	argument	hsdInitClassInfo	robj.c: calls the function it receives (r6), passed down from the joint that owns the reference objects
+aobj_end_callback_list_801ba874	801BA874	801BD170	list_walk	-	HSD_AObjInvokeCallBacks: calls the function of each node of the end-of-animation callback list (head endcallback_list, only read in the DOL and the 16 RELs)
