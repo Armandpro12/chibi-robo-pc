@@ -7,7 +7,7 @@
 # it makes, charged where they run); a whole number when every call costs the same, otherwise the mean to 4 decimals
 # (the gateway charges it in 1/256 cycle and carries the remainder: a mean is off by at most 1/512 cycle per call).
 # Numbers about the game's code only, like the size column of functions.tsv. Path-dependent originals (least and most
-# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01), l4m3-o1 (mobj_setup_tev: load-game), fibd-o1 (mobj_release: new-game and load-game in GGTE01, new-game in GGTP01, with hsd_mobj_remove left recompiled so that its calls reach the comparison); mobj_info_init: the constant cost of its original's path graph (tools/decomp_path_cost.py, checked by tools/build.py), never called outside another comparison. l5m1-o1 (rows of aobj.c, lot 5 M1: new-game then load-game); hsd_aobj_free: called only by the decompiled HSD_AObjRemove (a direct call, never through the oracle), so never measured: its cell is the cycles of its path graph for a non-null animation (10..14, tools/decomp_path_cost.py), charged only after a path error since the gateway walks its graph.
+# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01), l4m3-o1 (mobj_setup_tev: load-game), fibd-o1 (mobj_release: new-game and load-game in GGTE01, new-game in GGTP01, with hsd_mobj_remove left recompiled so that its calls reach the comparison); mobj_info_init: the constant cost of its original's path graph (tools/decomp_path_cost.py, checked by tools/build.py), never called outside another comparison. l5m1-o1 (rows of aobj.c, lot 5 M1: new-game then load-game); hsd_aobj_free: called only by the decompiled HSD_AObjRemove (a direct call, never through the oracle), so never measured: its cell is the cycles of its path graph for a non-null animation (10..14, tools/decomp_path_cost.py), charged only after a path error since the gateway walks its graph. Lot 5 M2 (dobj.c): l5m2-o2 (load-game, which runs new-game first, US and PAL); dobj_release and dobj_info_init: the constant cost of their original's path graph (never called outside another comparison).
 name	GGTP01	GGTE01
 mode_owner_is_mode_in_effect	9	9
 state_cell_is_state_active	6.0280	6.0318
@@ -55,6 +55,15 @@ ps_get_next_particle	2	2
 ps_attach_particle_app_srt	13	13
 hsd_tobj_get_current_by_type	13.6143	13.6274
 hsd_dobj_set_current	2	2
+hsd_dobj_modify_flags	8	8
+hsd_dobj_remove_anim_all_by_flags	34.9905	34.9905
+hsd_dobj_req_anim_all_by_flags	31.0030	30.9328
+hsd_dobj_remove_all	36.1386	36.1386
+hsd_dobj_alloc	19	19
+hsd_dobj_resolve_refs_all	30.7335	30.7335
+hsd_dobj_count_vertices	59	59
+dobj_release	25	25
+dobj_info_init	33	33
 hsd_state_get_num_tev_stages	2	2
 hsd_state_invalidate_tev_stage	3	3
 hsd_state_invalidate_tev_register	8	8
@@ -215,3 +224,13 @@ hsd_aobj_set_end_frame	4	4
 #   hsd_aobj_req_anim GGTE01: 10..17 cycles per call, mean 12.3435 over 11906 calls
 #   hsd_aobj_remove GGTP01: 12..28 cycles per call, mean 13.9307 over 18712 calls
 #   hsd_aobj_remove GGTE01: 12..28 cycles per call, mean 13.9307 over 18712 calls
+#   hsd_dobj_remove_anim_all_by_flags GGTP01: 19..265 cycles per call, mean 34.9905 over 7176 calls
+#   hsd_dobj_remove_anim_all_by_flags GGTE01: 19..265 cycles per call, mean 34.9905 over 7176 calls
+#   hsd_dobj_req_anim_all_by_flags GGTP01: 18..217 cycles per call, mean 31.0030 over 6724 calls
+#   hsd_dobj_req_anim_all_by_flags GGTE01: 18..217 cycles per call, mean 30.9328 over 6608 calls
+#   hsd_dobj_remove_all GGTP01: 34..106 cycles per call, mean 36.1386 over 404 calls
+#   hsd_dobj_remove_all GGTE01: 34..106 cycles per call, mean 36.1386 over 404 calls
+#   hsd_dobj_resolve_refs_all GGTP01: 17..498 cycles per call, mean 30.7335 over 4218 calls
+#   hsd_dobj_resolve_refs_all GGTE01: 17..498 cycles per call, mean 30.7335 over 4218 calls
+#   hsd_dobj_count_vertices GGTP01: 37..81 cycles per call, mean 59.0000 over 4 calls
+#   hsd_dobj_count_vertices GGTE01: 37..81 cycles per call, mean 59.0000 over 4 calls
