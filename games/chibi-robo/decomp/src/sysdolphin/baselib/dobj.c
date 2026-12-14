@@ -14,6 +14,13 @@
  * differs from cbr_decomp's: a display object's animation is played with its own aobj too (through the class's update
  * function), and the functions that act on one display object exist only inlined into those that walk a list.
  * Assertion and panic lines are the original's, read in its code. */
+
+#ifdef __MWERKS__
+/* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw: the
+ * console compiler is told so here rather than in the zone's option set (CodeWarrior pragma, probe of lot 5 over
+ * the HSD C units: no function lost, eight gained). clang never sees it. */
+#pragma use_lmw_stmw off
+#endif
 #include "decomp/gcsrc.h"
 #include "dobj.h"
 
@@ -273,8 +280,6 @@ void HSD_DObjResolveRefsAll(PTR(HSD_DObj) dobj, PTR(HSD_DObjDesc) desc)
         HSD_DObjResolveRefs(dobj, desc);
 }
 
-/* NonMatching (CodeWarrior): the original saves its registers with a call to _savegpr_27, the frozen options give
- * stmw (as MObjMakeTExp of mobj.c); every other instruction is the original's (US and PAL). */
 /* Counts the vertices and the triangles of the polygons of every display object of the list (each output skipped if
  * its pointer is null). */
 void HSD_DObjCountVertices(PTR(HSD_DObj) dobj, PTR(BE(s32)) vertex_count, PTR(BE(s32)) triangle_count)
@@ -295,9 +300,6 @@ void HSD_DObjCountVertices(PTR(HSD_DObj) dobj, PTR(BE(s32)) vertex_count, PTR(BE
         *triangle_count = total_triangles;
 }
 
-/* NonMatching (CodeWarrior): the original saves its registers with a call to _savegpr_26, the frozen options give
- * stmw, and the load of dobj->mobj is scheduled after the moves of the arguments instead of between them; every other
- * instruction is the original's (US and PAL). */
 /* Draws a display object (the display object class's `disp`): makes its material current and sets it up, unless the
  * render mode draws a shadow (RENDER_SHADOW), draws each polygon object through its class, then unsets the material. */
 void HSD_DObjDisp(PTR(HSD_DObj) dobj, PTR(Mtx34) vmtx, PTR(Mtx34) pmtx, u32 rendermode)

@@ -16,6 +16,13 @@
  * aobj.c differs from cbr_decomp's: fmod is the C library's (another unit), and a polygon set's animation is its own
  * field, in a list, not that of a shape animation. Functions of cbr_decomp's aobj.c that this game's linker dropped
  * (never called) are not written here; HSD_AObjSetFObj, HSD_AObjStopAnim and the helpers exist only inlined. */
+
+#ifdef __MWERKS__
+/* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw: the
+ * console compiler is told so here rather than in the zone's option set (CodeWarrior pragma, probe of lot 5 over
+ * the HSD C units: no function lost, eight gained). clang never sees it. */
+#pragma use_lmw_stmw off
+#endif
 #include "decomp/gcsrc.h"
 #include "aobj.h"
 
