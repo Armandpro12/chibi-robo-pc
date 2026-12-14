@@ -7,7 +7,7 @@
 # it makes, charged where they run); a whole number when every call costs the same, otherwise the mean to 4 decimals
 # (the gateway charges it in 1/256 cycle and carries the remainder: a mean is off by at most 1/512 cycle per call).
 # Numbers about the game's code only, like the size column of functions.tsv. Path-dependent originals (least and most
-# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3).
+# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01).
 name	GGTP01	GGTE01
 mode_owner_is_mode_in_effect	9	9
 state_cell_is_state_active	6.0280	6.0318
@@ -114,6 +114,32 @@ hsd_lobj_get_interest_wobj	-	-
 lobj_release	57.4000	57.4000
 lobj_amnesia	-	-
 lobj_info_init	33	33
+hsd_mobj_remove_anim_by_flags	-	-
+hsd_mobj_add_anim	-	-
+hsd_mobj_req_anim_by_flags	-	-
+mobj_update_func	33.8220	33.8291
+hsd_mobj_anim	-	-
+mobj_load	-	-
+hsd_mobj_set_default_class	-	-
+hsd_mobj_get_default_class	3.0143	3.0243
+hsd_mobj_load_desc	-	-
+mobj_make_texp	-	-
+hsd_mobj_compile_tev	-	-
+mobj_setup_tev	-	-
+hsd_mobj_setup	-	-
+hsd_mobj_unset	-	-
+hsd_mobj_set_toon_texture_image	-	-
+hsd_mobj_set_ambient_color	-	-
+hsd_mobj_set_diffuse_color	-	-
+hsd_mobj_set_alpha	-	-
+hsd_mobj_remove	-	-
+hsd_mobj_alloc	-	-
+hsd_material_alloc	-	-
+hsd_mobj_add_shadow_texture	21.5000	21.5000
+hsd_mobj_delete_shadow_texture	-	-
+mobj_release	-	-
+mobj_amnesia	-	-
+mobj_info_init	-	-
 # Path-dependent originals (charge exact only on average):
 #   hsd_cobj_mtx_is_dirty GGTP01: 7..18 cycles per call, mean 14.2927 over 78046 calls
 #   hsd_cobj_mtx_is_dirty GGTE01: 7..18 cycles per call, mean 14.1122 over 70402 calls
@@ -167,3 +193,9 @@ lobj_info_init	33	33
 #   hsd_channel_to_num GGTE01: 12..19 cycles per call, mean 18.1281 over 1364632 calls
 #   hsd_tex_coord_id_to_num GGTP01: 18..19 cycles per call, mean 18.0088 over 19009438 calls
 #   hsd_tex_coord_id_to_num GGTE01: 18..19 cycles per call, mean 18.0081 over 19550707 calls
+#   mobj_update_func GGTP01: 27..34 cycles per call, mean 33.8220 over 1390512 calls
+#   mobj_update_func GGTE01: 27..34 cycles per call, mean 33.8291 over 906650 calls
+#   hsd_mobj_get_default_class GGTP01: 3..6 cycles per call, mean 3.0143 over 420 calls
+#   hsd_mobj_get_default_class GGTE01: 3..6 cycles per call, mean 3.0243 over 247 calls
+#   hsd_mobj_add_shadow_texture GGTP01: 19..24 cycles per call, mean 21.5000 over 4 calls
+#   hsd_mobj_add_shadow_texture GGTE01: 19..24 cycles per call, mean 21.5000 over 4 calls
