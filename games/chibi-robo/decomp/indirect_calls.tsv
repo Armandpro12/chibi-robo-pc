@@ -8,6 +8,13 @@
 #   [decomp.class_tables] of game.toml); the targets are that word in every registered table and their parents.
 # kind `stored` (lot 3 M1): a call through the pointer held at a constant address (class "-"); the targets are every
 #   value the program stores there, followed through the setters to their callers.
+# kind `table_walk` (lot 4 M2): a call through a word of the elements of a constant table that the function walks
+#   from its start to a sentinel word 0 (class "-"); the targets are that word of each element before the sentinel.
+# kind `list_walk` (lot 4 M2): a call through a word of the nodes of a list walked from a global head (class "-");
+#   proven only when the program never stores anything but 0 to the head: no node, no target.
+# kind `argument` (lot 4 M2): a call through a function pointer the function receives as argument (class = the
+#   registering function of the class tables whose words its callers may pass); the targets are the values passed by
+#   the callers that the closure of each decompiled function reaches.
 # Every line is checked against the program at each build; a line that does not hold refuses the build.
 name	us_addr	pal_addr	kind	class	reason
 hsd_panic_callback	801DD308	801DFC04	unset	-	HSD_Panic calls the panic callback when it is set; no code of the DOL or the RELs stores to it (tools/gcimage.py code_references: loads only), and it starts at 0
@@ -155,3 +162,21 @@ tobj_class_method_801aec90	801AEC90	801B158C	class_table	hsdInitClassInfo	tobj.c
 tobj_class_method_801aed44	801AED44	801B1640	class_table	hsdInitClassInfo	tobj.c: call through word 0x30 of the object's class table
 tobj_class_method_801aed88	801AED88	801B1684	class_table	hsdInitClassInfo	tobj.c: call through word 0x2c of the object's class table
 tobj_class_method_801b1254	801B1254	801B3B50	class_table	hsdInitClassInfo	tobj.c: call through word 0x40 of the object's class table
+state_invalidate_table_801a9fb0	801A9FB0	801AC8AC	table_walk	-	HSD_StateInvalidate: calls the function of each {mask, function} element of a constant table whose mask matches, up to the element of mask 0
+fobj_interpret_anim_callback_801c33bc	801C33BC	801C5CB8	argument	hsdInitClassInfo	HSD_FObjInterpretAnim: calls the update function it receives (r5), passed down by the animation interpreters
+fobj_interpret_anim_callback_801c354c	801C354C	801C5E48	argument	hsdInitClassInfo	HSD_FObjInterpretAnim: calls the update function it receives (r5), passed down by the animation interpreters
+fobj_interpret_anim_callback_801c37c8	801C37C8	801C60C4	argument	hsdInitClassInfo	HSD_FObjInterpretAnim: calls the update function it receives (r5), passed down by the animation interpreters
+jobj_update_list_801c5810	801C5810	801C810C	list_walk	-	JObjUpdateFunc: calls the function of each node of a callback list whose head is a global word
+jobj_update_list_801c5840	801C5840	801C813C	list_walk	-	JObjUpdateFunc: calls the function of each node of a callback list whose head is a global word
+jobj_update_pointer_801c5878	801C5878	801C8174	stored	-	jobj.c: call through the function pointer of a global word when it is set; targets = every value the program stores there
+jobj_update_pointer_801c5894	801C5894	801C8190	stored	-	jobj.c: call through the function pointer of a global word when it is set; targets = every value the program stores there
+jobj_update_pointer_801c58b0	801C58B0	801C81AC	stored	-	jobj.c: call through the function pointer of a global word when it is set; targets = every value the program stores there
+robj_callback_801d16b4	801D16B4	801D3FB0	argument	hsdInitClassInfo	robj.c: calls the function it receives (r5), passed down from the joint that owns the reference objects
+robj_callback_801d16f4	801D16F4	801D3FF0	argument	hsdInitClassInfo	robj.c: calls the function it receives (r5), passed down from the joint that owns the reference objects
+robj_callback_801d1734	801D1734	801D4030	argument	hsdInitClassInfo	robj.c: calls the function it receives (r5), passed down from the joint that owns the reference objects
+robj_callback_801d174c	801D174C	801D4048	argument	hsdInitClassInfo	robj.c: calls the function it receives (r5), passed down from the joint that owns the reference objects
+robj_callback_801d1b34	801D1B34	801D4430	argument	hsdInitClassInfo	robj.c: calls the function it receives (r5), passed down from the joint that owns the reference objects
+robj_callback_801d1b4c	801D1B4C	801D4448	argument	hsdInitClassInfo	robj.c: calls the function it receives (r5), passed down from the joint that owns the reference objects
+robj_callback_801d1d44	801D1D44	801D4640	argument	hsdInitClassInfo	robj.c: calls the function it receives (r5), passed down from the joint that owns the reference objects
+robj_callback_801d1d74	801D1D74	801D4670	argument	hsdInitClassInfo	robj.c: calls the function it receives (r5), passed down from the joint that owns the reference objects
+robj_callback_801d2920	801D2920	801D521C	argument	hsdInitClassInfo	robj.c: calls the function it receives (r6), passed down from the joint that owns the reference objects
