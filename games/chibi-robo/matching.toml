@@ -45,6 +45,28 @@ runtime = ["-use_lmw_stmw on", "-str reuse,pool,readonly", "-gccinc", "-common o
 system = ["-Cpp_exceptions on", "-str reuse,readonly"]
 
 [[unit]]
+name = "sysdolphin/baselib/dobj.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/dobj.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# [HSD_DObjSetCurrent, first function of tev.c): the same 0x7AC bytes in both versions (notes/fonctions.md, section
+# dobj.c, reverse mission L5-R1; parity 16/16).
+text = { GGTE01 = [0x801B7988, 0x801B8134], GGTP01 = [0x801BA284, 0x801BAA30] }
+functions = { HSD_DObjSetCurrent = [0x801B7988, 0x801BA284], HSD_DObjModifyFlags = [0x801B7990, 0x801BA28C], HSD_DObjRemoveAnimAllByFlags = [0x801B79B0, 0x801BA2AC], HSD_DObjAddAnimAll = [0x801B7A48, 0x801BA344], HSD_DObjReqAnimAllByFlags = [0x801B7AF8, 0x801BA3F4], HSD_DObjAnimAll = [0x801B7B78, 0x801BA474], DObjLoad = [0x801B7BE4, 0x801BA4E0], HSD_DObjLoadDesc = [0x801B7CF4, 0x801BA5F0], HSD_DObjRemoveAll = [0x801B7D8C, 0x801BA688], HSD_DObjAlloc = [0x801B7E00, 0x801BA6FC], HSD_DObjResolveRefsAll = [0x801B7E5C, 0x801BA758], HSD_DObjCountVertices = [0x801B7EC8, 0x801BA7C4], HSD_DObjDisp = [0x801B7F50, 0x801BA84C], DObjRelease = [0x801B8010, 0x801BA90C], DObjAmnesia = [0x801B806C, 0x801BA968], DObjInfoInit = [0x801B80B4, 0x801BA9B0] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01]: the unit's data (names of cbr_decomp's
+# dobj.c, CC0 1.0), the callees named after cbr_decomp, TeamOrre/xd-decomp (CC0 1.0: the HSD_PObj* names, sizes equal)
+# and doldecomp/melee (names only), and the register save and restore helpers of the Metrowerks runtime (neighbours of
+# _savegpr_24/_restgpr_24 at 4-byte steps; PAL = US + 0x28B0). Already in the version maps (not listed): OSReport,
+# HSD_Panic, __assert, hsdInitClassInfo.
+externals = { hsdDObj = [0x80259200, 0x8025FD20], hsdClass = [0x8025AB00, 0x80261620], default_class = [0x8065B970, 0x80662810], current_dobj = [0x8065B974, 0x80662814], HSD_PObjCountVertices = [0x801AE0FC, 0x801B09F8], HSD_PObjResolveRefsAll = [0x801AE388, 0x801B0C84], HSD_PObjRemoveAll = [0x801AE554, 0x801B0E50], HSD_PObjLoadDesc = [0x801AE5C8, 0x801B0EC4], HSD_PObjAnimAll = [0x801AE950, 0x801B124C], HSD_PObjReqAnimAllByFlags = [0x801AE9F8, 0x801B12F4], HSD_PObjAddAnimAll = [0x801AEA6C, 0x801B1368], HSD_PObjRemoveAnimAllByFlags = [0x801AEAFC, 0x801B13F8], HSD_MObjSetCurrent = [0x801B8E54, 0x801BB750], HSD_MObjRemoveAnimByFlags = [0x801B8EA4, 0x801BB7A0], HSD_MObjAddAnim = [0x801B8F04, 0x801BB800], HSD_MObjReqAnimByFlags = [0x801B8F6C, 0x801BB868], HSD_MObjAnim = [0x801B946C, 0x801BBD68], HSD_MObjLoadDesc = [0x801B95C4, 0x801BBEC0], HSD_MObjRemove = [0x801BA444, 0x801BCD40], HSD_AObjInterpretAnim = [0x801BA8D8, 0x801BD1D4], HSD_AObjRemove = [0x801BABB8, 0x801BD4B4], hsdNew = [0x801D6338, 0x801D8C34], hsdSearchClassInfo = [0x801D64A0, 0x801D8D9C], _savegpr_26 = [0x801515EC, 0x80153E9C], _savegpr_27 = [0x801515F0, 0x80153EA0], _restgpr_26 = [0x80151638, 0x80153EE8], _restgpr_27 = [0x8015163C, 0x80153EEC] }
+# Where the original placed the data our object defines itself -> [GGTE01, GGTP01]: the OSReport format of DObjLoad
+# right after hsdDObj (.data; the strings of functions the linker removed follow it, then the two class names), the
+# three short strings "dobj.c", "" and "dobj" (.sdata, up to tev.c's 0x8065AE28 / 0x80661CC0). No .sdata2, no jump
+# table (the blending switch is a compare tree).
+sections = { ".data" = [0x80259248, 0x8025FD68], ".sdata" = [0x8065AE10, 0x80661CA8] }
+
+[[unit]]
 name = "sysdolphin/baselib/tev.c"
 # Relative to the repository root. Include folders: the source's own folder and the decomp include folder.
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/tev.c"
