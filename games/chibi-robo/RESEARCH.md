@@ -633,6 +633,8 @@ What the disc contains `[verified: file]`. For the formats themselves, see `unpl
 - **Vertex data reaches the pipe without any function call** (section 11): replacing the GX functions is not enough to capture geometry.
 - **A colour-indexed texture drawn without its palette (PAL only)** `[verified: GX trace + Dolphin frame dump]`. On the first frame of the health-and-safety screen's fade-in, the game draws that screen (a full-screen 608x448 `C8` texture, vertex alpha 10/255, alpha test "greater than 0") while the texture's TLUT register is still 0: TMEM offset 0, format `IA8`, where no TLUT was ever loaded. From the next frame on, the register points to the palette actually loaded (offset `0x200`, `RGB565`) and the fade goes on by 10/255 per frame. Dolphin, whose TMEM reads zeros there, draws nothing on that frame: the dump shows a black frame, then the same first fade step as the native port (luma maximum 20, same mean). The US version never draws a colour-indexed texture without a loaded TLUT in the title-boot sequence.
 
+- **A thread can lose the floating-point unit in the middle of a function** `[verified on the port's native runtime: decompilation oracle, US and PAL, and a local test of the gateway]`. The SDK switches the unit lazily: a floating-point instruction run while MSR[FP] is 0 raises exception 7 (`OSSwitchFPUContext`, section 9), which loads the current thread's saved floating-point registers. When an interrupt handler uses the unit while a function runs, MSR[FP] can be 0 when that function goes on: the recompiled original of the function below was seen to take that exception (block of `__OSLoadFPUContext`) in the middle of its body. A native or decompiled replacement that writes floating-point argument registers for a call into original code while the unit is off has them overwritten by that reload, and the callee runs on stale values. Seen once in US on the reference scenarios, in `HSD_LObjSetupSpecularInit` (US `0x801BD680`) before its call to `GXInitLightDir`; PAL never reached that state. The port's decompiled code now claims the unit, as the exception would, before it reads or writes a floating-point register.
+
 ---
 
 ## 15. Sources and credits
@@ -1811,3 +1813,14 @@ versions, every function of the symbol maps]`:
   cycle charge for the jump itself; the case costs the charges from the target on (read in the generated code, and
   equal to its `downcount` charges on a function of each version).
 
+## Appendix K. sysdolphin (HSD) light and channel functions checked by the decompilation oracle on 2026-12-14
+
+Three more HSD functions, two of the light unit (`lobj.c`) and one left over from the TEV unit (`tev.c`), rewritten in C++ from one source that the original compiler and the port's compiler both build, and checked by the same oracle in both versions. **Method:** as in appendix H, on the five reference scenarios per version: each call compared with the recompiled original from the same state (return value, preserved registers, every byte written, the sequence of calls with their arguments), every basic block of each original reached, and at least ten distinct cases. Result: 0 differences in US and PAL. Names are labels (cbr_decomp, CC0, and the Melee decompilation, names only), not verified facts.
+
+| US | PAL | size | behaviour | code name |
+|---|---|---|---|---|
+| `0x801B866C` | `0x801BAF68` | `0x7C` | sets up every colour channel of a list, then gives GX the number of channels used | `HSD_SetupChannelAll` |
+| `0x801BD51C` | `0x801BFE18` | `0x164` | gives GX a light's colour and specular shininess when they changed, then loads its out-of-date light objects; a hidden or ambient light is skipped | `HSD_LObjSetup` |
+| `0x801BE914` | `0x801C1210` | `0x70` | GX light identifier of a slot of the active-light table (a `switch` through a jump table), none past the last slot | `HSD_Index2LightID` |
+
+Byte matching with the original compiler (local check, every relocation compared by target and addend): 30 of the 35 functions of `lobj.c` give the original machine code in both versions, with the option set already fixed for the HSD library; the five others differ in register choice, operand order or register saving.
