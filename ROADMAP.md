@@ -424,7 +424,7 @@ third batch (`lobj.c`).
   otherwise refuse at startup; a refused forced item is reported as not active.
 - **Measure**: `tools/decomp_progress.py` (per version and per module; partition in the `[decomp]` section of
   `games/chibi-robo/game.toml`) counts 3,772 functions to decompile (DOL 3,297 and 16 RELs 475; 1,910,996 bytes of
-  code): 80 verified (2.12 %; 5,744 bytes, 0.30 %; DOL 80 of 3,297, 2.42 %), on both US and PAL, of which 8 are strict twins of another function (`tools/decomp_twins.py`, counted apart); 65 functions match the original compiler's output in US and in PAL (`tev.c` 21 of 22, `cfile.cpp` 14 of 15, `lobj.c` 30 of 35), counted apart. Left out: 1,209 DOL functions (14 of the
+  code): 79 verified (2.09 %; 5,676 bytes, 0.29 %; DOL 79 of 3,297, 2.39 %, as the tool prints them), on both US and PAL, of which 8 are strict twins of another function (`tools/decomp_twins.py`, counted apart); 93 functions match the original compiler's output in US and in PAL (`tev.c` 21 of 22, `cfile.cpp` 14 of 15, `lobj.c` 30 of 35, `mobj.c` 28 of 31), counted apart. Left out: 1,209 DOL functions (14 of the
   `.init` start-up section and 1,195 of the libraries: native replacement, or decision pending for THP) and 20 REL
   functions (the Metrowerks runtime's global destructor chain, in 10 modules).
   `--parity` (`tools/decomp_proof.py`, also `tools/decomp_functions.py check --parity`) says, per batch, whether each
