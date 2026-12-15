@@ -88,15 +88,15 @@ hsd_wobj_set_position	dol	801D32BC	801D5BB8	0x48	verified	yes
 hsd_byte_code_eval	dol	801D466C	801D6F68	0x15C8	disabled	-
 hsd_init_class_info	dol	801D5C34	801D8530	0xE8	disabled	-
 get_memory_entry	dol	801D5D1C	801D8618	0x264	unverified	-
-hsd_alloc_mem_piece	dol	801D5F80	801D887C	0x1C8	unverified	-
-hsd_free_mem_piece	dol	801D6148	801D8A44	0x58	unverified	-
+hsd_alloc_mem_piece	dol	801D5F80	801D887C	0x1C8	verified	yes
+hsd_free_mem_piece	dol	801D6148	801D8A44	0x58	verified	yes
 hsd_class_alloc	dol	801D61A0	801D8A9C	0x58	disabled	-
 hsd_class_init	dol	801D61F8	801D8AF4	0x8	verified	yes
 hsd_class_release	dol	801D6200	801D8AFC	0x4	verified	yes
-hsd_class_destroy	dol	801D6204	801D8B00	0x6C	unverified	-
+hsd_class_destroy	dol	801D6204	801D8B00	0x6C	verified	yes
 hsd_class_amnesia	dol	801D6270	801D8B6C	0x2C	disabled	-
 hsd_class_info_init	dol	801D629C	801D8B98	0x9C	unverified	-
-hsd_new	dol	801D6338	801D8C34	0xC8	unverified	-
+hsd_new	dol	801D6338	801D8C34	0xC8	verified	yes
 hsd_is_descendant_of	dol	801D6400	801D8CFC	0xA0	disabled	-
 hsd_search_class_info	dol	801D64A0	801D8D9C	0x40	disabled	-
 hsd_hash_search	dol	801D64E0	801D8DDC	0x100	disabled	-
@@ -269,7 +269,7 @@ texp_to_tev_desc	dol	801D8B48	801DB444	0x400	unverified	-
 hsd_texp_set_reg	dol	801D8F48	801DB844	0x4FC	disabled	-
 hsd_texp_setup_tev	dol	801D9444	801DBD40	0x6C	disabled	-
 hsd_texp_compile	dol	801D94B0	801DBDAC	0x2A8	disabled	-
-hsd_texp_free_tev_desc	dol	801D9758	801DC054	0x40	unverified	-
+hsd_texp_free_tev_desc	dol	801D9758	801DC054	0x40	verified	yes
 # texpdag.c (lot 6, L6-M1c, L6-M1d): one source for CodeWarrior and clang (texpdag_exports.cpp). Enabled: SimplifyThis,
 # SimplifyByMerge, TExpSimplifyExtra, HSD_TExpSimplify2 (every conditional branch of the original marked,
 # flag_path_marked). Disabled: HSD_TExpSimplify and SimplifySrc (marked; enabled, HSD_TExpSimplify hides its four
@@ -285,7 +285,7 @@ hsd_texp_schedule	dol	801DA468	801DCD64	0x368	disabled	-
 texpdag_simplify_src	dol	801DA7D0	801DD0CC	0x498	disabled	-
 texpdag_simplify_this	dol	801DAC68	801DD564	0x840	unverified	-
 texpdag_simplify_by_merge	dol	801DB4A8	801DDDA4	0x17C8	unverified	-
-texpdag_simplify_extra	dol	801DCC70	801DF56C	0x2B4	unverified	-
+texpdag_simplify_extra	dol	801DCC70	801DF56C	0x2B4	verified	yes
 hsd_texp_simplify	dol	801DCF24	801DF820	0x90	disabled	-
 hsd_texp_simplify2	dol	801DCFB4	801DF8B0	0x1FC	unverified	-
 # debug.c (lot 6, L6-M1b): 3/3 matching, US and PAL, no clang companion. Disabled: HSD_SaveContext is hand-written

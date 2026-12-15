@@ -1831,3 +1831,18 @@ Three more HSD functions, two of the light unit (`lobj.c`) and one left over fro
 | `0x801BE914` | `0x801C1210` | `0x70` | GX light identifier of a slot of the active-light table (a `switch` through a jump table), none past the last slot | `HSD_Index2LightID` |
 
 Byte matching with the original compiler (local check, every relocation compared by target and addend): 30 of the 35 functions of `lobj.c` give the original machine code in both versions, with the option set already fixed for the HSD library; the five others differ in register choice, operand order or register saving.
+
+## Appendix L. sysdolphin (HSD) memory, class and texture-expression functions checked by the decompilation oracle on 2026-12-15
+
+Six functions of the units `class.c`, `texp.c` and `texpdag.c`, written as C++ source that the original compiler and the port's compiler both build, and checked by the same oracle in both versions. **Method:** as in appendix H, on the five reference scenarios per version: each call compared with the recompiled original from the same state (return value, preserved registers, every byte written, the sequence of calls with their arguments, the cycle cost of the path taken), every basic block of each original reached, and at least ten distinct cases. Result: 0 differences in US and PAL. Names are labels (cbr_decomp, CC0, and the Melee decompilation, names only), not verified facts. Two oracle executables were needed (each with 149 functions enabled): a decompiled caller replays the calls of its callees instead of running them, so a second executable keeps the allocator functions and `hsd_new` recompiled to compare the class functions they call.
+
+| US | PAL | size | behaviour | code name |
+|---|---|---|---|---|
+| `0x801D5F80` | `0x801D887C` | `0x1C8` | piece allocator in whole 32-byte blocks: a free piece of its size class, else the head of a free piece of a larger class (its tail becomes a free piece), else a new block split the same way; null when memory runs out | `hsd_alloc_mem_piece` |
+| `0x801D6148` | `0x801D8A44` | `0x58` | gives a piece back to the free list of its size class | `hsd_free_mem_piece` |
+| `0x801D6204` | `0x801D8B00` | `0x6C` | class `destroy`: the object's memory goes back to the allocator | `hsd_class_destroy` |
+| `0x801D6338` | `0x801D8C34` | `0xC8` | new object of a class: cleared memory, then the class's `init`; null when memory runs out or `init` fails (the object is then destroyed) | `hsd_new` |
+| `0x801D9758` | `0x801DC054` | `0x40` | frees a list of compiled texture-environment stages | `hsd_texp_free_tev_desc` |
+| `0x801DCC70` | `0x801DF56C` | `0x2B4` | computes the ranges of a stage's colour and alpha results (two helpers, one per channel kind) | `texpdag_simplify_extra` |
+
+Byte matching with the original compiler (local check, every relocation compared by target and addend): of the six units, `texp.c` 19 of 22, `texpdag.c` 1 of 11, `debug.c` 3 of 3, `class.c` 11 of 13, `hash.c` 1 of 1, `bytecode.c` 0 of 1 functions give the original machine code in both versions. A stage's colour range and alpha range are not computed from all their inputs by any scenario: the mutation trial leaves 107 mutants of the range helpers alive, so those two helpers are covered by the reached blocks, not by distinct inputs [not an equivalence proof].
