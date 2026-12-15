@@ -2778,7 +2778,8 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                     fpu: dict[int, list[int]] | None = None, calls: dict[int, list[int]] | None = None,
                     asserts: dict[int, list[int]] | None = None, globals: list[str] | None = None,
                     costs: dict[str, int] | None = None, paths: list[str] | None = None,
-                    path_names: dict[int, str] | None = None, no_return: list[int] | None = None) -> str:
+                    path_names: dict[int, str] | None = None, no_return: list[int] | None = None,
+                    file_starts: list[int] | None = None) -> str:
     """C++ registration table of `version` (build folder only: it holds addresses). `oracle`: oracle build
     (tools/build.py --oracle), the table also gives the oracle each function's size, its basic blocks (`blocks`,
     code_blocks(): reachable starts, then unreachable ones marked by bit 0) and the hash of the sources
@@ -2794,7 +2795,9 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
     the path graphs (tools/decomp_path_cost.py registry_lines) and `path_names` {guest address: graph name}
     (registration::path of a function whose original's cost depends on its path, gc_path.h). `no_return`: oracle
     builds, guest addresses in `version` of the functions that do not return (no_return_addresses), given to the
-    oracle by gcrt_decomp_oracle_no_return (a synthetic case ends at a call to one of them)."""
+    oracle by gcrt_decomp_oracle_no_return (a synthetic case ends at a call to one of them). `file_starts`: oracle
+    builds, the addresses where an enabled function goes on in another file of the generated code
+    (decomp_path_cost.file_starts_for), given by gcrt_decomp_oracle_file_starts (each heads a cost group)."""
     records = records or {}
     blocks = blocks or {}
     # Oracle builds: call_sites() (the oracle records the calls made at these instructions) and assertion_blocks()
@@ -2814,7 +2817,8 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                       "const unsigned* addresses, const unsigned* sizes, const char* const* names, unsigned count, "
                       "const unsigned* block_first, const unsigned* blocks, const unsigned* call_first, const unsigned* calls, "
                       "const char* sources_hash);",
-                  'extern "C" void gcrt_decomp_oracle_no_return(const unsigned* addresses, unsigned count);']
+                  'extern "C" void gcrt_decomp_oracle_no_return(const unsigned* addresses, unsigned count);',
+                  'extern "C" void gcrt_decomp_oracle_file_starts(const unsigned* addresses, unsigned count);']
     lines += ["", "namespace {"]
     if globals is not None:
         lines += globals
@@ -2864,6 +2868,10 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
             nr = sorted(no_return or [])
             lines.append("const unsigned k_no_return[] = {" + ", ".join(f"0x{x:08X}u" for x in nr + [0]) + "};")
             lines.append(f"constexpr unsigned k_no_return_count = {len(nr)};")
+            # Generated file starts inside the functions (same layout).
+            fs = sorted(file_starts or [])
+            lines.append("const unsigned k_file_starts[] = {" + ", ".join(f"0x{x:08X}u" for x in fs + [0]) + "};")
+            lines.append(f"constexpr unsigned k_file_start_count = {len(fs)};")
     else:
         lines += ["const ::gc::abi::registration* const k_table = nullptr;", "constexpr unsigned k_count = 0;"]
     lines += ["} // namespace", "",
@@ -2875,6 +2883,7 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
         lines.append(f'    gcrt_decomp_oracle_configure(g, "{version}", k_addresses, k_sizes, k_names, k_count, '
                      f'k_block_first, k_blocks, k_call_first, k_calls, "{sources_hash}");')
         lines.append("    gcrt_decomp_oracle_no_return(k_no_return, k_no_return_count);")
+        lines.append("    gcrt_decomp_oracle_file_starts(k_file_starts, k_file_start_count);")
     lines += ["    gcrt_decomp_install_table(g, k_table, k_count);", "}", ""]
     return "\n".join(lines)
 

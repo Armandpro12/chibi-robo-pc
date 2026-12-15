@@ -354,6 +354,9 @@ bool s_synthetic_call_missing = false;            // the original made more call
 // left the function). One side only ending there is a difference ("no-return").
 std::unordered_set<u32> s_no_return;               // guest addresses of the functions that do not return
 bool s_original_no_return = false;                 // the original of the current synthetic case reached one
+// First instructions of the recompiler's output files inside the enabled functions (tools/build.py:
+// gcrt_decomp_oracle_file_starts): each heads a cost group of the recompiled code (call_site_group_charge).
+std::unordered_set<u32> s_file_starts;
 oracle::write_set* s_callee_writes = nullptr;     // journal segment of the running callee
 std::vector<difference> s_call_diffs;             // differences found at the calls of the decompiled version
 u32 s_entry_r1 = 0, s_compare_dead_stack = 0;     // r1 at the entry of the compared run and its dead stack
@@ -698,7 +701,8 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
     // The instruction is replaced by the hook: its own side effects first (cycles, CTR, LR). Cycles: when the
     // instruction heads its cost group, the recompiled code charges the group after this hook, so never once the hook
     // has handled it (gc_oracle_branch.h call_site_group_charge).
-    c->downcount -= static_cast<s64>(oracle::call_site_group_charge(address, f.address, f.size, &read_word));
+    c->downcount -= static_cast<s64>(oracle::call_site_group_charge(
+        address, f.address, f.size, &read_word, s_file_starts.count(oracle::canonical_address(address)) != 0));
     c->ctr = ctr_after;
     call_record rec;
     rec.site = address;
@@ -2103,6 +2107,15 @@ extern "C" void gcrt_decomp_oracle_no_return(const unsigned* addresses, unsigned
     s_no_return.clear();
     for (unsigned i = 0; i < count; i++)
         s_no_return.insert(gc::oracle::canonical_address(addresses[i]));
+}
+
+// Called by the registration table of an oracle build after gcrt_decomp_oracle_configure: the guest addresses where
+// an output file of the recompiler starts inside an enabled function (tools/build.py), see call_hook.
+extern "C" void gcrt_decomp_oracle_file_starts(const unsigned* addresses, unsigned count) {
+    using namespace gc::abi::detail;
+    s_file_starts.clear();
+    for (unsigned i = 0; i < count; i++)
+        s_file_starts.insert(gc::oracle::canonical_address(addresses[i]));
 }
 
 // Called by the registration table that tools/build.py generates for an oracle build, before

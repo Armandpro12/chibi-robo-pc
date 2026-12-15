@@ -451,6 +451,25 @@ third batch (`lobj.c`).
   The five rows now have a guest cost, so a production build accepts them in US and PAL: `HSD_ForeachAnim` costs
   74 cycles per call (measured on every call of the full oracle); the helpers, never called, are charged by their
   original's path graph, with the shortest entry-to-return path as the fallback of a path error.
+- **Calls at a boundary of the generated code** (D2, 2026-12-15, issue #79): the recompiler writes its output in files
+  of fixed size, and a function cut between two files starts a new cost group at the first instruction of the second
+  file. The oracle's call hook decided group heads from the instructions alone, so a call at such a boundary was
+  measured one cycle short (in PAL, the indirect call of `HSD_ForeachAnim` at 801BF8A0; never reached by a reference
+  scenario). The build now reads these boundaries in the generated code and gives them to the oracle: the rule agrees
+  with the generated code at all 622 call sites of the 154 enabled functions, in US and in PAL. Full oracle on the
+  final code (one executable per version with all 154 rows, plus four with callers disabled for the 14 functions only
+  decompiled code calls): 0 differences and 0 calls not compared over 787 million (US) and 833 million (PAL)
+  comparisons; the 102 verified rows are all proven and fresh in both versions.
+- **Replacement table of the runtime** (D2, 2026-12-15, issue #80): an oracle build registers a hook at every block and
+  call site of each enabled function, next to the runtime's own SDK replacements. With the 154 functions enabled that
+  is 4146 entries in US and 4145 in PAL, more than the 4096 slots of the table: the executable stopped at start-up, and
+  the oracle had to be split across several builds. The table now holds 8192 (160 KiB of zero-initialized memory, also
+  in a production build; the file size does not change), and running out stops the game with a clear message, for
+  oracle hooks too, whose refusal was ignored before. At the current density (about 25 entries per function) that
+  leaves room for about 160 more functions in one oracle build. Checked: the 154-row executable starts with 4146 (US)
+  and 4145 (PAL) active replacements and runs the four oracle scenarios of each version without any split; the
+  production executables gain exactly 163,840 bytes of zero-initialized data (same file size in US, +512 bytes of
+  alignment in PAL) and the production bench stays 10/10 in both versions.
 - **Shared SDK signatures** (D2): a small accessor such as `ARGetSize` (`lwz r3,d(r13); blr`) has 20 copies with the
   same instruction pattern in each DOL (the register offsets differ), and the runtime replaces only the copy it anchors (after `ARInit`). The build now treats the
   copies the runtime cannot replace as plain hook points, so a decompiled game function there is accepted (eight
