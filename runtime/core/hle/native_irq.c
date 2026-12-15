@@ -70,7 +70,7 @@
 #define EXCEPTION_EXTERNAL 4u
 #define EXCEPTION_DECREMENTER 8u
 /* Fixed return address after __OSReschedule (guest OS, without the native OS: outside guest memory, like the
- * "magic" returns of hle.c; the context address is stored on the guest stack). */
+ * "magic" returns of hle.c, which stay below it; the context address is stored on the guest stack). */
 #define MAGIC_AFTER_RESCHEDULE 0xF0000800u
 /* Stack frame of the native entry (below the one of `stwu r1, -8(r1)`): +0 back chain, +4 callee LR,
  * +8 address of the interrupted context. */

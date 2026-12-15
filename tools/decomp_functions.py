@@ -1340,8 +1340,9 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
     return out
 
 
-INDIRECT_KINDS = ("virtual", "unset", "class_table", "stored", "table_walk", "list_walk", "argument")
-NO_CLASS_KINDS = ("unset", "stored", "table_walk", "list_walk")
+INDIRECT_KINDS = ("virtual", "unset", "class_table", "stored", "table_walk", "list_walk", "argument",
+                  "constant_argument")
+NO_CLASS_KINDS = ("unset", "stored", "table_walk", "list_walk", "constant_argument")
 
 
 def read_indirect_calls(game_cfg: dict) -> list[dict]:
@@ -1355,7 +1356,9 @@ def read_indirect_calls(game_cfg: dict) -> list[dict]:
     through the pointer of a global word, whose targets are every value the program stores there); lot 4 M2:
     `table_walk` and `list_walk` (class "-": a call through a word of the elements of a constant table walked to its
     sentinel, or of the nodes of a list walked from a global head) and `argument` (class = the registering function
-    of the class tables whose words the callers may pass: a call through a function pointer received as argument)."""
+    of the class tables whose words the callers may pass: a call through a function pointer received as argument);
+    B3: `constant_argument` (class "-": the same call, when every caller of the program passes a constant function or
+    passes on its own argument)."""
     rel = game_cfg.get("decomp", {}).get("indirect_calls")
     path = game_cfg["_dir"] / rel if rel else None
     if path is None or not path.exists():
@@ -1742,6 +1745,18 @@ class ProgramIndex:
                     if w >> 26 in (16, 18) and not w & 1:
                         self.jumps.setdefault(_branch_target(w, s.addr + i), []).append(s.addr + i)
         return [s for s in self.jumps.get(f, []) if not f <= s < f + self.sizes.get(f, 0)]
+
+    def entry_points(self) -> set[int]:
+        """Every address control may reach other than from the instruction before it: the target of a direct branch
+        (b, bc, with or without link), a formed address (gcimage.code_references) or a data word (B3)."""
+        if getattr(self, "_entries", None) is None:
+            self._entries = set(self.formed) | self.data_words
+            for s in self.prog.code_segments():
+                for i in range(0, len(s.data) - 3, 4):
+                    w = int.from_bytes(s.data[i:i + 4], "big")
+                    if w >> 26 in (16, 18):
+                        self._entries.add(_branch_target(w, s.addr + i))
+        return self._entries
 
     def flow(self, f: int, entry: dict | None = None, prune: Callable | None = None, key=None) -> Flow:
         k = (f, key)
@@ -2337,6 +2352,82 @@ def _class_word_at(index: ProgramIndex, site: int, r: int, window: int = 12) -> 
     return None
 
 
+def _straight_value(index: ProgramIndex, site: int, r: int, window: int = 16) -> tuple | None:
+    """("c", v) when register r at `site` holds v whatever the way in, else None. The run of instructions that ends at
+    `site` has no branch and nothing enters it but its first instruction (ProgramIndex.entry_points: the walk back
+    stops at an entry point, kept as the first instruction, or after a branch); r is built inside it by li, lis,
+    addi, addis, ori or mr from nothing known before the run. For a call outside the functions of the DOL, whose
+    bounds are not known (a REL), `constant_argument` kind, B3."""
+    entries, prog = index.entry_points(), index.prog
+    start = site
+    while site - start < 4 * window and start not in entries:
+        w = prog.word(start - 4)
+        if w is None or _is_branch(w):
+            break
+        start -= 4
+    regs: dict[int, int] = {}
+    for at in range(start, site, 4):
+        w = prog.word(at)
+        op, rd, ra, rb = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31
+        simm = (w & 0xFFFF) - (0x10000 if w & 0x8000 else 0)
+        if op in (14, 15):                                          # addi, addis (li, lis when rA is 0)
+            k = simm << 16 if op == 15 else simm
+            v = k if ra == 0 else (regs[ra] + k if ra in regs else None)
+            dest = rd
+        elif op == 24:                                              # ori
+            v, dest = (regs[rd] | (w & 0xFFFF)) if rd in regs else None, ra
+        elif op == 31 and (w >> 1) & 0x3FF == 444 and rd == rb:     # mr (or rA,rS,rS)
+            v, dest = regs.get(rd), ra
+        else:
+            written = _gpr_written(w)
+            if written is None:
+                regs.clear()
+            for x in written or ():
+                regs.pop(x, None)
+            continue
+        if v is None:
+            regs.pop(dest, None)
+        else:
+            regs[dest] = v & 0xFFFFFFFF
+    return ("c", regs[r]) if r in regs else None
+
+
+def _constant_argument_targets(index: ProgramIndex, holder: int, register: int) -> tuple[int, ...] | str:
+    """Targets of a call through the function pointer that `holder` receives in `register` (`constant_argument` kind,
+    B3), over the whole program, whatever function is decompiled: every direct call of the holder passes a constant
+    function (or 0: no call) or passes on an argument its own function received, followed the same way to every
+    call of that function. Each function on the way has its address never taken and is entered by no jump, so its
+    callers are its bl (DOL and RELs). The value at a call is read from the flow of the calling function in the DOL,
+    or from the straight run before the call outside it (_straight_value). Anything else refuses, with the reason."""
+    out: set[int] = set()
+    seen: set[tuple[int, int]] = set()
+    todo = [(holder, register)]
+    while todo:
+        h, r = todo.pop()
+        if (h, r) in seen:
+            continue
+        seen.add((h, r))
+        if index.address_taken(h) or index.tail_jumps(h):
+            return f"{h:08X} may be called otherwise than by a bl (address taken or entered by a jump)"
+        for site in index.calls.get(h, []):
+            g = index.function_of(site)
+            if g is None:
+                v = _straight_value(index, site, r)
+            else:
+                fl = index.flow(g)
+                rec = next((c for c in fl.calls if c[0] == site), None)
+                if fl.refused or rec is None:
+                    return f"flow of {g:08X}: {fl.refused or 'does not reach the call'} at {site:08X}"
+                v = rec[2].get(r)
+            if v and v[0] == "c" and (v[1] == 0 or _is_function(index, v[1])):
+                out.add(v[1])
+            elif g is not None and v and v[0] == "in" and 3 <= v[1] <= 10 and v[2] == 0:
+                todo.append((g, v[1]))
+            else:
+                return f"r{r} passed to {h:08X} at {site:08X} is {v}: neither a constant function nor an argument"
+    return tuple(sorted(out - {0}))
+
+
 def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[dict]
                           ) -> dict[int, "tuple[int, ...] | ArgumentTargets"]:
     """{site: targets} of the indirect calls of [decomp] indirect_calls for `version`, each proven from the program
@@ -2370,7 +2461,12 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
     - `argument` (lot 4 M2): r12 at the call holds the value an argument register had at the entry of the function
       holding the site (function_flow), whose address is never taken and which no branch enters but a bl; the targets
       depend on the decompiled function whose closure is walked: an ArgumentTargets (callable), resolved by
-      switching_reach."""
+      switching_reach.
+    - `constant_argument` (B3): the same shape as `argument`, but the targets are fixed for the whole program
+      (_constant_argument_targets): every call of the holder passes a constant function or its caller's own
+      argument, followed to that caller's calls; no decompiled function is assumed to come from anywhere.
+      [hypothesis, as for `unset`: an address built another way than code_references sees (a computed offset) is
+      neither a way into a straight run nor a call of the holder.]"""
     rows = read_indirect_calls(game_cfg)
     if not rows:
         return {}
@@ -2390,11 +2486,11 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
         site = row["sites"][version]
         where = f"{row['name']} at {site:08X} ({row['kind']})"
         load = _site_load(prog, site)
-        if load is None and row["kind"] not in ("argument", "stored"):
+        if load is None and row["kind"] not in ("argument", "stored", "constant_argument"):
             errors.append(f"{where}: not `lwz r12,D(rB); mtctr r12; bctrl`")
             continue
         base, d = load or (None, None)
-        if row["kind"] in ("table_walk", "list_walk", "argument") and index is None:
+        if row["kind"] in ("table_walk", "list_walk", "argument", "constant_argument") and index is None:
             index = ProgramIndex(game_cfg, version, prog, sda)
         if row["kind"] == "table_walk":
             found = _table_walk_targets(index, site, base, d)
@@ -2408,7 +2504,7 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
                 errors.append(f"{where}: {found}")
             else:
                 out[site] = found
-        elif row["kind"] == "argument":
+        elif row["kind"] == "argument" or row["kind"] == "constant_argument":
             f = index.function_of(site)
             fl = index.flow(f) if f is not None else None
             rec = next((c for c in fl.calls if c[0] == site and c[1] is None), None) if fl and not fl.refused else None
@@ -2419,6 +2515,15 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
             elif index.address_taken(f) or index.tail_jumps(f):
                 errors.append(f"{where}: the address of {f:08X} is taken or it is entered by a jump: its callers "
                               "are not all known")
+            elif row["kind"] == "constant_argument":
+                found = _constant_argument_targets(index, f, v[1])
+                outside = [x for x in found if prog.seg(x) is None or prog.seg(x).module != 0] \
+                    if not isinstance(found, str) else []
+                if isinstance(found, str) or outside:
+                    errors.append(f"{where}: {found if isinstance(found, str) else 'targets outside the DOL'} "
+                                  f"{[f'{x:08X}' for x in outside] if outside else ''}".rstrip())
+                else:
+                    out[site] = found
             elif row["class"] not in game_cfg.get("decomp", {}).get("class_tables", {}):
                 errors.append(f"{where}: no [decomp.class_tables.{row['class']}]")
             else:

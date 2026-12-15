@@ -51,24 +51,6 @@ f64 fmod(f64 x, f64 y);
 void* memset(void* destination, s32 value, u32 size);
 void __assert(const char* file, s32 line, const char* expression);
 void HSD_Panic(const char* file, s32 line, const char* message);
-
-/* Variable arguments as the PowerPC EABI passes them: the counts of argument registers already used, the stack area
- * of the arguments that did not fit, and the area where the function saved its argument registers. The original
- * compiler fills the record (its built-in __builtin_va_info) and the runtime's __va_arg returns the address of the next argument of
- * a class (1: integer or pointer, 3: double). */
-typedef struct {
-    char gpr;
-    char fpr;
-    char reserved[2];
-    char* input_arg_area;
-    char* reg_save_area;
-} va_list[1];
-void* __va_arg(va_list list, u8 type);
-#define va_start(list, last) ((void)last, __builtin_va_info(&list))
-#define va_arg(list, type) (*((type*)__va_arg(list, _var_arg_typeof(type))))
-#define va_end(list) ((void)0)
-/* A pointer taken from the variable arguments (the clang companion reads the guest word instead). */
-#define AOBJ_VA_POINTER(list) va_arg(list, void*)
 #endif
 
 #define AOBJ_FILE GC_TEXT(aobj_file, "aobj.c")
@@ -448,16 +430,17 @@ static void JObjForeachAnim(PTR(HSD_JObj) jobj, s32 mask, PTR(void) func, AObj_A
 }
 
 /* Calls `func` on every animation of the tree of `object` (of kind `type`) whose kind is in `mask`; the argument list
- * of `arg_type` takes its extra argument from the variable arguments (a double for F, read as a float). */
-void HSD_ForeachAnim(PTR(void) object, HSD_Type type, s32 mask, PTR(void) func, AObj_Arg_Type arg_type, ...)
+ * of `arg_type` takes its extra argument from the variable arguments (a double for F, read as a float). The helpers
+ * get the address of `arg`, a local of guest memory in the clang companion. */
+void HSD_ForeachAnim(PTR(void) object, HSD_Type type, s32 mask, PTR(void) func, AObj_Arg_Type arg_type, GC_VARIADIC)
 {
-    va_list list;
-    callbackArg arg;
+    GC_VA_LIST(list);
+    GC_GUEST_LOCAL(callbackArg, arg);
 
     if (GC_TAKEN(object == NULL))
         return;
 
-    va_start(list, arg_type);
+    GC_VA_START(list, arg_type);
     switch (GC_PATH_JUMP_TABLE(arg_type, AOBJ_ARG_COUNT)) {
     case AOBJ_ARG_A:
     case AOBJ_ARG_AO:
@@ -466,17 +449,17 @@ void HSD_ForeachAnim(PTR(void) object, HSD_Type type, s32 mask, PTR(void) func, 
     case AOBJ_ARG_AF:
     case AOBJ_ARG_AOF:
     case AOBJ_ARG_AOTF:
-        arg.f = va_arg(list, f64);
+        arg.f = GC_FRSP(GC_VA_ARG(list, f64));
         break;
     case AOBJ_ARG_AV:
     case AOBJ_ARG_AOV:
     case AOBJ_ARG_AOTV:
-        arg.v = AOBJ_VA_POINTER(list);
+        arg.v = GC_VA_ARG(list, void*);
         break;
     case AOBJ_ARG_AU:
     case AOBJ_ARG_AOU:
     case AOBJ_ARG_AOTU:
-        arg.d = va_arg(list, u32);
+        arg.d = GC_VA_ARG(list, u32);
         break;
     default:
         HSD_Panic(AOBJ_FILE, 826, GC_TEXT(aobj_panic_argument, "unexpected argument format.\n"));
@@ -518,7 +501,7 @@ void HSD_ForeachAnim(PTR(void) object, HSD_Type type, s32 mask, PTR(void) func, 
         HSD_Panic(AOBJ_FILE, 862, GC_TEXT(aobj_panic_type, "unexpected type of object.\n"));
         break;
     }
-    va_end(list);
+    GC_VA_END(list);
 }
 
 /* The setters of the frame rate, the rewind frame and the end frame; nothing without an animation. */

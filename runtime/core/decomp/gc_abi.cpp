@@ -110,7 +110,7 @@ void memory_fault(const char* reason, std::uint32_t address, std::uint32_t size)
 
 registers registers_of(GcrtCpu* g) noexcept {
     CPUState* c = &g->state;
-    return registers{c->gpr, c->fpr, c->ps1, &c->lr, &c->pc};
+    return registers{c->gpr, c->fpr, c->ps1, &c->lr, &c->pc, &c->cr};
 }
 
 void install(GcrtCpu* g, const registration* table, unsigned count) {
@@ -530,6 +530,8 @@ guest_frame::guest_frame() noexcept : exceptions_(std::uncaught_exceptions()) {}
 u32 guest_frame::place(const void* host, u32 size, void* out) {
     for (u32 i = 0; i < count_; i++) {
         const slot& s = slots_[i];
+        if (!s.host)
+            continue; // a reserved slot (reserve) holds no host object
         const auto* a = static_cast<const unsigned char*>(host);
         const auto* b = static_cast<const unsigned char*>(s.host);
         if (a == b && size == s.size) {
@@ -553,6 +555,18 @@ u32 guest_frame::place(const void* host, u32 size, void* out) {
         std::memcpy(b, static_cast<const unsigned char*>(host) + i, 4);
         detail::store_guest_word(low_ + i, (u32{b[0]} << 24) | (u32{b[1]} << 16) | (u32{b[2]} << 8) | b[3]);
     }
+    return low_;
+}
+
+u32 guest_frame::reserve(u32 size) {
+    if (count_ == max_slots || entered_)
+        gc::detail::fault("gc_abi: guest frame full, or a slot reserved after the frame was opened", 0u, size);
+    if (count_ == 0) {
+        entry_r1_ = detail::current_cpu()->state.gpr[1];
+        low_ = entry_r1_ & ~7u;
+    }
+    low_ = (low_ - size) & ~7u;
+    slots_[count_++] = slot{nullptr, nullptr, low_, size};
     return low_;
 }
 
@@ -596,11 +610,22 @@ guest_frame::~guest_frame() {
 }
 
 u32 guest_frame::slot_size(u32 address) noexcept {
-    if (const guest_frame* f = detail::s_open_frame)
+    for (const guest_frame* f = detail::s_open_frame; f; f = f->outer_)
         for (u32 i = 0; i < f->count_; i++)
             if (((f->slots_[i].address ^ address) & 0x3FFFFFFFu) == 0)
                 return f->slots_[i].size;
     return 0;
+}
+
+bool guest_frame::slot_containing(u32 address, u32& start, u32& size) noexcept {
+    for (const guest_frame* f = detail::s_open_frame; f; f = f->outer_)
+        for (u32 i = 0; i < f->count_; i++)
+            if (((address - f->slots_[i].address) & 0x3FFFFFFFu) < f->slots_[i].size) {
+                start = f->slots_[i].address;
+                size = f->slots_[i].size;
+                return true;
+            }
+    return false;
 }
 
 bool guest_frame::open() noexcept {

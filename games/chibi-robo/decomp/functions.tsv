@@ -226,11 +226,11 @@ hsd_aobj_load_desc	dol	801BAA90	801BD38C	0x128	disabled	-
 hsd_aobj_remove	dol	801BABB8	801BD4B4	0x70	unverified	-
 hsd_aobj_alloc	dol	801BAC28	801BD524	0x6C	unverified	-
 hsd_aobj_free	dol	801BAC94	801BD590	0x34	verified	yes
-cobj_foreach_anim	dol	801BACC8	801BD5C4	0x6E0	disabled	-
-lobj_foreach_anim	dol	801BB3A8	801BDCA4	0x6EC	disabled	-
-dobj_foreach_anim	dol	801BBA94	801BE390	0x5A0	disabled	-
-jobj_foreach_anim	dol	801BC034	801BE930	0x358	disabled	-
-hsd_foreach_anim	dol	801BC38C	801BEC88	0xC84	disabled	-
+cobj_foreach_anim	dol	801BACC8	801BD5C4	0x6E0	unverified	-
+lobj_foreach_anim	dol	801BB3A8	801BDCA4	0x6EC	unverified	-
+dobj_foreach_anim	dol	801BBA94	801BE390	0x5A0	unverified	-
+jobj_foreach_anim	dol	801BC034	801BE930	0x358	unverified	-
+hsd_foreach_anim	dol	801BC38C	801BEC88	0xC84	unverified	-
 hsd_aobj_set_rate	dol	801BD010	801BF90C	0x10	verified	yes
 hsd_aobj_set_rewind_frame	dol	801BD020	801BF91C	0x10	verified	yes
 hsd_aobj_set_end_frame	dol	801BD030	801BF92C	0x10	verified	yes
