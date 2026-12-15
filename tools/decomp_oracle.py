@@ -1193,7 +1193,16 @@ def replay_sources(game: str, game_cfg: dict, out: Path, negative: Path | None,
     if negative:
         src += sorted(negative.rglob("*.cpp"))
     src += extra
-    names = [f.name for f in df.read_table(game_cfg)]
+    # Only the rows whose record the compiled sources define: a disabled row may have no GC_DECOMP_EXPORT at all (a
+    # function kept recompiled on purpose, such as a variadic one), and naming it would leave the link unresolved.
+    exported = {m.group(1) for p in src
+                for m in re.finditer(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,", p.read_text("utf-8", errors="replace"))}
+    rows = df.read_table(game_cfg)
+    names = [f.name for f in rows if f.name in exported]
+    unexported = [f.name for f in rows if f.name not in exported]
+    if unexported:
+        print(f"replay: {len(unexported)} table row(s) without an export, left out: {', '.join(unexported)}",
+              file=sys.stderr)
     records = build_negative_records(negative)
     names += [r for r in records.values()]
     names += [m.group(1) for p in extra for m in re.finditer(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,", p.read_text("utf-8"))]
