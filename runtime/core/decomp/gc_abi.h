@@ -24,7 +24,12 @@
 //     with ps0 = ps1 (like write_single_result of DolRecomp's cpu.c), f64 in f1 (ps1 untouched); a structure is
 //     written to the memory a hidden pointer in r3 designates, and the arguments then start at r4;
 //   * arguments that would go on the stack (more than 8 integer or 8 floating-point registers) are refused at
-//     compile time, as are bool (its guest representation is not checked: use u8) and the gc::be<T> wrapper (pass T).
+//     compile time, as are bool (its guest representation is not checked: use u8) and the gc::be<T> wrapper (pass T);
+//   * variable arguments (`...` in the original): read by a decompiled function from a last parameter of type
+//     gc::abi::variable_arguments (gcsrc.h GC_VARIADIC), the entry's copy of r3..r10, f1..f8, CR bit 6 and r1 (see
+//     there). A call from decompiled code sets CR bit 6 when it passes a floating-point argument in f1..f8 and clears
+//     it otherwise, as the EABI asks of the caller of a variadic function (the callee's prologue saves f1..f8 only
+//     when it is set); CR1, which holds that bit, is volatile, so a callee that is not variadic never reads it.
 //
 // Guest time (cycle clock). With the cycle clock (GCRT_CLOCK_CYCLES, ticks = guest cycles / 12), guest time is the
 // cycles the recompiled code is charged for; a decompiled function costs none, so timed events (end of a load, audio)
@@ -72,6 +77,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <type_traits>
 
 struct GcrtCpu; // runtime/core/cpu/gcrt_cpu.h (C)
@@ -85,8 +91,28 @@ struct registers {
     f64* ps1; // f0..f31 (ps1)
     u32* lr;
     u32* pc;
+    u32* cr;
 };
 registers registers_of(GcrtCpu* g) noexcept;
+
+// CR bit 6 (bit 0 = the most significant one, as crbD counts): set by the caller of a variadic function when it passes
+// floating-point arguments in f1..f8 (PowerPC EABI; the game's callers use creqv 6,6,6 / crxor 6,6,6 before such a
+// call, and the callee's prologue tests it with bc 4,6 before stfd f1..f8).
+inline constexpr u32 cr_bit6 = 0x80000000u >> 6;
+
+// The variable arguments of a call (the `...` of the original), as the caller left them at the entry of the decompiled
+// function: copied by the gateway before the function runs, since its own guest calls overwrite the registers. Read
+// through the game's va_arg (gcsrc.h GC_VA_START / GC_VA_ARG), which keeps the original's register save area and
+// va_list record in guest memory. Only the entry of a call from guest code fills it (gc::abi::entry): a decompiled
+// function with variable arguments is not called by plain C++ (call<Fn>, call_address refuse it at compile time).
+struct variable_arguments {
+    std::array<u32, 8> gpr{}; // r3..r10 (those of the named arguments included, as the original's prologue saves all)
+    std::array<u64, 8> fpr{}; // f1..f8, raw bits of the double each register holds
+    u8 named_gprs = 0;        // registers r3.. taken by the named arguments (EABI: the va_list record's first count)
+    u8 named_fprs = 0;        // registers f1.. taken by the named arguments
+    bool fprs_passed = false; // CR bit 6 at the entry: f1..f8 hold arguments (else the original does not save them)
+    u32 stack_area = 0;       // guest address of the arguments that did not fit in registers: entry r1 + 8
+};
 
 // Properties of a decompiled function that the gateway needs to know.
 enum : u32 {
@@ -198,13 +224,17 @@ template <class T> constexpr void check_argument() {
     static_assert(!is_be<T>::value, "gc_abi: pass the value (T), not gc::be<T>");
     static_assert(!std::is_reference_v<T> && !std::is_pointer_v<T>,
                   "gc_abi: guest objects are passed as gc::ptr<T>, never as host pointers or references");
-    static_assert(is_value_v<T>, "gc_abi: argument type not supported by the gateway (integer, enum, f32, f64, gc::ptr)");
+    static_assert(is_value_v<T> || std::is_same_v<T, variable_arguments>,
+                  "gc_abi: argument type not supported by the gateway (integer, enum, f32, f64, gc::ptr)");
 }
 
-enum slot_kind : u8 { slot_word, slot_pair, slot_fpr };
+// slot_variadic: the variable arguments (variable_arguments, last parameter only): `reg` and `fpr` are the first
+// integer and floating-point registers after the named arguments.
+enum slot_kind : u8 { slot_word, slot_pair, slot_fpr, slot_variadic };
 struct slot {
     u8 kind;
     u8 reg;
+    u8 fpr = 0;
 };
 
 // Register of each argument, the first integer register being `first_gpr` (3, or 4 after a hidden result pointer).
@@ -219,7 +249,9 @@ template <class... A> struct allocation {
         unsigned gpr = first_gpr, fpr = 1, i = 0;
         (
             [&] {
-                if constexpr (is_fpr_v<A>) {
+                if constexpr (std::is_same_v<A, variable_arguments>) {
+                    out.slots[i++] = slot{slot_variadic, static_cast<u8>(gpr), static_cast<u8>(fpr)};
+                } else if constexpr (is_fpr_v<A>) {
                     out.slots[i++] = slot{slot_fpr, static_cast<u8>(fpr++)};
                 } else if constexpr (is_pair_v<A>) {
                     if ((gpr & 1u) == 0)
@@ -238,7 +270,19 @@ template <class... A> struct allocation {
 };
 
 template <class T> T read_value(const registers& r, slot s) noexcept {
-    if constexpr (std::is_same_v<T, f32>) {
+    if constexpr (std::is_same_v<T, variable_arguments>) {
+        variable_arguments v;
+        for (unsigned i = 0; i < 8; i++) {
+            v.gpr[i] = r.gpr[3 + i];
+            static_assert(sizeof(f64) == sizeof(u64));
+            std::memcpy(&v.fpr[i], &r.fpr[1 + i], sizeof(u64));
+        }
+        v.named_gprs = static_cast<u8>(s.reg - 3u);
+        v.named_fprs = static_cast<u8>(s.fpr - 1u);
+        v.fprs_passed = (*r.cr & cr_bit6) != 0;
+        v.stack_area = r.gpr[1] + 8u;
+        return v;
+    } else if constexpr (std::is_same_v<T, f32>) {
         // A single-precision argument is held as a double rounded to single (lfs, frsp, single operations).
         return static_cast<f32>(r.fpr[s.reg]);
     } else if constexpr (std::is_same_v<T, f64>) {
@@ -316,6 +360,10 @@ template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
     static constexpr auto alloc = allocation<A...>::compute(hidden_result ? 4u : 3u);
     static_assert(alloc.next_gpr <= 11u, "gc_abi: more than 8 integer argument registers (stack arguments)");
     static_assert(alloc.next_fpr <= 9u, "gc_abi: more than 8 floating-point argument registers (stack arguments)");
+    // variable_arguments: the last parameter only, once (nothing follows `...` in the original).
+    static constexpr unsigned variadic_count = ((std::is_same_v<A, variable_arguments> ? 1u : 0u) + ... + 0u);
+    static_assert(variadic_count == 0 || (variadic_count == 1 && alloc.slots[sizeof...(A) - 1].kind == slot_variadic),
+                  "gc_abi: variable_arguments is the last parameter, once");
 
 #if defined(GC_DECOMP_ORACLE)
     // Argument and result registers, for the oracle's fingerprint of a starting state (gc_oracle.cpp).
@@ -326,14 +374,21 @@ template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
                 mask |= 1u << alloc.slots[i].reg;
             else if (alloc.slots[i].kind == slot_pair)
                 mask |= 3u << alloc.slots[i].reg;
+            else if (alloc.slots[i].kind == slot_variadic)
+                for (unsigned reg = alloc.slots[i].reg; reg <= 10u; reg++)
+                    mask |= 1u << reg; // the variable arguments may be in any of the registers left
         }
         return mask;
     }
     static constexpr u32 argument_fpr_mask() {
         u32 mask = 0;
-        for (std::size_t i = 0; i < sizeof...(A); i++)
+        for (std::size_t i = 0; i < sizeof...(A); i++) {
             if (alloc.slots[i].kind == slot_fpr)
                 mask |= 1u << alloc.slots[i].reg;
+            else if (alloc.slots[i].kind == slot_variadic)
+                for (unsigned reg = alloc.slots[i].fpr; reg <= 8u; reg++)
+                    mask |= 1u << reg;
+        }
         return mask;
     }
 #endif
@@ -344,6 +399,11 @@ template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
     static void invoke(const registers& r) {
         (check_argument<A>(), ...);
         check_result<R>();
+        // A variadic original starts with the EABI test of CR bit 6 (bc 4,6 over its stfd f1..f8, taken when the bit is
+        // clear): its outcome, for the walk of the original's path (gc_path.h) [verified on the game's variadic
+        // function in both versions; an original without it would show as a path error in the oracle].
+        if constexpr (variadic_count != 0)
+            ::gc::path::taken((*r.cr & cr_bit6) == 0);
         if constexpr (alloc.next_fpr > 1u)
             claim_fpu_if_off(); // reached with MSR[FP] = 0 only when the original has no floating-point instruction
         if constexpr (std::is_void_v<R>) {
@@ -621,10 +681,16 @@ public:
     // Guest address of the slot holding `size` bytes of `host`; `out`: copied back to there after the call (nullptr:
     // an input only).
     u32 place(const void* host, u32 size, void* out);
+    // Guest address of a slot of `size` bytes left as the stack holds it (a local of the decompiled code that lives in
+    // guest memory for as long as the frame is open: gcsrc.h GC_GUEST_LOCAL, GC_VA_LIST); never copied either way.
+    u32 reserve(u32 size);
     // Opens the frame (nothing without a slot).
     void enter() noexcept;
-    // Size of the slot that starts at `address` in the innermost open frame of this thread, 0 if none (oracle).
+    // Size of the slot that starts at `address` in an open frame of this thread (the innermost first), 0 if none
+    // (oracle).
     static u32 slot_size(u32 address) noexcept;
+    // The slot of an open frame of this thread that holds `address` (its start and size), false if none (oracle).
+    static bool slot_containing(u32 address, u32& start, u32& size) noexcept;
     // True while a frame of this thread is open (oracle).
     static bool open() noexcept;
 
@@ -686,6 +752,8 @@ T frame_argument(guest_frame&, T value) {
 // Calls the guest function at `address` (decompiled -> recompiled). R: void or a value type (no hidden structure).
 template <class R, class... A> R call_guest(u32 address, A... args) {
     (detail::check_argument<A>(), ...);
+    static_assert((!std::is_same_v<A, variable_arguments> && ...),
+                  "gc_abi: variable arguments are passed one by one, as values (the callee's va_arg reads them)");
     detail::check_result<R>();
     static_assert(!detail::is_hidden_struct_v<R>, "gc_abi: call_guest does not return structures yet");
     // static: read by the lambdas below (oracle builds).
@@ -698,6 +766,8 @@ template <class R, class... A> R call_guest(u32 address, A... args) {
     unsigned i = 0;
     ((detail::write_value<A>(r, alloc.slots[i++], args)), ...);
     (void)i;
+    // CR bit 6: a floating-point argument in f1..f8 or not (see the EABI notes at the top).
+    *r.cr = alloc.next_fpr > 1u ? (*r.cr | cr_bit6) : (*r.cr & ~cr_bit6);
 #if defined(GC_DECOMP_ORACLE)
     // Argument registers of the call's C++ type, for the oracle's comparison of the call (computed at compile time).
     constexpr u32 gprs = [] {

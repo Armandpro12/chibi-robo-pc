@@ -46,6 +46,8 @@ guest_frame::guest_frame() noexcept : exceptions_(std::uncaught_exceptions()) {}
 u32 guest_frame::place(const void* host, u32 size, void* out) {
     for (u32 i = 0; i < count_; i++) {
         const slot& s = slots_[i];
+        if (!s.host)
+            continue; // a reserved slot (reserve) holds no host object
         const auto* a = static_cast<const unsigned char*>(host);
         const auto* b = static_cast<const unsigned char*>(s.host);
         if (a == b && size == s.size) {
@@ -69,6 +71,18 @@ u32 guest_frame::place(const void* host, u32 size, void* out) {
         std::memcpy(b, static_cast<const unsigned char*>(host) + i, 4);
         detail::store_guest_word(low_ + i, (u32{b[0]} << 24) | (u32{b[1]} << 16) | (u32{b[2]} << 8) | b[3]);
     }
+    return low_;
+}
+
+u32 guest_frame::reserve(u32 size) {
+    if (count_ == max_slots || entered_)
+        gc::detail::fault("gc_abi: guest frame full, or a slot reserved after the frame was opened", 0u, size);
+    if (count_ == 0) {
+        entry_r1_ = detail::guest_r1();
+        low_ = entry_r1_ & ~7u;
+    }
+    low_ = (low_ - size) & ~7u;
+    slots_[count_++] = slot{nullptr, nullptr, low_, size};
     return low_;
 }
 

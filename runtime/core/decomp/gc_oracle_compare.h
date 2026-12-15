@@ -146,6 +146,52 @@ inline int pointee_difference(const frame_pointee& p, const u8* slot, u32 size) 
 struct pointee_pair {
     u32 original = 0, decompiled = 0, size = 0;
 };
+// Pointers between frame objects (a va_list record holds the address of its register save area, gcsrc.h GC_VA_LIST).
+// In a pointee compared by content, a word that points into the original's frame on one side and into a slot of an
+// open guest frame on the other differs by construction, like the pointee's own address: such a word is not compared
+// by value; it pairs the object it points to instead (the original's address minus the offset of the decompiled
+// pointer in its slot, against that slot), so that the callee's stores there are moved to the slot and a result
+// register that points there is moved too (translate_frame_address). A word is paired only if all four of its bytes
+// were written by the original (`defined`), both words are cached-memory addresses (0x8xxxxxxx: a stack pointer; a
+// float such as 3.6f = 0x4066F889 would otherwise canonicalize into the frame, as seen on a real case) and the original
+// value lies in [call r1, entry r1). `slot_of(address,
+// start, size)` gives the slot of an open guest frame that holds a decompiled address (guest_frame::slot_containing).
+// Returns the `defined` bits of `p` left to compare (the paired words' cleared); appends the pairs to `pairs` (up to
+// `capacity` in all).
+template <class SlotOf>
+inline u64 pair_frame_pointers(const frame_pointee& p, const u8* slot, u32 size, u32 call_r1, u32 entry_r1,
+                               SlotOf slot_of, pointee_pair* pairs, std::size_t& count, std::size_t capacity) noexcept {
+    u64 defined = p.defined;
+    const u32 low = canonical_address(call_r1), high = canonical_address(entry_r1);
+    for (u32 w = 0; w + 4 <= size && w + 4 <= p.length; w += 4) {
+        if (((p.defined >> w) & 0xFu) != 0xFu)
+            continue;
+        const u32 original = (u32{p.bytes[w]} << 24) | (u32{p.bytes[w + 1]} << 16) | (u32{p.bytes[w + 2]} << 8) |
+                             p.bytes[w + 3];
+        const u32 decompiled = (u32{slot[w]} << 24) | (u32{slot[w + 1]} << 16) | (u32{slot[w + 2]} << 8) | slot[w + 3];
+        u32 start = 0, length = 0;
+        if ((original & 0xC0000000u) != 0x80000000u || (decompiled & 0xC0000000u) != 0x80000000u || original < low ||
+            original >= high || !slot_of(decompiled, start, length) || count == capacity)
+            continue;
+        const u32 offset = canonical_address(decompiled) - canonical_address(start);
+        pairs[count++] = pointee_pair{original - offset, canonical_address(start), length};
+        defined &= ~(u64{0xFu} << w);
+    }
+    return defined;
+}
+// A register a replayed callee left pointing into a paired object of the original's frame: the same place in the
+// decompiled version's slot (high address bits kept). False if it points into no pair.
+inline bool translate_frame_address(u32 value, const pointee_pair* pairs, std::size_t count, u32* to) noexcept {
+    if ((value & 0xC0000000u) != 0x80000000u)
+        return false; // not a cached-memory address (see pair_frame_pointers)
+    const u32 a = value;
+    for (std::size_t i = 0; i < count; i++)
+        if (a - pairs[i].original < pairs[i].size) {
+            *to = (value & ~0x3FFFFFFFu) | ((pairs[i].decompiled + (a - pairs[i].original)) & 0x3FFFFFFFu);
+            return true;
+        }
+    return false;
+}
 // Where the replay of a callee's store of the byte at `address` goes: `*to` (moved into a slot, or as is) and true,
 // or false (dropped: the original's dead stack while the decompiled version has a frame open).
 inline bool replay_target(u32 address, const pointee_pair* pairs, std::size_t count, bool frame_open, u32 entry_r1,
