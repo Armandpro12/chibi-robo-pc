@@ -444,8 +444,12 @@ third batch (`lobj.c`).
   is read in the straight run of instructions just before it, which nothing else enters. `HSD_ForeachAnim` and its
   four helpers (camera, light, display and joint objects) only ever call `HSD_AObjSetRate` or `HSD_AObjSetFlags`
   (8 callers, 2 of them in modules, in US and PAL), so the five now replace their recompiled versions in US and PAL.
-  In `new-game`, `HSD_ForeachAnim` showed no difference from the original on its 242 calls in US and in PAL; the
-  helpers are not reached by that scenario. Not verified yet (blocks no scenario reaches).
+  Full oracle (all five scenarios, US and PAL, tested 2026-12-15): `HSD_ForeachAnim` was called 979 times per version
+  with no difference from the original (286 distinct cases in PAL, 291 in US); the four helpers are not called by any
+  scenario. None of the five is verified (14 of 266 blocks reached for `HSD_ForeachAnim`; the helpers never ran). The
+  96 verified functions are unchanged and all re-proved on the final code in US and PAL; 134 functions are enabled.
+  A production build is refused until these five rows have a guest cost: `HSD_ForeachAnim` costs 74 cycles per call,
+  the helpers have no measurement.
 - **Shared SDK signatures** (D2): a small accessor such as `ARGetSize` (`lwz r3,d(r13); blr`) has 20 copies with the
   same instruction pattern in each DOL (the register offsets differ), and the runtime replaces only the copy it anchors (after `ARInit`). The build now treats the
   copies the runtime cannot replace as plain hook points, so a decompiled game function there is accepted (eight
