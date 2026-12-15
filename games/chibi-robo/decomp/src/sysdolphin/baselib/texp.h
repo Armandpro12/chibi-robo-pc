@@ -1,125 +1,223 @@
-// HSD TEV expressions (sysdolphin): HSD_TExp, the nodes from which the library compiles a material's TEV stages.
-//
-// Names, values and layout from cbr_decomp's texp.h (https://github.com/eavpsp/cbr_decomp, folder
-// decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0); doldecomp/melee's sysdolphin uses the same names (names only,
-// see the project rules). Only the fields decompiled code uses are described; their offsets are checked against this
-// game's code (static asserts below, oracle). In this game the enumerations stored in the constant node (input and
-// type, before `reg`) take one byte each: the reference count is the byte at 0x10.
-#ifndef CHIBI_DECOMP_SYSDOLPHIN_BASELIB_TEXP_H
-#define CHIBI_DECOMP_SYSDOLPHIN_BASELIB_TEXP_H
+/* HSD TEV expressions (sysdolphin, texp.c): the nodes from which the library compiles a material's TEV stages, shared
+ * by texp.c and its clang companion texp_exports.cpp.
+ *
+ * Names, values and layout from cbr_decomp's texp.h (https://github.com/eavpsp/cbr_decomp, folder
+ * decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0); doldecomp/melee's sysdolphin uses the same names (names only, see
+ * the project rules). Offsets read in this game's code (both versions), checked by static asserts in
+ * texp_exports.cpp. Differences from cbr_decomp's layout: the input and type of a constant take one byte each (the
+ * reference count is the byte at 0x10) and the alpha settings of a stage have a sixth byte before the swaps, so that
+ * kcsel is at 0x20 [hypothesis on the name a_range: Melee's sysdolphin has one there; names only].
+ *
+ * HSD_TExp is a union here (as in cbr_decomp); mobj.h declares it as an opaque struct and never includes this file. */
+#ifndef HSD_TEXP_H
+#define HSD_TEXP_H
 
-#include "decomp/gc_mem.h"
+#include "decomp/gcsrc.h"
 
-#include <cstddef>
-#include <cstdint>
+typedef union HSD_TExp HSD_TExp;
+typedef struct HSD_TObj HSD_TObj;
 
-namespace hsd {
-
-using gc::be;
-using gc::ptr;
-using gc::s32;
-using gc::u32;
-using gc::u8;
-
-// Kind of a TEV expression node (HSD_TExpType). Stored as a 32-bit word in the node.
-enum class HSD_TExpType : s32 {
-    zero = 0,     // HSD_TE_ZERO: no node (null pointer)
-    tev = 1,      // HSD_TE_TEV: a TEV stage
-    texture = 2,  // HSD_TE_TEX: the texture colour (marker pointer, see below)
-    raster = 3,   // HSD_TE_RAS: the rasterised colour (marker pointer)
-    constant = 4, // HSD_TE_CNST: a constant
-    immediate = 5,
+/* Kind of a node (HSD_TExpType); the input selections of a stage (HSD_TEInput); the type of a constant's value
+ * (HSD_TEType). */
+enum {
+    HSD_TE_ZERO = 0,
+    HSD_TE_TEV = 1,
+    HSD_TE_TEX = 2,
+    HSD_TE_RAS = 3,
+    HSD_TE_CNST = 4,
+    HSD_TE_IMM = 5,
+    HSD_TE_KONST = 6,
+    HSD_TE_ALL = 7
 };
-
-union HSD_TExp;
-
-// One input of a TEV stage node (HSD_TEArg): how it is fed (`type`, an HSD_TExpType value), the GX argument chosen
-// for it (`arg`) and the node it comes from.
-struct HSD_TEArg {
-    be<u8> type;
-    be<u8> sel;
-    be<u8> arg;
-    ptr<HSD_TExp> exp;
+enum {
+    HSD_TE_END = 0,
+    HSD_TE_RGB = 1,
+    HSD_TE_R = 2,
+    HSD_TE_G = 3,
+    HSD_TE_B = 4,
+    HSD_TE_A = 5,
+    HSD_TE_X = 6,
+    HSD_TE_0 = 7,
+    HSD_TE_1 = 8,
+    HSD_TE_1_8 = 9,
+    HSD_TE_2_8 = 10,
+    HSD_TE_3_8 = 11,
+    HSD_TE_4_8 = 12,
+    HSD_TE_5_8 = 13,
+    HSD_TE_6_8 = 14,
+    HSD_TE_7_8 = 15,
+    HSD_TE_UNDEF = 0xFF
 };
+enum { HSD_TE_U8 = 0, HSD_TE_U16 = 1, HSD_TE_U32 = 2, HSD_TE_F32 = 3, HSD_TE_F64 = 4 };
 
-// A TEV stage node: separate reference counts for its colour and alpha results, the constant colour and alpha
-// selections (kcsel, kasel) and its four colour and four alpha inputs. In this game kcsel is at 0x20, one byte after
-// cbr_decomp's layout: the eight bytes after a_ref are taken to be a_dst, a_op, a_clamp, a_bias, a_scale, a_range,
-// tex_swap, ras_swap (Melee's sysdolphin has an a_range there; names only) [hypothesis; only kcsel, kasel and the
-// inputs are used by decompiled code, at the offsets of this game's code].
-struct HSD_TETev {
-    be<HSD_TExpType> type;
-    ptr<HSD_TExp> next;
-    be<s32> c_ref;
-    gc::array<be<u8>, 6> colour_settings; // c_dst, c_op, c_clamp, c_bias, c_scale, c_range
-    be<s32> a_ref;
-    gc::array<be<u8>, 8> alpha_settings; // a_dst, a_op, a_clamp, a_bias, a_scale, a_range, tex_swap, ras_swap
-    be<u8> kcsel;                        // GX constant colour selection of the stage
-    be<u8> kasel;                        // GX constant alpha selection of the stage
-    gc::array<HSD_TEArg, 4> c_in;
-    gc::array<HSD_TEArg, 4> a_in;
-};
+/* GX values (Dolphin SDK GXEnum.h names). */
+enum { GX_TEV_ADD = 0, GX_TEV_SUB = 1 };
+enum { GX_CC_CPREV = 0, GX_CC_TEXC = 8, GX_CC_TEXA = 9, GX_CC_RASC = 10, GX_CC_RASA = 11, GX_CC_ONE = 12,
+       GX_CC_HALF = 13, GX_CC_KONST = 14, GX_CC_ZERO = 15 };
+enum { GX_CA_APREV = 0, GX_CA_TEXA = 4, GX_CA_RASA = 5, GX_CA_KONST = 6, GX_CA_ZERO = 7 };
+enum { GX_TEV_SWAP0 = 0, GX_TEV_SWAP1 = 1, GX_TEV_SWAP2 = 2, GX_TEV_SWAP3 = 3 };
+enum { GX_TEV_KCSEL_7_8 = 1, GX_TEV_KCSEL_3_4 = 2, GX_TEV_KCSEL_5_8 = 3, GX_TEV_KCSEL_3_8 = 5,
+       GX_TEV_KCSEL_1_4 = 6, GX_TEV_KCSEL_1_8 = 7 };
+enum { GX_TEV_KASEL_1 = 0, GX_TEV_KASEL_7_8 = 1, GX_TEV_KASEL_3_4 = 2, GX_TEV_KASEL_5_8 = 3, GX_TEV_KASEL_1_2 = 4,
+       GX_TEV_KASEL_3_8 = 5, GX_TEV_KASEL_1_4 = 6, GX_TEV_KASEL_1_8 = 7 };
+enum { GX_TC_LINEAR = 0 };
 
-// A constant node.
-struct HSD_TECnst {
-    be<HSD_TExpType> type;
-    ptr<HSD_TExp> next;
-    ptr<void> val;
-    be<u8> comp;  // component (HSD_TEInput): texp_input_x for one component of a register, otherwise a colour
-    be<u8> ctype; // type of the value (HSD_TEType)
-    be<u8> reg;   // register the constant is assigned to, texp_register_undefined while none is
-    be<u8> idx;   // component of that register
-    be<u8> ref;
-};
+/* GXColor of the GX library: four 8-bit components, red first. */
+typedef struct GXColor {
+    BE(u8) r;
+    BE(u8) g;
+    BE(u8) b;
+    BE(u8) a;
+} GXColor;
+
+/* One input of a TEV stage node: how it is fed (`type`, a node kind or HSD_TE_IMM / HSD_TE_KONST), the selection
+ * asked for (`sel`), the GX argument chosen for it (`arg`) and the node it comes from. */
+typedef struct HSD_TEArg {
+    BE(u8) type;
+    BE(u8) sel;
+    BE(u8) arg;
+    PTR(HSD_TExp) exp;
+} HSD_TEArg;
+
+/* A TEV stage node. */
+typedef struct HSD_TETev {
+    BE(s32) type;
+    PTR(HSD_TExp) next;
+    BE(s32) c_ref; /* references to the colour result */
+    BE(u8) c_dst;
+    BE(u8) c_op;
+    BE(u8) c_clamp;
+    BE(u8) c_bias;
+    BE(u8) c_scale;
+    BE(u8) c_range;
+    BE(s32) a_ref; /* references to the alpha result */
+    BE(u8) a_dst;
+    BE(u8) a_op;
+    BE(u8) a_clamp;
+    BE(u8) a_bias;
+    BE(u8) a_scale;
+    BE(u8) a_range;
+    BE(u8) tex_swap;
+    BE(u8) ras_swap;
+    BE(u8) kcsel; /* GX constant colour selection of the stage */
+    BE(u8) kasel; /* GX constant alpha selection of the stage */
+    HSD_TEArg c_in[4];
+    HSD_TEArg a_in[4];
+    PTR(HSD_TObj) tex;
+    BE(u8) chan;
+} HSD_TETev;
+
+/* A constant node: the value it points to, which component(s) of it (`comp`, an HSD_TEInput) and its type, and the
+ * register and component it is assigned to (HSD_TE_UNDEF while none is). */
+typedef struct HSD_TECnst {
+    BE(s32) type;
+    PTR(HSD_TExp) next;
+    PTR(void) val;
+    BE(u8) comp;
+    BE(u8) ctype;
+    BE(u8) reg;
+    BE(u8) idx;
+    BE(u8) ref;
+    BE(u8) range;
+} HSD_TECnst;
 
 union HSD_TExp {
-    be<HSD_TExpType> type;
+    BE(s32) type;
     HSD_TETev tev;
     HSD_TECnst cnst;
 };
 
-// Allocation state of a TEV expression compilation (HSD_TExpRes): for each of the eight registers (0-3 the constant
-// colours, 4-7 the colour registers), which colour components and whether the alpha are used.
-struct HSD_TExpRes {
-    be<s32> failed;
-    be<s32> texmap;
-    be<s32> cnst_remain;
-    struct Register {
-        be<u8> color; // number of colour components used (3: the whole colour) [hypothesis: from cbr_decomp's texp.c]
-        be<u8> alpha; // 1 once the alpha is used [hypothesis: from cbr_decomp's texp.c]
-    };
-    gc::array<Register, 8> reg;
+/* Allocation state of a compilation: for each of the eight registers (0-3 the constant colours, 4-7 the colour
+ * registers) the number of colour components used (3: the whole colour) and whether its alpha is used. */
+typedef struct HSD_TExpRes {
+    BE(s32) failed;
+    BE(s32) texmap;
+    BE(s32) cnst_remain;
+    struct {
+        BE(u8) color;
+        BE(u8) alpha;
+    } reg[8];
+    BE(u8) c_ref[4];
+    BE(u8) a_ref[4];
+    BE(u8) c_use[4];
+    BE(u8) a_use[4];
+} HSD_TExpRes;
+
+/* Settings of one TEV stage as the state library sets them (HSD_TevConf): GX enumerations, signed words. */
+typedef struct HSD_TevConf {
+    BE(s32) clr_op;
+    BE(s32) clr_a;
+    BE(s32) clr_b;
+    BE(s32) clr_c;
+    BE(s32) clr_d;
+    BE(s32) clr_scale;
+    BE(s32) clr_bias;
+    BE(u8) clr_clamp;
+    BE(s32) clr_out_reg;
+    BE(s32) alpha_op;
+    BE(s32) alpha_a;
+    BE(s32) alpha_b;
+    BE(s32) alpha_c;
+    BE(s32) alpha_d;
+    BE(s32) alpha_scale;
+    BE(s32) alpha_bias;
+    BE(u8) alpha_clamp;
+    BE(s32) alpha_out_reg;
+    BE(s32) mode;
+    BE(s32) ras_swap;
+    BE(s32) tex_swap;
+    BE(s32) kcsel;
+    BE(s32) kasel;
+} HSD_TevConf;
+
+/* A TEV stage description (HSD_TevDesc), linked to the next stage. */
+typedef struct HSD_TevDesc {
+    PTR(struct HSD_TevDesc) next;
+    BE(u32) flags;
+    BE(u32) stage;
+    BE(u32) coord;
+    BE(u32) map;
+    BE(u32) color;
+    HSD_TevConf tevconf;
+} HSD_TevDesc;
+
+/* A compiled stage: its description and the texture it reads. */
+typedef struct HSD_TExpTevDesc {
+    HSD_TevDesc desc;
+    PTR(HSD_TObj) tobj;
+} HSD_TExpTevDesc;
+
+/* One node of the dependency graph texpdag.c builds (HSD_TExpDag). */
+typedef struct HSD_TExpDag {
+    PTR(HSD_TETev) tev;
+    BE(u8) idx;
+    BE(u8) nb_dep;
+    BE(u8) nb_ref;
+    BE(u8) dist;
+    PTR(struct HSD_TExpDag) depend[8];
+} HSD_TExpDag;
+
+/* The texture as the TEV stages see it: only its map and coordinate source are read here. */
+struct HSD_TObj {
+    BE(u8) fields_before_id[0xC];
+    BE(u32) id; /* GX texture map */
+    BE(u8) fields_before_coord[0xA4 - 0x10];
+    BE(u32) coord; /* GX texture coordinate */
 };
 
-// Values from cbr_decomp's texp.h and the Dolphin SDK's GXEnum.h (names in comments).
-inline constexpr u8 texp_register_undefined = 0xFF; // HSD_TE_UNDEF
-inline constexpr u8 texp_input_x = 6;               // HSD_TE_X: one component of a register
-inline constexpr u8 texp_arg_immediate = 5;         // HSD_TE_IMM: input from a colour register
-inline constexpr u8 texp_arg_konst = 6;             // HSD_TE_KONST: input from a constant (konst) selection
-inline constexpr u8 gx_cc_konst = 0xE;              // GX_CC_KONST
-inline constexpr u8 gx_ca_konst = 6;                // GX_CA_KONST
-
-// Which result of a TEV stage a reference is to (HSD_TE_RGB = 1 in cbr_decomp; any other value: alpha).
-inline constexpr u8 texp_select_colour = 1;
-
-// HSD_TEXP_TEX and HSD_TEXP_RAS are not nodes but the marker pointer values -1 and -2 (gc::marker_ptr), which stand
-// for the texture and the rasterised colour.
-inline constexpr s32 texp_marker_texture = -1; // (HSD_TExp*) -1
-inline constexpr s32 texp_marker_raster = -2;  // (HSD_TExp*) -2
-inline bool is_texp_marker(ptr<const HSD_TExp> texp, s32 marker) {
-    return gc::is_marker_ptr(texp, marker);
-}
-
-#if !defined(GC_NATIVE_MEMORY)
-static_assert(offsetof(HSD_TETev, c_ref) == 8 && offsetof(HSD_TETev, a_ref) == 0x14);
-static_assert(offsetof(HSD_TETev, kcsel) == 0x20 && offsetof(HSD_TETev, kasel) == 0x21);
-static_assert(offsetof(HSD_TETev, c_in) == 0x24 && offsetof(HSD_TETev, a_in) == 0x44 && sizeof(HSD_TEArg) == 8);
-static_assert(offsetof(HSD_TEArg, arg) == 2 && offsetof(HSD_TEArg, exp) == 4);
-static_assert(offsetof(HSD_TECnst, comp) == 0xC && offsetof(HSD_TECnst, reg) == 0xE);
-static_assert(offsetof(HSD_TECnst, idx) == 0xF && offsetof(HSD_TECnst, ref) == 0x10);
-static_assert(offsetof(HSD_TExpRes, reg) == 0xC && sizeof(HSD_TExpRes::Register) == 2);
+/* The texture and the rasterised colour as inputs of a stage: marker pointer values, never dereferenced. */
+#if GC_ORIGINAL_COMPILER
+#define HSD_TEXP_TEX ((HSD_TExp*)-1)
+#define HSD_TEXP_RAS ((HSD_TExp*)-2)
+#else
+#define HSD_TEXP_TEX (::gc::marker_ptr<HSD_TExp>(-1))
+#define HSD_TEXP_RAS (::gc::marker_ptr<HSD_TExp>(-2))
 #endif
 
-} // namespace hsd
+/* Functions of the unit called before their definition. */
+s32 HSD_TExpGetType(PTR(HSD_TExp) texp);
+void HSD_TExpRef(PTR(HSD_TExp) texp, u8 sel);
+void HSD_TExpUnref(PTR(HSD_TExp) texp, u8 sel);
+void HSD_TExpSetReg(PTR(HSD_TExp) texp);
 
-#endif // CHIBI_DECOMP_SYSDOLPHIN_BASELIB_TEXP_H
+#endif /* HSD_TEXP_H */

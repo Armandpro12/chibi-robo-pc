@@ -8,7 +8,7 @@
 // written from the disassembly of both versions (identical in US and PAL). Cross-check [hypothesis on the identity]:
 // both have the logic and the fields of the functions of the same names in cbr_decomp's texp.c
 // (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src, CC0 1.0). Structure: texp.h.
-#include "texp.h"
+#include "texp_cpp.h"
 
 #include "decomp/gc_abi.h"
 #include "decomp/gc_mem.h"

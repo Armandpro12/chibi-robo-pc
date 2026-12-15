@@ -209,6 +209,32 @@ inline f32 fmadds([[maybe_unused]] mode m, f64 a, f64 c, f64 b) noexcept {
     return static_cast<f32>(detail::from_bits(detail::default_nan));
 }
 
+// fmul frD, frA, frC (double precision): no rounding of frC, no rounding to single. NaN result and the flush of a
+// subnormal double result under NI = 1 as fadd (DolRecomp's ppc_fmul: binary_double, force_double).
+inline f64 fmul(mode m, f64 a, f64 c) noexcept {
+    const f64 r = a * c;
+    if (std::isnan(r))
+        return detail::nan_result(a, c);
+    if (m == mode::non_ieee && std::fpclassify(r) == FP_SUBNORMAL)
+        return std::copysign(0.0, r);
+    return r;
+}
+
+// fctiwz frD, frB, then the low word of frD: frB rounded toward zero to a signed word. A NaN gives 0x80000000, a
+// value at or above 2^31 0x7FFFFFFF, one below -2^31 0x80000000 (Dolphin's ConvertToInteger, Interpreter_FloatingPoint
+// .cpp, and DolRecomp's ppc_fctiw, cpu.c: the same three cases; the invalid-operation exception is never enabled in
+// this layer, so the result is always written).
+inline std::int32_t fctiwz(f64 b) noexcept {
+    if (std::isnan(b))
+        return INT32_MIN;
+    const f64 rounded = std::trunc(b);
+    if (rounded >= 2147483648.0)
+        return INT32_MAX;
+    if (rounded < -2147483648.0)
+        return INT32_MIN;
+    return static_cast<std::int32_t>(rounded);
+}
+
 // fneg frD, frB: the sign bit flipped, nothing else (also for a NaN; no rounding, no mode).
 inline f64 fneg(f64 b) noexcept {
     return detail::from_bits(detail::bits_of(b) ^ detail::sign_bit);

@@ -52,6 +52,10 @@ typedef double f64;
 /* Double-precision add (fadd frA, frB) and rounding of a double to single precision (frsp). */
 #define GC_FADD(a, b) ((f64)(a) + (f64)(b))
 #define GC_FRSP(x) ((f32)(x))
+/* Double-precision product (fmul frA, frC) and conversion of a float to a word toward zero (fctiwz, then the low
+ * word read back). */
+#define GC_FMUL(a, c) ((f64)(a) * (f64)(c))
+#define GC_FCTIWZ(x) ((s32)(x))
 #define GC_FABS(x) __fabs(x)
 
 /* A pointer to a C function stored in guest memory (a field of a class description, a callback), called like a
@@ -137,6 +141,8 @@ using f64 = double;
 #define GC_FADDS(a, b) ::gc::fp::fadds(GC_FP_MODE, (a), (b))
 #define GC_FADD(a, b) ::gc::fp::fadd(GC_FP_MODE, (a), (b))
 #define GC_FRSP(x) ::gc::fp::frsp(GC_FP_MODE, (x))
+#define GC_FMUL(a, c) ::gc::fp::fmul(GC_FP_MODE, (a), (c))
+#define GC_FCTIWZ(x) ::gc::fp::fctiwz(x)
 #define GC_FABS(x) ::std::fabs(static_cast<double>(x))
 #define GC_FUNCTION_POINTER(result, name, parameters) ::gcsrc::guest_function_pointer<result parameters> name
 #define GC_GUEST_FUNCTION(name, function) name
