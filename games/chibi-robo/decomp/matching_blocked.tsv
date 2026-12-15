@@ -1,0 +1,19 @@
+# Functions whose byte-matching with the original compiler is proven impossible under the project's rules, read by
+# tools/decomp_progress.py to show matched / matchable next to matched / checked (decomp/matching.tsv).
+# Reasons: extern-data (the original reaches data the unit defines, through the base of its own section; the data
+# stays out of the sources, so the relocation cannot be the same), readability (matching would need unreadable
+# code), hand-asm (written in assembly). Only causes shown by a side-by-side disassembly in both versions.
+# Columns: symbol, version, reason, detail. Never an input of the oracle's proofs.
+symbol	version	reason	detail
+DObjInfoInit	GGTE01	extern-data	the class names are reached as hsdDObj + offset, from the base of the unit's .data; hsdDObj is extern data
+DObjInfoInit	GGTP01	extern-data	the class names are reached as hsdDObj + offset, from the base of the unit's .data; hsdDObj is extern data
+LObjInfoInit	GGTE01	extern-data	the class names are reached as hsdLObj + offset, from the base of the unit's .data; hsdLObj is extern data
+LObjInfoInit	GGTP01	extern-data	the class names are reached as hsdLObj + offset, from the base of the unit's .data; hsdLObj is extern data
+MObjInfoInit	GGTE01	extern-data	the class names are reached as hsdMObj + 0x148 and + 0x160, from the base of the unit's .data; hsdMObj is extern data
+MObjInfoInit	GGTP01	extern-data	the class names are reached as hsdMObj + 0x148 and + 0x160, from the base of the unit's .data; hsdMObj is extern data
+HSD_MObjSetToonTextureImage	GGTE01	extern-data	tobj_toon_desc is reached as hsdMObj + 0xC0, from the base of the unit's .data; it is extern data
+HSD_MObjSetToonTextureImage	GGTP01	extern-data	tobj_toon_desc is reached as hsdMObj + 0xC0, from the base of the unit's .data; it is extern data
+TExp2TevDesc	GGTE01	extern-data	the unit's static tables are addressed from the base of its .data; they are extern data
+TExp2TevDesc	GGTP01	extern-data	the unit's static tables are addressed from the base of its .data; they are extern data
+HSD_TExpSetReg	GGTE01	extern-data	the unit's static tables are addressed from the base of its .data; they are extern data
+HSD_TExpSetReg	GGTP01	extern-data	the unit's static tables are addressed from the base of its .data; they are extern data
