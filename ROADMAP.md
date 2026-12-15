@@ -437,6 +437,15 @@ third batch (`lobj.c`).
   passed the oracle on all its 242 calls of `new-game` in US and in PAL, every one with a float argument. It stays
   disabled: the callback it calls is one of its own arguments, which the build cannot yet prove. Arguments past the
   eighth register (stack arguments) are not handled yet.
+- **Callbacks passed as constant arguments** (D2, 2026-12-15): a call through a function pointer that a function
+  receives as an argument is now proved when every call of that function in the whole program (main executable and
+  modules) passes a constant function, or passes on an argument its own caller received, followed the same way; none
+  of the functions on the way may have its address taken. A call from a module, whose function bounds are not known,
+  is read in the straight run of instructions just before it, which nothing else enters. `HSD_ForeachAnim` and its
+  four helpers (camera, light, display and joint objects) only ever call `HSD_AObjSetRate` or `HSD_AObjSetFlags`
+  (8 callers, 2 of them in modules, in US and PAL), so the five now replace their recompiled versions in US and PAL.
+  In `new-game`, `HSD_ForeachAnim` showed no difference from the original on its 242 calls in US and in PAL; the
+  helpers are not reached by that scenario. Not verified yet (blocks no scenario reaches).
 - **Shared SDK signatures** (D2): a small accessor such as `ARGetSize` (`lwz r3,d(r13); blr`) has 20 copies with the
   same instruction pattern in each DOL (the register offsets differ), and the runtime replaces only the copy it anchors (after `ARInit`). The build now treats the
   copies the runtime cannot replace as plain hook points, so a decompiled game function there is accepted (eight
