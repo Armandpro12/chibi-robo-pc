@@ -61,6 +61,13 @@ enum { GX_TEV_KCSEL_7_8 = 1, GX_TEV_KCSEL_3_4 = 2, GX_TEV_KCSEL_5_8 = 3, GX_TEV_
 enum { GX_TEV_KASEL_1 = 0, GX_TEV_KASEL_7_8 = 1, GX_TEV_KASEL_3_4 = 2, GX_TEV_KASEL_5_8 = 3, GX_TEV_KASEL_1_2 = 4,
        GX_TEV_KASEL_3_8 = 5, GX_TEV_KASEL_1_4 = 6, GX_TEV_KASEL_1_8 = 7 };
 enum { GX_TC_LINEAR = 0 };
+/* GX values used by texpdag.c (Dolphin SDK GXEnum.h names): the comparison operations of a stage, its bias and
+ * its scale. */
+enum { GX_TEV_COMP_R8_GT = 8, GX_TEV_COMP_R8_EQ = 9, GX_TEV_COMP_GR16_GT = 10, GX_TEV_COMP_GR16_EQ = 11,
+       GX_TEV_COMP_BGR24_GT = 12, GX_TEV_COMP_BGR24_EQ = 13, GX_TEV_COMP_RGB8_GT = 14, GX_TEV_COMP_RGB8_EQ = 15,
+       GX_TEV_COMP_A8_GT = 14, GX_TEV_COMP_A8_EQ = 15 };
+enum { GX_TB_ZERO = 0, GX_TB_ADDHALF = 1, GX_TB_SUBHALF = 2 };
+enum { GX_CS_SCALE_1 = 0, GX_CS_SCALE_2 = 1, GX_CS_SCALE_4 = 2, GX_CS_DIVIDE_2 = 3 };
 
 /* GXColor of the GX library: four 8-bit components, red first. */
 typedef struct GXColor {
@@ -76,6 +83,7 @@ typedef struct HSD_TEArg {
     BE(u8) type;
     BE(u8) sel;
     BE(u8) arg;
+    BE(u8) padding; /* named so that a copy of an input (texpdag.c) copies it, as the original's word copies do */
     PTR(HSD_TExp) exp;
 } HSD_TEArg;
 
