@@ -122,6 +122,10 @@ bool gcrt_hle_decode_d_offset(GcrtCpu* g, u32 fn, u32 size, unsigned opcode, uns
  * is called with `ret` = original return address. `data` is copied (at most 64 bytes). */
 u32 gcrt_hle_push_return(GcrtCpu* g, u32 original_return, GcrtHleReturnFn fn, const void* data, size_t size);
 bool gcrt_hle_is_return_address(u32 address);
+/* Return slots in use now, the peak since gcrt_hle_init, and how many there are. When none is left,
+ * gcrt_hle_push_return stops the game with gcrt_fatal_error. GCRT_HLE_RETURN_SLOTS=<file>: the peak and the chain
+ * of calls that reached it, written at exit. */
+void gcrt_hle_return_slot_counts(unsigned* in_use, unsigned* peak, unsigned* capacity);
 
 /* CRC-32 (zlib) of a host buffer. */
 u32 gcrt_hle_crc32(const void* data, size_t size);

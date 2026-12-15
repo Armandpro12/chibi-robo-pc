@@ -415,6 +415,16 @@ third batch (`lobj.c`).
   US and PAL disassembly of the 40 decompiled functions found no other copy with a different order: the matrix
   translation getter alternates loads and stores like its original (checked with overlapping cases). Every enabled
   function that copies a structure by pointer now has an overlapping synthetic case.
+- **Return slots of nested calls** (D2, 2026-12-15): each call the runtime prepares from host code into guest code
+  (decompiled code calling recompiled code, the oracle running an original, module linking) holds one of a fixed set
+  of "magic" return addresses until it returns. There were 64; a test build of the oracle with the five display-object
+  functions that load a list recursively ran out of them in `new-game` and `load-game` and crashed. Measured in
+  `new-game` with that test build: at most 77 in use at the same time in the oracle, in US and in PAL (two per element
+  of a 37-element list: the oracle runs each level's original), and 5 on the production path of the same build (the
+  recursion there is a plain C++ call). The set now holds 512 (the most that fits below the runtime's other magic
+  addresses), the peak can be written at exit (`GCRT_HLE_RETURN_SLOTS=<file>`, with the chain of calls that reached
+  it), and running out stops the game with a clear message instead of a crash. The five functions stay disabled: their
+  calls still reach indirect calls whose targets are not proved.
 - **Shared SDK signatures** (D2): a small accessor such as `ARGetSize` (`lwz r3,d(r13); blr`) has 20 copies with the
   same instruction pattern in each DOL (the register offsets differ), and the runtime replaces only the copy it anchors (after `ARInit`). The build now treats the
   copies the runtime cannot replace as plain hook points, so a decompiled game function there is accepted (eight
