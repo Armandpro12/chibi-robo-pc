@@ -47,7 +47,8 @@ Sorting survivors: --triage FILE (default games/<game>/decomp/oracle_mutants/tri
   <mutant id> <verdict> <reason>
 verdict: equivalent (no input can tell it from the source in final memory: the reason says why), hypothesis (not proven either way,
 the reason says what would settle it), case:<synthetic label> (the case added to kill it), gap (a real gap, no case
-yet). The ids are stable while the mutated text does not change; sources are read with LF line ends, so a CRLF copy
+yet), game:<oracle label> (no replayable case can reach it, but the in-game oracle killed it: an oracle build of the
+mutated source, run under that label, showed the difference; the reason gives the counts per version; not a gap). The ids are stable while the mutated text does not change; sources are read with LF line ends, so a CRLF copy
 gives the same ids (the context of a mutant is a window of characters, which a CR would shift). Survivors with no
 line are listed as untriaged.
 
