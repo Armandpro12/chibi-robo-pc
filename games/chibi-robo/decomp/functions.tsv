@@ -95,7 +95,7 @@ hsd_class_release	dol	801D6200	801D8AFC	0x4	verified	yes
 hsd_class_destroy	dol	801D6204	801D8B00	0x6C	unverified	-
 hsd_class_amnesia	dol	801D6270	801D8B6C	0x2C	disabled	-
 hsd_class_info_init	dol	801D629C	801D8B98	0x9C	unverified	-
-hsd_new	dol	801D6338	801D8C34	0xC8	unverified	-
+hsd_new	dol	801D6338	801D8C34	0xC8	disabled	-
 hsd_is_descendant_of	dol	801D6400	801D8CFC	0xA0	unverified	-
 hsd_search_class_info	dol	801D64A0	801D8D9C	0x40	disabled	-
 hsd_hash_search	dol	801D64E0	801D8DDC	0x100	disabled	-
