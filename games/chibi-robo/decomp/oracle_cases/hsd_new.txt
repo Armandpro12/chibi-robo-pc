@@ -1,0 +1,37 @@
+# Synthetic cases of the decompilation oracle for hsd_new (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data). Class description at S
+# (info_init +0, flags +4, obj_size +10, alloc +28, init +2C, destroy +34; invented code addresses, never run: in a
+# synthetic case the callees do not run, one `call` line each); the object at S+80.
+
+case hsd_new allocation_fails
+r3 = S
+mem S+4 4 1
+mem S+28 4 80003104
+call r3 = 0
+end
+
+case hsd_new init_fails
+r3 = S
+mem S+4 4 1
+mem S+10 2 40
+mem S+28 4 80003104
+mem S+2C 4 80003108
+mem S+34 4 8000310C
+call r3 = S+80
+call r3 = S+80
+call r3 = FFFFFFFF
+call
+end
+
+case hsd_new description_not_initialized
+r3 = S
+mem S 4 80003100
+mem S+10 2 40
+mem S+28 4 80003104
+mem S+2C 4 80003108
+call
+call r3 = S+80
+call
+call r3 = S+80
+call r3 = 0
+end
