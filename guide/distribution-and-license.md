@@ -71,7 +71,8 @@ agent before each merge, and the project owner's validation at the end of each s
 - [Dolphin](https://github.com/dolphin-emu/dolphin) (GPL-2.0-or-later) — reference for the original behavior;
   its AX audio voice processing is ported in `runtime/core/audio/`, with attribution in each file. The floating-point
   rounding of `runtime/core/decomp/gc_float.h` (Force25Bit, ForceSingle and NI_madd_msub of its interpreter,
-  Copyright 2009 Dolphin Emulator Project) comes to this project through DolRecomp's helpers.
+  Copyright 2009 Dolphin Emulator Project, and its approximate reciprocal square root, ApproximateReciprocalSquareRoot
+  of Common/FloatUtils.cpp, Copyright 2018 Dolphin Emulator Project) comes to this project through DolRecomp's helpers.
 - [cbr_decomp](https://github.com/eavpsp/cbr_decomp) — function names in `games/chibi-robo/symbols/` come from its
   `decomp_dtk_main` folder (CC0 1.0). Thanks to its author for the groundwork.
 - [doldecomp/melee](https://github.com/doldecomp/melee) — names of sysdolphin (HSD) functions in

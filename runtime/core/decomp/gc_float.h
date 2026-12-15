@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 ExpansionPak (DolRecomp); Copyright 2009 Dolphin Emulator Project (GPL-2.0-or-later, used here
-// under the GPL-3.0)
+// Copyright (C) 2026 ExpansionPak (DolRecomp); Copyright 2009 and 2018 Dolphin Emulator Project (GPL-2.0-or-later,
+// used here under the GPL-3.0)
 //
 // Single-precision arithmetic of the GameCube CPU (Gekko) for decompiled code (generic GameCube runtime; no reference
 // to any specific game).
@@ -13,6 +13,9 @@
 // GPL-2.0-or-later): Force25Bit, ForceSingle and NI_madd_msub. Changes: rewritten as header-only C++ functions of
 // one instruction each, on values instead of a CPU state (the caller passes the FPSCR mode explicitly), without the
 // FPSCR status and exception bits, and with the subnormal case of Force25Bit written as one shifted rounding bit.
+// frsqrte: DolRecomp's ppc_approx_rsqrt and its frsqrte_table (same commit, cpu.c), adapted there from Dolphin's
+// Common/FloatUtils.cpp (Copyright 2018 Dolphin Emulator Project, GPL-2.0-or-later): ApproximateReciprocalSquareRoot
+// and frsqrte_expected, same commit as above.
 //
 // Why: a PowerPC single-precision instruction does not compute what the same C++ expression on `float` computes on a
 // PC in every case, and the decompiled code must give the recompiled original's results bit for bit (the oracle
@@ -238,6 +241,85 @@ inline std::int32_t fctiwz(f64 b) noexcept {
 // fneg frD, frB: the sign bit flipped, nothing else (also for a NaN; no rounding, no mode).
 inline f64 fneg(f64 b) noexcept {
     return detail::from_bits(detail::bits_of(b) ^ detail::sign_bit);
+}
+
+// fdivs frD, frA, frB: a / b in double precision, rounded once to single (DolRecomp's ppc_fdivs: binary_single with
+// FP_DIV, force_single). NaN result as fadds; a zero divisor gives an infinity (the zero-divide exception is never
+// enabled in this layer, so the result is always written).
+inline f32 fdivs(mode m, f64 a, f64 b) noexcept {
+    const f64 r = a / b;
+    return detail::round_to_single(m, std::isnan(r) ? detail::nan_result(a, b) : r);
+}
+
+// fnmsub frD, frA, frC, frB (double precision): -(a * c - b), one rounding (DolRecomp's ppc_fma with single = false,
+// subtract and negative). A NaN result is the first NaN operand made quiet in the order a, b, c (b as given, not
+// negated), else the default NaN, and is not negated. The mode does not change it: DolRecomp does not flush a
+// subnormal result; Dolphin's fnmsubx does under NI = 1 (ForceDouble, Interpreter_FloatingPoint.cpp, commit
+// e6f3ae17): they part only on a result below 2^-1022 in magnitude.
+inline f64 fnmsub(f64 a, f64 c, f64 b) noexcept {
+    const f64 r = std::fma(a, c, -b);
+    if (std::isnan(r)) {
+        if (std::isnan(a))
+            return detail::quiet(a);
+        if (std::isnan(b))
+            return detail::quiet(b);
+        if (std::isnan(c))
+            return detail::quiet(c);
+        return detail::from_bits(detail::default_nan);
+    }
+    return -r;
+}
+
+// frsqrte frD, frB: the Gekko's estimate of 1 / sqrt(b), from a table of 32 segments of 2048 steps indexed by the
+// exponent's lowest bit and the top 10 bits of the fraction (DolRecomp's ppc_approx_rsqrt; Dolphin's
+// ApproximateReciprocalSquareRoot). Zero gives an infinity of its sign, +inf gives +0, a negative value or -inf the
+// default NaN, a NaN itself made quiet; a subnormal is normalized first. The exceptions (invalid, zero divide) are
+// never enabled in this layer, so the result is always written.
+inline f64 frsqrte(f64 b) noexcept {
+    struct estimate_entry {
+        std::int32_t base;
+        std::int32_t dec;
+    };
+    static constexpr estimate_entry table[32] = {
+        {0x1a7e800, -0x568}, {0x17cb800, -0x4f3}, {0x1552800, -0x48d}, {0x130c000, -0x435},
+        {0x10f2000, -0x3e7}, {0x0eff000, -0x3a2}, {0x0d2e000, -0x365}, {0x0b7c000, -0x32e},
+        {0x09e5000, -0x2fc}, {0x0867000, -0x2d0}, {0x06ff000, -0x2a8}, {0x05ab800, -0x283},
+        {0x046a000, -0x261}, {0x0339800, -0x243}, {0x0218800, -0x226}, {0x0105800, -0x20b},
+        {0x3ffa000, -0x7a4}, {0x3c29000, -0x700}, {0x38aa000, -0x670}, {0x3572000, -0x5f2},
+        {0x3279000, -0x584}, {0x2fb7000, -0x524}, {0x2d26000, -0x4cc}, {0x2ac0000, -0x47e},
+        {0x2881000, -0x43a}, {0x2665000, -0x3fa}, {0x2468000, -0x3c2}, {0x2287000, -0x38e},
+        {0x20c1000, -0x35e}, {0x1f12000, -0x332}, {0x1d79000, -0x30a}, {0x1bf4000, -0x2e6},
+    };
+    const std::uint64_t bits = detail::bits_of(b);
+    std::uint64_t fraction = bits & detail::fraction_bits;
+    const std::uint64_t sign = bits & detail::sign_bit;
+    std::int64_t exponent = static_cast<std::int64_t>(bits & detail::exponent_bits);
+    if (fraction == 0 && exponent == 0)
+        return detail::from_bits(sign | detail::exponent_bits);
+    if (exponent == static_cast<std::int64_t>(detail::exponent_bits)) {
+        if (fraction == 0)
+            return sign ? detail::from_bits(detail::default_nan) : 0.0;
+        return detail::quiet(b);
+    }
+    if (sign)
+        return detail::from_bits(detail::default_nan);
+    if (exponent == 0) {
+        do {
+            exponent -= std::int64_t{1} << 52;
+            fraction <<= 1;
+        } while ((fraction & (std::uint64_t{1} << 52)) == 0);
+        fraction &= detail::fraction_bits;
+        exponent += std::int64_t{1} << 52;
+    }
+    const std::uint64_t exponent_lsb = static_cast<std::uint64_t>(exponent) & (std::uint64_t{1} << 52);
+    constexpr std::int64_t one = std::int64_t{0x3FF} << 52; // exponent field of 1.0
+    constexpr std::int64_t half = std::int64_t{0x3FE} << 52; // of 0.5
+    exponent = (one - (exponent - half) / 2) & static_cast<std::int64_t>(detail::exponent_bits);
+    const std::uint32_t i = static_cast<std::uint32_t>((exponent_lsb | fraction) >> 37);
+    const estimate_entry& entry = table[i / 2048u];
+    return detail::from_bits(static_cast<std::uint64_t>(exponent) |
+                             (static_cast<std::uint64_t>(entry.base + entry.dec * static_cast<std::int32_t>(i % 2048u))
+                              << 26));
 }
 
 } // namespace gc::fp

@@ -214,3 +214,53 @@ externals = { panic_context = [0x8064CA88, 0x80653908], panic_callback = [0x8065
 # callback (declared `unset` at 801DD308) are extern.
 # Ends (US / PAL, start of the next unit's data): .data 0x8025B0F8 / 0x80261C18, .sdata 0x8065B078 / 0x80661F10
 sections = { ".data" = [0x8025B0C8, 0x80261BE8], ".sdata" = [0x8065B070, 0x80661F08] }
+# bytecode.c: block proposed by the reverse mission L6-R1, put back with the unit's source. HSD_ByteCodeEval:
+# doldecomp/melee name (names only) [hypothesis]; the unit's own file-name string "bytecode.c" [verified US and PAL].
+# MSL math names: fdlibm wrappers in alphabetical link order, anchored by fmod (lot 5) [hypothesis]. Sections: .data
+# +0x6B20, .sdata +0x6E98, .sdata2 +0x7148 from US to PAL in this zone.
+[[unit]]
+name = "sysdolphin/baselib/bytecode.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/bytecode.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+text = { GGTE01 = [0x801D466C, 0x801D5C34], GGTP01 = [0x801D6F68, 0x801D8530] }
+functions = { HSD_ByteCodeEval = [0x801D466C, 0x801D6F68] }
+externals = { _savegpr_22 = [0x801515DC, 0x80153E8C], _restgpr_22 = [0x80151628, 0x80153ED8], atan = [0x8015C1AC, 0x8015EA5C], cos = [0x8015C3EC, 0x8015EC9C], sin = [0x8015C954, 0x8015F204], tan = [0x8015CA2C, 0x8015F2DC], acos = [0x8015CAA4, 0x8015F354], asin = [0x8015CAC4, 0x8015F374], atan2 = [0x8015CAE4, 0x8015F394], exp = [0x8015CB04, 0x8015F3B4], fmod = [0x8015CB24, 0x8015F3D4], log = [0x8015CB44, 0x8015F3F4], pow = [0x8015CB64, 0x8015F414], HSD_SListAllocAndPrepend = [0x801D3C30, 0x801D652C], HSD_SListRemove = [0x801D3D70, 0x801D666C], HSD_Randf = [0x801D45D8, 0x801D6ED4], HSD_Randi = [0x801D4630, 0x801D6F2C] }
+# .data: the file name and 6 messages (after archive.c's last string, up to class.c's hsdClass); .sdata: two short
+# strings (up to "class.c"); .sdata2: 8 constants (0.0f, pi/180, 180/pi, 0.5, 3.0, +-pi/2, int-to-float bias).
+# Ends (US / PAL, start of the next unit's data): .data 0x8025AB00 / 0x80261620, .sdata 0x8065B028 / 0x80661EC0, .sdata2 0x8065FD58 / 0x80666EA0
+sections = { ".data" = [0x8025AA60, 0x80261580], ".sdata" = [0x8065B018, 0x80661EB0], ".sdata2" = [0x8065FD20, 0x80666E68] }
+
+[[unit]]
+name = "sysdolphin/baselib/class.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/class.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# [hsdInitClassInfo, first function of hash.c): the same 0x8AC bytes in both versions (notes/fonctions.md, section
+# class.c, reverse mission L6-R1; PAL = US + 0x28FC).
+text = { GGTE01 = [0x801D5C34, 0x801D64E0], GGTP01 = [0x801D8530, 0x801D8DDC] }
+functions = { hsdInitClassInfo = [0x801D5C34, 0x801D8530], GetMemoryEntry = [0x801D5D1C, 0x801D8618], hsdAllocMemPiece = [0x801D5F80, 0x801D887C], hsdFreeMemPiece = [0x801D6148, 0x801D8A44], _hsdClassAlloc = [0x801D61A0, 0x801D8A9C], _hsdClassInit = [0x801D61F8, 0x801D8AF4], _hsdClassRelease = [0x801D6200, 0x801D8AFC], _hsdClassDestroy = [0x801D6204, 0x801D8B00], _hsdClassAmnesia = [0x801D6270, 0x801D8B6C], _hsdClassInfoInit = [0x801D629C, 0x801D8B98], hsdNew = [0x801D6338, 0x801D8C34], hsdIsDescendantOf = [0x801D6400, 0x801D8CFC], hsdSearchClassInfo = [0x801D64A0, 0x801D8D9C] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01]: hsdClass (0x3C bytes, first word
+# _hsdClassInfoInit) is initialised game data, extern, never defined here; the three .sbss words (memory_list and
+# nb_memory_list: cbr_decomp's names, CC0 1.0; class_info_hash: this project's [hypothesis], only 0 is ever stored
+# there); HSD_MemAlloc (doldecomp/melee memory.c name, names only [hypothesis]; three arguments here: size, 4, 1).
+externals = { hsdClass = [0x8025AB00, 0x80261620], memory_list = [0x8065BA68, 0x80662908], nb_memory_list = [0x8065BA6C, 0x8066290C], class_info_hash = [0x8065BA70, 0x80662910], HSD_MemAlloc = [0x801D426C, 0x801D6B68] }
+# Where the original placed the data our object defines itself -> [GGTE01, GGTP01]: the assertion strings after
+# hsdClass (.data, up to hash.c's string at 0x8025AC90 / 0x802617B0) and "class.c" (.sdata, up to 0x8065B030 /
+# 0x80661EC8).
+sections = { ".data" = [0x8025AB3C, 0x8026165C], ".sdata" = [0x8065B028, 0x80661EC0] }
+
+[[unit]]
+name = "sysdolphin/baselib/hash.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/hash.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# [HSD_HashSearch, first function of texp.c): the same 0x100 bytes in both versions (reverse mission L6-R1).
+text = { GGTE01 = [0x801D64E0, 0x801D65E0], GGTP01 = [0x801D8DDC, 0x801D8EDC] }
+functions = { HSD_HashSearch = [0x801D64E0, 0x801D8DDC] }
+# Where the original placed the data our object defines itself -> [GGTE01, GGTP01]: one assertion string (.data, up
+# to texp.c's first string at 0x8025ACA8 / 0x802617C8) and "hash.c" (.sdata, up to 0x8065B038 / 0x80661ED0).
+sections = { ".data" = [0x8025AC90, 0x802617B0], ".sdata" = [0x8065B030, 0x80661EC8] }

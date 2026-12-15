@@ -190,6 +190,10 @@ struct call_record {
     // the run so far, less those of the calls before, plus those still pending in its block. Checked against the
     // prefix the gateway charges before the decompiled version's call (oracle_replay_call).
     u64 prefix = 0;
+    // MSR[FP] changed during the callee: the OS's lazy FPU switch ran there and loaded (0 -> 1) or lent (1 -> 0) all
+    // 32 floating-point registers, f14..f31 included (see the end of oracle_replay_call). msr_fp_after: MSR[FP] after.
+    bool fpu_changed_hands = false;
+    u32 msr_fp_after = 0;
 };
 
 struct function_state {
@@ -333,6 +337,7 @@ bool s_call_active = false;          // a recorded callee is running (nested run
 bool s_original_ee = false;
 bool s_fpu_switch_in_original = false; // check_history saw the OS's FPU switch code among F's own blocks (A24)
 constexpr u32 k_msr_ee = 0x00008000u;
+constexpr u32 k_msr_fp = 0x00002000u;
 u64 s_callee_cycles = 0;             // guest cycles of the recorded calls of the current game call (exclusive cost)
 u64 s_cost_start = 0;                // g->cycles when the exclusive cost of the current call starts (call prefixes)
 bool s_replaying = false;            // the decompiled version runs: its calls are compared and replayed
@@ -742,6 +747,7 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
             outer_downcount = 0;
         }
         const u64 cycles_before = g->cycles;
+        const u32 msr_fp_before = c->msr & k_msr_fp;
         // Restores pc and lr (= return_to for a call); the callee runs with the game's EE, which it may change.
         c->msr = (c->msr & ~k_msr_ee) | (s_original_ee ? k_msr_ee : 0u);
         gcrt_guest_call_interruptible(g, target);
@@ -759,6 +765,8 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
         s_callee_writes = nullptr;
         segment.finish(&read_byte);
         rec.callee_writes = segment.bytes();
+        rec.msr_fp_after = c->msr & k_msr_fp;
+        rec.fpu_changed_hands = rec.msr_fp_after != msr_fp_before;
     }
     rec.after = take(c).regs;
     rec.reserve_valid_after = c->reserve_valid;
@@ -2017,6 +2025,19 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
     for (unsigned r = 0; r <= 13; r++) {
         std::memcpy(&c->fpr[r], &k.after.fpr[r], sizeof(u64));
         std::memcpy(&c->ps1[r], &k.after.ps1[r], sizeof(u64));
+    }
+    if (k.fpu_changed_hands) {
+        // The FPU changed hands inside the callee (e.g. it was the thread's first floating-point instruction since
+        // another thread used the FPU): the OS's switch replaced f14..f31 and the FPSCR too, as it does in production
+        // when the decompiled version makes the same call. Not the callee's own code: replayed, not compared.
+        // shortcut: MSR[FP] alone, a callee that hands the FPU over and back (0 -> 1 -> 0) is missed; upgrade to the
+        // FPU owner word if such a difference shows.
+        for (unsigned r = 14; r <= 31; r++) {
+            std::memcpy(&c->fpr[r], &k.after.fpr[r], sizeof(u64));
+            std::memcpy(&c->ps1[r], &k.after.ps1[r], sizeof(u64));
+        }
+        c->fpscr = k.after.fpscr;
+        c->msr = (c->msr & ~k_msr_fp) | k.msr_fp_after;
     }
     c->cr = (c->cr & oracle::preserved_cr_mask) | (k.after.cr & ~oracle::preserved_cr_mask);
     c->ctr = k.after.ctr;
