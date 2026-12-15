@@ -325,7 +325,7 @@ AssignAlphaKonst	GGTP01	801DAC14	matched	GC/1.3.2	base
 SimplifyThis	GGTE01	801DAC68	94.1%	GC/1.3.2	base
 TExpAssignReg	GGTP01	801DAD78	82.3%	GC/1.3.2	base
 TExp2TevDesc	GGTP01	801DB444	39.1%	GC/1.3.2	base
-SimplifyByMerge	GGTE01	801DB4A8	missing	GC/1.3.2	base
+SimplifyByMerge	GGTE01	801DB4A8	0.1%	GC/1.3.2	base
 HSD_TExpSetReg	GGTP01	801DB844	2.8%	GC/1.3.2	base
 HSD_TExpSetupTev	GGTP01	801DBD40	matched	GC/1.3.2	base
 HSD_TExpCompile	GGTP01	801DBDAC	matched	GC/1.3.2	base
@@ -343,7 +343,7 @@ HSD_SaveContext	GGTE01	801DD1B0	matched	GC/1.3.2	base
 __assert	GGTE01	801DD248	matched	GC/1.3.2	base
 HSD_Panic	GGTE01	801DD2A4	matched	GC/1.3.2	base
 SimplifyThis	GGTP01	801DD564	94.1%	GC/1.3.2	base
-SimplifyByMerge	GGTP01	801DDDA4	missing	GC/1.3.2	base
+SimplifyByMerge	GGTP01	801DDDA4	0.1%	GC/1.3.2	base
 TExpSimplifyExtra	GGTP01	801DF56C	matched	GC/1.3.2	base
 HSD_TExpSimplify	GGTP01	801DF820	72.2%	GC/1.3.2	base
 HSD_TExpSimplify2	GGTP01	801DF8B0	70.9%	GC/1.3.2	base

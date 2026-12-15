@@ -39,7 +39,6 @@ constexpr text<8, global_id::hsd_texpdag_assert_input> texpdag_assert_input{};
 constexpr gc::guest_function<global_id::hsd_texp_get_type_call> hsd_texp_get_type{};
 constexpr gc::guest_function<global_id::hsd_texpdag_ref_call> hsd_texp_ref{};
 constexpr gc::guest_function<global_id::hsd_texpdag_unref_call> hsd_texp_unref{};
-constexpr gc::guest_function<global_id::hsd_texpdag_simplify_by_merge_call> simplify_by_merge{};
 constexpr gc::guest_function<global_id::msl_memset> msl_memset{};
 constexpr gc::guest_function<global_id::msl_assert> msl_assert{};
 
@@ -88,6 +87,94 @@ static s32 pass_through_kind_path(s32 type) {
     return type;
 }
 
+// Operation of the stage an input reads (SimplifySrc): none, above it (never), then addition.
+static s32 operation_path(s32 operation) {
+    if (GC_TAKEN(operation == HSD_TE_UNDEF))
+        return operation;
+    if (GC_TAKEN(operation > HSD_TE_UNDEF))
+        return operation;
+    GC_TAKEN(operation == GX_TEV_ADD);
+    return operation;
+}
+// Kind of the fourth input of a pass-through stage (SimplifySrc): raster colour, above it (immediate), then stage,
+// above it (texture).
+static s32 input_kind_path(s32 type) {
+    if (GC_TAKEN(type == HSD_TE_RAS))
+        return type;
+    if (GC_TAKEN(type > HSD_TE_RAS)) {
+        GC_TAKEN(type == HSD_TE_IMM);
+        return type;
+    }
+    if (GC_TAKEN(type == HSD_TE_TEV))
+        return type;
+    GC_TAKEN(type > HSD_TE_TEV);
+    return type;
+}
+// Kind of an input (SimplifyThis): raster colour, above it, then texture (at least 2).
+static s32 source_kind_path(s32 type) {
+    if (GC_TAKEN(type == HSD_TE_RAS))
+        return type;
+    if (GC_TAKEN(type > HSD_TE_RAS))
+        return type;
+    GC_TAKEN(type >= HSD_TE_TEX);
+    return type;
+}
+// Alpha operation of a stage (SimplifyThis): A8_GT, above it (A8_EQ below 16), comparisons (2 and above, 8 to 13),
+// then addition and subtraction (at least 0).
+static s32 alpha_operation_path(s32 operation) {
+    if (GC_TAKEN(operation == GX_TEV_COMP_A8_GT))
+        return operation;
+    if (GC_TAKEN(operation > GX_TEV_COMP_A8_GT)) {
+        GC_TAKEN(operation >= 16);
+        return operation;
+    }
+    if (GC_TAKEN(operation >= 2)) {
+        GC_TAKEN(operation >= GX_TEV_COMP_R8_GT);
+        return operation;
+    }
+    GC_TAKEN(operation >= GX_TEV_ADD);
+    return operation;
+}
+// Half steps of two biases added (SimplifyByMerge): 0, above it (1 below 2), then -1.
+static s32 half_steps_path(s32 steps) {
+    if (GC_TAKEN(steps == 0))
+        return steps;
+    if (GC_TAKEN(steps > 0)) {
+        GC_TAKEN(steps >= 2);
+        return steps;
+    }
+    GC_TAKEN(steps >= -1);
+    return steps;
+}
+// Scale of a stage (SimplifyByMerge): times 4, above it (divide by 2 below 4), then times 1, then times 2 (above 0).
+static s32 scale_halves_path(s32 scale) {
+    if (GC_TAKEN(scale == GX_CS_SCALE_4))
+        return scale;
+    if (GC_TAKEN(scale > GX_CS_SCALE_4)) {
+        GC_TAKEN(scale >= 4);
+        return scale;
+    }
+    if (GC_TAKEN(scale == GX_CS_SCALE_1))
+        return scale;
+    GC_TAKEN(scale > GX_CS_SCALE_1);
+    return scale;
+}
+// Halves of two scales multiplied (SimplifyByMerge): 4, above it (8), then 2, above it (3), then 1 (at least 1).
+static s32 halves_path(s32 halves) {
+    if (GC_TAKEN(halves == 4))
+        return halves;
+    if (GC_TAKEN(halves > 4)) {
+        GC_TAKEN(halves == 8);
+        return halves;
+    }
+    if (GC_TAKEN(halves == 2))
+        return halves;
+    if (GC_TAKEN(halves > 2))
+        return halves;
+    GC_TAKEN(halves >= 1);
+    return halves;
+}
+
 #include "texpdag.c"
 
 #undef stage_colour_arg
@@ -95,8 +182,8 @@ static s32 pass_through_kind_path(s32 type) {
 #undef stage_alpha_arg
 #undef zero_input
 
-// Functions of texp.c (declared in texp.h) and the one of this unit not written yet: guest code, reached through
-// their guest addresses (the gateway runs their decompiled versions where those are enabled).
+// Functions of texp.c (declared in texp.h): guest code, reached through their guest addresses (the gateway runs their
+// decompiled versions where those are enabled).
 s32 HSD_TExpGetType(PTR(HSD_TExp) texp) {
     return gcsrc::call_guest<s32>(hsd_texp_get_type.address(), texp);
 }
@@ -106,11 +193,10 @@ void HSD_TExpRef(PTR(HSD_TExp) texp, u8 sel) {
 void HSD_TExpUnref(PTR(HSD_TExp) texp, u8 sel) {
     gcsrc::call_guest<void>(hsd_texp_unref.address(), texp, sel);
 }
-s32 SimplifyByMerge(PTR(HSD_TExp) texp) {
-    return gcsrc::call_guest<s32>(simplify_by_merge.address(), texp);
-}
 
 } // namespace hsd_texpdag
 
+GC_DECOMP_EXPORT(texpdag_simplify_this, hsd_texpdag::SimplifyThis, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(texpdag_simplify_by_merge, hsd_texpdag::SimplifyByMerge, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texpdag_simplify_extra, hsd_texpdag::TExpSimplifyExtra, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_simplify2, hsd_texpdag::HSD_TExpSimplify2, gc::abi::flag_path_marked);

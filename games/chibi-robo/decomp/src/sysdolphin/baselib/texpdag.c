@@ -11,8 +11,7 @@
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. No source of this unit exists in
  * cbr_decomp: written from the disassembly of both versions (identical in US and PAL, the addresses aside). Function
  * names from doldecomp/melee's sysdolphin (names only, project rules); TExpSimplifyExtra has no Melee counterpart
- * (descriptive name). SimplifyByMerge (0x17C8 bytes) is not written yet: it stays the original's code (declared
- * below, called as a guest function). */
+ * (descriptive name), nor do the helpers SimplifyByMerge inlines (descriptive names). */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw: the
@@ -40,8 +39,6 @@ void* memset(void* destination, s32 value, u32 size);
 void __assert(const char* file, s32 line, const char* expression);
 #endif
 
-/* Not written yet (see the head of the file): the original's code. */
-s32 SimplifyByMerge(PTR(HSD_TExp) texp);
 s32 HSD_TExpSimplify(PTR(HSD_TExp) texp);
 /* Defined after HSD_TExpSimplify, which the original compiler does not inline it into. */
 static void TExpSimplifyExtra(PTR(HSD_TExp) texp);
@@ -367,13 +364,13 @@ static s32 SimplifySrc(PTR(HSD_TExp) texp)
     s32 i;
 
     for (i = 0; i < 4; i++) {
-        if (texp->tev.c_in[i].type == HSD_TE_TEV) {
+        if (GC_FALLS_THROUGH(texp->tev.c_in[i].type == HSD_TE_TEV)) {
             input = texp->tev.c_in[i].exp;
             sel = texp->tev.c_in[i].sel;
-            if (HSD_TExpSimplify(input))
+            if (GC_FALLS_THROUGH(GC_CALL(HSD_TExpSimplify)(input)))
                 changed = 1;
-            if (sel == HSD_TE_RGB) {
-                switch (input->tev.c_op) {
+            if (GC_FALLS_THROUGH(sel == HSD_TE_RGB)) {
+                switch (GC_PATH_SWITCH(input->tev.c_op, operation_path)) {
                 case HSD_TE_UNDEF:
                     /* The stage computes no colour: the input reads nothing. */
                     HSD_TExpUnref(input, sel);
@@ -382,9 +379,10 @@ static s32 SimplifySrc(PTR(HSD_TExp) texp)
                     break;
                 case GX_TEV_ADD:
                     /* 0 + 0 + d, no bias, no scale: the input is the stage's fourth input. */
-                    if (input->tev.c_in[0].sel == HSD_TE_0 && input->tev.c_in[1].sel == HSD_TE_0 &&
-                        input->tev.c_bias == 0 && input->tev.c_scale == 0) {
-                        switch (input->tev.c_in[3].type) {
+                    if (GC_FALLS_THROUGH(input->tev.c_in[0].sel == HSD_TE_0) &&
+                        GC_FALLS_THROUGH(input->tev.c_in[1].sel == HSD_TE_0) &&
+                        GC_FALLS_THROUGH(input->tev.c_bias == 0) && GC_FALLS_THROUGH(input->tev.c_scale == 0)) {
+                        switch (GC_PATH_SWITCH(input->tev.c_in[3].type, input_kind_path)) {
                         case HSD_TE_IMM:
                             texp->tev.c_in[i] = input->tev.c_in[3];
                             HSD_TExpRef(texp->tev.c_in[i].exp, texp->tev.c_in[i].sel);
@@ -393,7 +391,8 @@ static s32 SimplifySrc(PTR(HSD_TExp) texp)
                             break;
                         case HSD_TE_TEV:
                             /* Kept when it clamps the last input of a stage whose range needs it. */
-                            if (i == 3 && input->tev.c_clamp != 0 && input->tev.c_range == 1)
+                            if (GC_FALLS_THROUGH(i == 3) && GC_FALLS_THROUGH(input->tev.c_clamp != 0) &&
+                                GC_TAKEN(input->tev.c_range == 1))
                                 break;
                             texp->tev.c_in[i] = input->tev.c_in[3];
                             HSD_TExpRef(texp->tev.c_in[i].exp, texp->tev.c_in[i].sel);
@@ -402,28 +401,31 @@ static s32 SimplifySrc(PTR(HSD_TExp) texp)
                             break;
                         case HSD_TE_TEX:
                             /* One texture and one swap per stage. */
-                            if (texp->tev.tex != NULL && texp->tev.tex != input->tev.tex)
+                            if (GC_FALLS_THROUGH(texp->tev.tex != NULL) && GC_TAKEN(texp->tev.tex != input->tev.tex))
                                 break;
-                            if (texp->tev.tex_swap != HSD_TE_UNDEF && input->tev.tex_swap != HSD_TE_UNDEF &&
-                                texp->tev.tex_swap != input->tev.tex_swap)
+                            if (GC_FALLS_THROUGH(texp->tev.tex_swap != HSD_TE_UNDEF) &&
+                                GC_FALLS_THROUGH(input->tev.tex_swap != HSD_TE_UNDEF) &&
+                                GC_TAKEN(texp->tev.tex_swap != input->tev.tex_swap))
                                 break;
                             texp->tev.c_in[i] = input->tev.c_in[3];
                             texp->tev.tex = input->tev.tex;
-                            if (texp->tev.tex_swap == HSD_TE_UNDEF)
+                            if (GC_FALLS_THROUGH(texp->tev.tex_swap == HSD_TE_UNDEF))
                                 texp->tev.tex_swap = input->tev.tex_swap;
                             HSD_TExpUnref(input, sel);
                             changed = 1;
                             break;
                         case HSD_TE_RAS:
                             /* One colour channel and one swap per stage. */
-                            if (texp->tev.chan != HSD_TE_UNDEF && texp->tev.chan != input->tev.chan)
+                            if (GC_FALLS_THROUGH(texp->tev.chan != HSD_TE_UNDEF) &&
+                                GC_TAKEN(texp->tev.chan != input->tev.chan))
                                 break;
-                            if (texp->tev.ras_swap != HSD_TE_UNDEF && input->tev.ras_swap != HSD_TE_UNDEF &&
-                                texp->tev.ras_swap != input->tev.ras_swap)
+                            if (GC_FALLS_THROUGH(texp->tev.ras_swap != HSD_TE_UNDEF) &&
+                                GC_FALLS_THROUGH(input->tev.ras_swap != HSD_TE_UNDEF) &&
+                                GC_TAKEN(texp->tev.ras_swap != input->tev.ras_swap))
                                 break;
                             texp->tev.c_in[i] = input->tev.c_in[3];
                             texp->tev.chan = input->tev.chan;
-                            if (texp->tev.ras_swap == HSD_TE_UNDEF)
+                            if (GC_FALLS_THROUGH(texp->tev.ras_swap == HSD_TE_UNDEF))
                                 texp->tev.ras_swap = input->tev.ras_swap;
                             HSD_TExpUnref(input, sel);
                             changed = 1;
@@ -433,7 +435,7 @@ static s32 SimplifySrc(PTR(HSD_TExp) texp)
                     break;
                 }
             } else {
-                switch (input->tev.a_op) {
+                switch (GC_PATH_SWITCH(input->tev.a_op, operation_path)) {
                 case HSD_TE_UNDEF:
                     /* The stage computes no alpha: the input reads nothing. */
                     HSD_TExpUnref(input, sel);
@@ -446,24 +448,26 @@ static s32 SimplifySrc(PTR(HSD_TExp) texp)
                 }
             }
         }
+        GC_TAKEN(i < 3); /* the original tests the end of the loop at its bottom only */
     }
 
     for (i = 0; i < 4; i++) {
-        if (texp->tev.a_in[i].type == HSD_TE_TEV) {
+        if (GC_FALLS_THROUGH(texp->tev.a_in[i].type == HSD_TE_TEV)) {
             input = texp->tev.a_in[i].exp;
             sel = texp->tev.a_in[i].sel;
             /* Here the original ignores whether the input changed. */
-            HSD_TExpSimplify(input);
-            switch (input->tev.a_op) {
+            GC_CALL(HSD_TExpSimplify)(input);
+            switch (GC_PATH_SWITCH(input->tev.a_op, operation_path)) {
             case HSD_TE_UNDEF:
                 HSD_TExpUnref(input, sel);
                 texp->tev.a_in[i] = zero_input;
                 changed = 1;
                 break;
             case GX_TEV_ADD:
-                if (input->tev.a_in[0].sel == HSD_TE_0 && input->tev.a_in[1].sel == HSD_TE_0 &&
-                    input->tev.a_bias == 0 && input->tev.a_scale == 0) {
-                    switch (input->tev.a_in[3].type) {
+                if (GC_FALLS_THROUGH(input->tev.a_in[0].sel == HSD_TE_0) &&
+                    GC_FALLS_THROUGH(input->tev.a_in[1].sel == HSD_TE_0) && GC_FALLS_THROUGH(input->tev.a_bias == 0) &&
+                    GC_FALLS_THROUGH(input->tev.a_scale == 0)) {
+                    switch (GC_PATH_SWITCH(input->tev.a_in[3].type, input_kind_path)) {
                     case HSD_TE_IMM:
                         texp->tev.a_in[i] = input->tev.a_in[3];
                         HSD_TExpRef(texp->tev.a_in[i].exp, texp->tev.a_in[i].sel);
@@ -472,7 +476,8 @@ static s32 SimplifySrc(PTR(HSD_TExp) texp)
                         /* The original has no break here: it goes on with the stage case (input reference
                          * taken and released a second time). */
                     case HSD_TE_TEV:
-                        if (i == 3 && input->tev.a_clamp != 0 && input->tev.a_range == 1)
+                        if (GC_FALLS_THROUGH(i == 3) && GC_FALLS_THROUGH(input->tev.a_clamp != 0) &&
+                            GC_TAKEN(input->tev.a_range == 1))
                             break;
                         texp->tev.a_in[i] = input->tev.a_in[3];
                         HSD_TExpRef(texp->tev.a_in[i].exp, texp->tev.a_in[i].sel);
@@ -480,7 +485,7 @@ static s32 SimplifySrc(PTR(HSD_TExp) texp)
                         changed = 1;
                         break;
                     case HSD_TE_TEX:
-                        if (texp->tev.tex != NULL && texp->tev.tex != input->tev.tex)
+                        if (GC_FALLS_THROUGH(texp->tev.tex != NULL) && GC_TAKEN(texp->tev.tex != input->tev.tex))
                             break;
                         texp->tev.a_in[i] = input->tev.a_in[3];
                         texp->tev.tex = input->tev.tex;
@@ -488,7 +493,8 @@ static s32 SimplifySrc(PTR(HSD_TExp) texp)
                         changed = 1;
                         break;
                     case HSD_TE_RAS:
-                        if (texp->tev.chan != HSD_TE_UNDEF && texp->tev.chan != input->tev.chan)
+                        if (GC_FALLS_THROUGH(texp->tev.chan != HSD_TE_UNDEF) &&
+                            GC_TAKEN(texp->tev.chan != input->tev.chan))
                             break;
                         texp->tev.a_in[i] = input->tev.a_in[3];
                         texp->tev.chan = input->tev.chan;
@@ -500,6 +506,7 @@ static s32 SimplifySrc(PTR(HSD_TExp) texp)
                 break;
             }
         }
+        GC_TAKEN(i < 3); /* the original tests the end of the loop at its bottom only */
     }
     return changed;
 }
@@ -523,7 +530,7 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
         colour_ras = -1;
         alpha_ras = -1;
         for (i = 0; i < 4; i++) {
-            switch (texp->tev.c_in[i].type) {
+            switch (GC_PATH_SWITCH(texp->tev.c_in[i].type, source_kind_path)) {
             case HSD_TE_TEX:
                 colour_tex = i;
                 break;
@@ -531,7 +538,7 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
                 colour_ras = i;
                 break;
             }
-            switch (texp->tev.a_in[i].type) {
+            switch (GC_PATH_SWITCH(texp->tev.a_in[i].type, source_kind_path)) {
             case HSD_TE_TEX:
                 alpha_tex = i;
                 break;
@@ -539,39 +546,45 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
                 alpha_ras = i;
                 break;
             }
+            /* The original runs the loop body twice per turn and counts the turns in CTR (bdnz). */
+            if (i & 1)
+                GC_TAKEN(i < 3);
         }
-        if (colour_tex == -1 && alpha_tex == -1) {
+        if (GC_FALLS_THROUGH(colour_tex == -1) && GC_FALLS_THROUGH(alpha_tex == -1)) {
             texp->tev.tex = NULL;
             texp->tev.tex_swap = HSD_TE_UNDEF;
         }
-        if (colour_ras == -1 && alpha_ras == -1) {
+        if (GC_FALLS_THROUGH(colour_ras == -1) && GC_FALLS_THROUGH(alpha_ras == -1)) {
             texp->tev.chan = HSD_TE_UNDEF;
             texp->tev.ras_swap = HSD_TE_UNDEF;
         }
 
         changed = 0;
         /* The colour part, unless the alpha operation is a comparison of colour components (8-13). */
-        if (texp->tev.a_op == HSD_TE_UNDEF || texp->tev.a_op == GX_TEV_COMP_A8_GT ||
-            texp->tev.a_op == GX_TEV_COMP_A8_EQ || texp->tev.a_op == GX_TEV_ADD || texp->tev.a_op == GX_TEV_SUB) {
-            if (texp->tev.c_op != HSD_TE_UNDEF && texp->tev.c_ref == 0) {
+        if (GC_TAKEN(texp->tev.a_op == HSD_TE_UNDEF) ||
+            GC_TAKEN(texp->tev.a_op == GX_TEV_COMP_A8_GT || texp->tev.a_op == GX_TEV_COMP_A8_EQ) ||
+            GC_TAKEN(texp->tev.a_op == GX_TEV_ADD) || GC_FALLS_THROUGH(texp->tev.a_op == GX_TEV_SUB)) {
+            if (GC_FALLS_THROUGH(texp->tev.c_op != HSD_TE_UNDEF) && GC_FALLS_THROUGH(texp->tev.c_ref == 0)) {
                 texp->tev.c_op = HSD_TE_UNDEF;
                 for (i = 0; i < 4; i++) {
                     HSD_TExpUnref(texp->tev.c_in[i].exp, texp->tev.c_in[i].sel);
                     texp->tev.c_in[i] = zero_input;
+                    GC_TAKEN(i < 3); /* the original tests the end of the loop at its bottom only */
                 }
                 changed = 1;
             }
-            switch (texp->tev.c_op) {
+            switch (GC_PATH_JUMP_TABLE(texp->tev.c_op, 16)) {
             case GX_TEV_ADD:
             case GX_TEV_SUB:
                 /* (1 - c) * a + c * b + d: with c = 0, b is not read; with c = 1, a is not read. */
-                if (texp->tev.c_in[2].sel == HSD_TE_0) {
-                    if (texp->tev.c_in[1].sel != HSD_TE_0) {
+                if (GC_FALLS_THROUGH(texp->tev.c_in[2].sel == HSD_TE_0)) {
+                    if (GC_FALLS_THROUGH(texp->tev.c_in[1].sel != HSD_TE_0)) {
                         HSD_TExpUnref(texp->tev.c_in[1].exp, texp->tev.c_in[1].sel);
                         texp->tev.c_in[1] = zero_input;
                         changed = 1;
                     }
-                    if (texp->tev.c_op == GX_TEV_ADD && texp->tev.c_in[3].sel == HSD_TE_0) {
+                    if (GC_FALLS_THROUGH(texp->tev.c_op == GX_TEV_ADD) &&
+                        GC_FALLS_THROUGH(texp->tev.c_in[3].sel == HSD_TE_0)) {
                         /* a + 0: a becomes the added input. */
                         texp->tev.c_in[3] = texp->tev.c_in[0];
                         texp->tev.c_in[0] = zero_input;
@@ -579,28 +592,31 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
                         changed = 1;
                     }
                 }
-                if (texp->tev.c_in[2].sel == HSD_TE_1) {
-                    if (texp->tev.c_in[0].sel != HSD_TE_0) {
+                if (GC_FALLS_THROUGH(texp->tev.c_in[2].sel == HSD_TE_1)) {
+                    if (GC_FALLS_THROUGH(texp->tev.c_in[0].sel != HSD_TE_0)) {
                         HSD_TExpUnref(texp->tev.c_in[0].exp, texp->tev.c_in[0].sel);
                         texp->tev.c_in[0] = zero_input;
                         changed = 1;
                     }
-                    if (texp->tev.c_op == GX_TEV_ADD && texp->tev.c_in[3].sel == HSD_TE_0) {
+                    if (GC_FALLS_THROUGH(texp->tev.c_op == GX_TEV_ADD) &&
+                        GC_FALLS_THROUGH(texp->tev.c_in[3].sel == HSD_TE_0)) {
                         texp->tev.c_in[3] = texp->tev.c_in[1];
                         texp->tev.c_in[1] = zero_input;
                         texp->tev.c_in[2] = zero_input;
                         changed = 1;
                     }
                 }
-                if (texp->tev.c_in[0].sel == HSD_TE_0 && texp->tev.c_in[1].sel == HSD_TE_1) {
+                if (GC_FALLS_THROUGH(texp->tev.c_in[0].sel == HSD_TE_0) &&
+                    GC_FALLS_THROUGH(texp->tev.c_in[1].sel == HSD_TE_1)) {
                     /* 0 * (1 - c) + 1 * c: the factor itself. */
                     texp->tev.c_in[0] = texp->tev.c_in[2];
                     texp->tev.c_in[1] = zero_input;
                     texp->tev.c_in[2] = zero_input;
                     changed = 1;
                 }
-                if (texp->tev.c_in[0].sel == HSD_TE_0 && texp->tev.c_in[1].sel == HSD_TE_0 &&
-                    texp->tev.c_in[3].sel == HSD_TE_0 && texp->tev.c_bias == 0) {
+                if (GC_FALLS_THROUGH(texp->tev.c_in[0].sel == HSD_TE_0) &&
+                    GC_FALLS_THROUGH(texp->tev.c_in[1].sel == HSD_TE_0) &&
+                    GC_FALLS_THROUGH(texp->tev.c_in[3].sel == HSD_TE_0) && GC_FALLS_THROUGH(texp->tev.c_bias == 0)) {
                     /* Nothing left to compute. */
                     texp->tev.c_op = HSD_TE_UNDEF;
                     HSD_TExpUnref(texp->tev.c_in[2].exp, texp->tev.c_in[2].sel);
@@ -613,14 +629,14 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
             case GX_TEV_COMP_BGR24_GT:
             case GX_TEV_COMP_RGB8_GT:
                 /* a > b with b = 0 or a = 0: no comparison left (d alone, or d plus c). */
-                if (texp->tev.c_in[2].sel == HSD_TE_0) {
+                if (GC_FALLS_THROUGH(texp->tev.c_in[2].sel == HSD_TE_0)) {
                     texp->tev.c_op = GX_TEV_ADD;
                     HSD_TExpUnref(texp->tev.c_in[0].exp, texp->tev.c_in[0].sel);
                     texp->tev.c_in[0] = zero_input;
                     HSD_TExpUnref(texp->tev.c_in[1].exp, texp->tev.c_in[1].sel);
                     texp->tev.c_in[1] = zero_input;
                     changed = 1;
-                } else if (texp->tev.c_in[0].sel == HSD_TE_0) {
+                } else if (GC_FALLS_THROUGH(texp->tev.c_in[0].sel == HSD_TE_0)) {
                     texp->tev.c_op = GX_TEV_ADD;
                     HSD_TExpUnref(texp->tev.c_in[1].exp, texp->tev.c_in[1].sel);
                     texp->tev.c_in[1] = zero_input;
@@ -634,14 +650,15 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
             case GX_TEV_COMP_BGR24_EQ:
             case GX_TEV_COMP_RGB8_EQ:
                 /* a == b with c = 0, or with a = b = 0 (always equal: d plus c). */
-                if (texp->tev.c_in[2].sel == HSD_TE_0) {
+                if (GC_FALLS_THROUGH(texp->tev.c_in[2].sel == HSD_TE_0)) {
                     texp->tev.c_op = GX_TEV_ADD;
                     HSD_TExpUnref(texp->tev.c_in[0].exp, texp->tev.c_in[0].sel);
                     texp->tev.c_in[0] = zero_input;
                     HSD_TExpUnref(texp->tev.c_in[1].exp, texp->tev.c_in[1].sel);
                     texp->tev.c_in[1] = zero_input;
                     changed = 1;
-                } else if (texp->tev.c_in[0].sel == HSD_TE_0 && texp->tev.c_in[1].sel == HSD_TE_0) {
+                } else if (GC_FALLS_THROUGH(texp->tev.c_in[0].sel == HSD_TE_0) &&
+                           GC_FALLS_THROUGH(texp->tev.c_in[1].sel == HSD_TE_0)) {
                     texp->tev.c_op = GX_TEV_ADD;
                     texp->tev.c_in[0] = texp->tev.c_in[2];
                     texp->tev.c_in[2] = zero_input;
@@ -652,44 +669,48 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
         }
 
         /* The alpha part, the same way. */
-        if (texp->tev.a_op != HSD_TE_UNDEF && texp->tev.a_ref == 0) {
+        if (GC_FALLS_THROUGH(texp->tev.a_op != HSD_TE_UNDEF) && GC_FALLS_THROUGH(texp->tev.a_ref == 0)) {
             texp->tev.a_op = HSD_TE_UNDEF;
             for (i = 0; i < 4; i++) {
                 HSD_TExpUnref(texp->tev.a_in[i].exp, texp->tev.a_in[i].sel);
                 texp->tev.a_in[i] = zero_input;
+                GC_TAKEN(i < 3); /* the original tests the end of the loop at its bottom only */
             }
             changed = 1;
         }
-        switch (texp->tev.a_op) {
+        switch (GC_PATH_SWITCH(texp->tev.a_op, alpha_operation_path)) {
         case GX_TEV_ADD:
         case GX_TEV_SUB:
-            if (texp->tev.a_in[2].sel == HSD_TE_0) {
-                if (texp->tev.a_in[1].sel != HSD_TE_0) {
+            if (GC_FALLS_THROUGH(texp->tev.a_in[2].sel == HSD_TE_0)) {
+                if (GC_FALLS_THROUGH(texp->tev.a_in[1].sel != HSD_TE_0)) {
                     HSD_TExpUnref(texp->tev.a_in[1].exp, texp->tev.a_in[1].sel);
                     texp->tev.a_in[1] = zero_input;
                     changed = 1;
                 }
-                if (texp->tev.a_op == GX_TEV_ADD && texp->tev.a_in[3].sel == HSD_TE_0) {
+                if (GC_FALLS_THROUGH(texp->tev.a_op == GX_TEV_ADD) &&
+                    GC_FALLS_THROUGH(texp->tev.a_in[3].sel == HSD_TE_0)) {
                     texp->tev.a_in[3] = texp->tev.a_in[0];
                     texp->tev.a_in[0] = zero_input;
                     changed = 1;
                 }
             }
-            if (texp->tev.a_in[2].sel == HSD_TE_1) {
-                if (texp->tev.a_in[0].sel != HSD_TE_0) {
+            if (GC_FALLS_THROUGH(texp->tev.a_in[2].sel == HSD_TE_1)) {
+                if (GC_FALLS_THROUGH(texp->tev.a_in[0].sel != HSD_TE_0)) {
                     HSD_TExpUnref(texp->tev.a_in[0].exp, texp->tev.a_in[0].sel);
                     texp->tev.a_in[0] = zero_input;
                     changed = 1;
                 }
-                if (texp->tev.a_op == GX_TEV_ADD && texp->tev.a_in[3].sel == HSD_TE_0) {
+                if (GC_FALLS_THROUGH(texp->tev.a_op == GX_TEV_ADD) &&
+                    GC_FALLS_THROUGH(texp->tev.a_in[3].sel == HSD_TE_0)) {
                     texp->tev.a_in[3] = texp->tev.a_in[1];
                     texp->tev.a_in[1] = zero_input;
                     texp->tev.a_in[2] = zero_input;
                     changed = 1;
                 }
             }
-            if (texp->tev.a_in[0].sel == HSD_TE_0 && texp->tev.a_in[1].sel == HSD_TE_0 &&
-                texp->tev.a_in[3].sel == HSD_TE_0) {
+            if (GC_FALLS_THROUGH(texp->tev.a_in[0].sel == HSD_TE_0) &&
+                GC_FALLS_THROUGH(texp->tev.a_in[1].sel == HSD_TE_0) &&
+                GC_FALLS_THROUGH(texp->tev.a_in[3].sel == HSD_TE_0)) {
                 texp->tev.a_op = HSD_TE_UNDEF;
                 changed = 1;
             }
@@ -700,7 +721,7 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
         case GX_TEV_COMP_GR16_EQ:
         case GX_TEV_COMP_BGR24_GT:
         case GX_TEV_COMP_BGR24_EQ:
-            if (texp->tev.a_in[2].sel == HSD_TE_0) {
+            if (GC_FALLS_THROUGH(texp->tev.a_in[2].sel == HSD_TE_0)) {
                 texp->tev.a_op = GX_TEV_ADD;
                 HSD_TExpUnref(texp->tev.a_in[0].exp, texp->tev.a_in[0].sel);
                 texp->tev.a_in[0] = zero_input;
@@ -710,14 +731,14 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
             }
             break;
         case GX_TEV_COMP_A8_GT:
-            if (texp->tev.a_in[2].sel == HSD_TE_0) {
+            if (GC_FALLS_THROUGH(texp->tev.a_in[2].sel == HSD_TE_0)) {
                 texp->tev.a_op = GX_TEV_ADD;
                 HSD_TExpUnref(texp->tev.a_in[0].exp, texp->tev.a_in[0].sel);
                 texp->tev.a_in[0] = zero_input;
                 HSD_TExpUnref(texp->tev.a_in[1].exp, texp->tev.a_in[1].sel);
                 texp->tev.a_in[1] = zero_input;
                 changed = 1;
-            } else if (texp->tev.a_in[0].sel == HSD_TE_0) {
+            } else if (GC_FALLS_THROUGH(texp->tev.a_in[0].sel == HSD_TE_0)) {
                 texp->tev.a_op = GX_TEV_ADD;
                 HSD_TExpUnref(texp->tev.a_in[1].exp, texp->tev.a_in[1].sel);
                 texp->tev.a_in[1] = zero_input;
@@ -727,14 +748,15 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
             }
             break;
         case GX_TEV_COMP_A8_EQ:
-            if (texp->tev.a_in[2].sel == HSD_TE_0) {
+            if (GC_FALLS_THROUGH(texp->tev.a_in[2].sel == HSD_TE_0)) {
                 texp->tev.a_op = GX_TEV_ADD;
                 HSD_TExpUnref(texp->tev.a_in[0].exp, texp->tev.a_in[0].sel);
                 texp->tev.a_in[0] = zero_input;
                 HSD_TExpUnref(texp->tev.a_in[1].exp, texp->tev.a_in[1].sel);
                 texp->tev.a_in[1] = zero_input;
                 changed = 1;
-            } else if (texp->tev.a_in[0].sel == HSD_TE_0 && texp->tev.a_in[1].sel == HSD_TE_0) {
+            } else if (GC_FALLS_THROUGH(texp->tev.a_in[0].sel == HSD_TE_0) &&
+                       GC_FALLS_THROUGH(texp->tev.a_in[1].sel == HSD_TE_0)) {
                 texp->tev.a_op = GX_TEV_ADD;
                 texp->tev.a_in[0] = texp->tev.a_in[2];
                 texp->tev.a_in[2] = zero_input;
@@ -742,9 +764,482 @@ static s32 SimplifyThis(PTR(HSD_TExp) texp)
             }
             break;
         }
-        if (changed)
+        if (GC_FALLS_THROUGH(changed))
             result = 1;
-    } while (changed);
+    } while (GC_TAKEN(changed));
+    return result;
+}
+
+/* The helpers below are inlined by the original compiler into SimplifyByMerge, once per use: their path marks count
+ * in it (every use has the same branches). */
+
+/* A stage and the stage it reads cannot become one stage when they use two different textures or two different
+ * colour channels. Returns 1 then. */
+static inline s32 UsesOtherSource(PTR(HSD_TExp) texp, PTR(HSD_TExp) input)
+{
+    if (GC_FALLS_THROUGH(texp->tev.tex != NULL) && GC_FALLS_THROUGH(input->tev.tex != NULL) &&
+        GC_FALLS_THROUGH(texp->tev.tex != input->tev.tex))
+        return 1;
+    if (GC_FALLS_THROUGH(texp->tev.chan != HSD_TE_UNDEF) && GC_FALLS_THROUGH(input->tev.chan != HSD_TE_UNDEF) &&
+        GC_FALLS_THROUGH(texp->tev.chan != input->tev.chan))
+        return 1;
+    return 0;
+}
+
+/* Whether one of the stage's colour (alpha) inputs is a constant node: a merged stage keeps one constant at most. */
+static inline s32 HasConstantColourInput(PTR(HSD_TExp) texp)
+{
+    return GC_TAKEN(texp->tev.c_in[0].type == HSD_TE_CNST) || GC_TAKEN(texp->tev.c_in[1].type == HSD_TE_CNST) ||
+           GC_TAKEN(texp->tev.c_in[2].type == HSD_TE_CNST) || GC_FALLS_THROUGH(texp->tev.c_in[3].type == HSD_TE_CNST);
+}
+
+static inline s32 HasConstantAlphaInput(PTR(HSD_TExp) texp)
+{
+    return GC_TAKEN(texp->tev.a_in[0].type == HSD_TE_CNST) || GC_TAKEN(texp->tev.a_in[1].type == HSD_TE_CNST) ||
+           GC_TAKEN(texp->tev.a_in[2].type == HSD_TE_CNST) || GC_FALLS_THROUGH(texp->tev.a_in[3].type == HSD_TE_CNST);
+}
+
+/* A GX bias as a number of half steps: +1, -1 or 0. */
+static inline s32 BiasHalfSteps(u8 bias)
+{
+    switch (GC_PATH_SWITCH(bias, bias_path)) {
+    case GX_TB_ADDHALF:
+        return 1;
+    case GX_TB_SUBHALF:
+        return -1;
+    default:
+        return 0;
+    }
+}
+
+/* The GX bias of a number of half steps, in `*bias`. Returns 0 when no bias gives it. */
+static inline s32 BiasOfHalfSteps(s32 steps, u8* bias)
+{
+    switch (GC_PATH_SWITCH(steps, half_steps_path)) {
+    case 0:
+        *bias = GX_TB_ZERO;
+        break;
+    case 1:
+        *bias = GX_TB_ADDHALF;
+        break;
+    case -1:
+        *bias = GX_TB_SUBHALF;
+        break;
+    default:
+        return 0;
+    }
+    return 1;
+}
+
+/* A GX scale as a number of halves (1 = times 1/2, 2 = times 1, 4 = times 2, 8 = times 4). */
+static inline s32 ScaleHalves(u8 scale)
+{
+    switch (GC_PATH_SWITCH(scale, scale_halves_path)) {
+    case GX_CS_SCALE_1:
+        return 2;
+    case GX_CS_SCALE_2:
+        return 4;
+    case GX_CS_SCALE_4:
+        return 8;
+    case GX_CS_DIVIDE_2:
+        return 1;
+    default:
+        return 2;
+    }
+}
+
+/* The GX scale of a number of halves, in `*scale`. Returns 0 when no scale gives it. */
+static inline s32 ScaleOfHalves(s32 halves, u8* scale)
+{
+    switch (GC_PATH_SWITCH(halves, halves_path)) {
+    case 1:
+        *scale = GX_CS_DIVIDE_2;
+        break;
+    case 2:
+        *scale = GX_CS_SCALE_1;
+        break;
+    case 4:
+        *scale = GX_CS_SCALE_2;
+        break;
+    case 8:
+        *scale = GX_CS_SCALE_4;
+        break;
+    default:
+        return 0;
+    }
+    return 1;
+}
+
+/* The scale of two scales applied one after the other, in `*scale`. Returns 0 when no GX scale gives it. */
+static inline s32 CombineScales(u8 outer, u8 inner, u8* scale)
+{
+    s32 halves = ScaleHalves(outer);
+
+    halves *= ScaleHalves(inner);
+    return ScaleOfHalves(halves / 2, scale);
+}
+
+/* The merged stage takes the texture, the colour channel and the swaps of the stage it absorbs where it has none. */
+static inline void TakeSources(PTR(HSD_TExp) texp, PTR(HSD_TExp) input)
+{
+    if (GC_FALLS_THROUGH(texp->tev.tex == NULL))
+        texp->tev.tex = input->tev.tex;
+    if (GC_FALLS_THROUGH(texp->tev.chan == HSD_TE_UNDEF))
+        texp->tev.chan = input->tev.chan;
+    if (GC_FALLS_THROUGH(texp->tev.tex_swap == HSD_TE_UNDEF))
+        texp->tev.tex_swap = input->tev.tex_swap;
+    if (GC_FALLS_THROUGH(texp->tev.ras_swap == HSD_TE_UNDEF))
+        texp->tev.ras_swap = input->tev.ras_swap;
+}
+
+/* Colour, first case: the stage computes a ± d (its factor c is 0) and its a (or, for an addition, its d) is the
+ * colour of a stage that adds nothing of its own (no d), stays in [0, 1] and shares the textures, the colour channel
+ * and at most one constant: that stage's a, b, c and operation replace the a, and the biases or the scales add up.
+ * Returns 1 if the stage changed. */
+static inline s32 MergeColourStage(PTR(HSD_TExp) texp)
+{
+    PTR(HSD_TExp) input;
+    u8 sel;
+    u8 bias;
+    u8 scale;
+    s32 steps;
+    s32 i;
+    HSD_TEArg swap;
+
+    if (!(GC_TAKEN(texp->tev.c_op == GX_TEV_ADD) || GC_FALLS_THROUGH(texp->tev.c_op == GX_TEV_SUB)))
+        return 0;
+    if (!GC_FALLS_THROUGH(texp->tev.c_in[2].sel == HSD_TE_0))
+        return 0;
+    input = texp->tev.c_in[0].exp;
+    sel = texp->tev.c_in[0].sel;
+    if (!(GC_FALLS_THROUGH(texp->tev.c_in[0].type == HSD_TE_TEV) && GC_FALLS_THROUGH(sel == HSD_TE_RGB) &&
+          GC_FALLS_THROUGH(input->tev.c_range == 0) && GC_FALLS_THROUGH(input->tev.c_in[3].sel == HSD_TE_0) &&
+          GC_FALLS_THROUGH(!UsesOtherSource(texp, input)) &&
+          (GC_TAKEN(!HasConstantColourInput(texp)) || GC_TAKEN(!HasConstantColourInput(input))))) {
+        /* The a cannot be merged: for an addition, the d can, once swapped with the a. */
+        input = texp->tev.c_in[3].exp;
+        sel = texp->tev.c_in[3].sel;
+        if (!(GC_FALLS_THROUGH(texp->tev.c_op == GX_TEV_ADD) &&
+              GC_FALLS_THROUGH(texp->tev.c_in[3].type == HSD_TE_TEV) && GC_FALLS_THROUGH(sel == HSD_TE_RGB) &&
+              GC_FALLS_THROUGH(input->tev.c_range == 0) && GC_FALLS_THROUGH(input->tev.c_in[3].sel == HSD_TE_0) &&
+              GC_FALLS_THROUGH(!UsesOtherSource(texp, input)) &&
+              (GC_TAKEN(!HasConstantColourInput(texp)) || GC_FALLS_THROUGH(!HasConstantColourInput(input)))))
+            return 0;
+        /* The a becomes the d: a stage there must stay in [0, 1] or be clamped. */
+        if (GC_FALLS_THROUGH(texp->tev.c_in[0].type == HSD_TE_TEV)) {
+            if (GC_FALLS_THROUGH(texp->tev.c_in[0].sel == HSD_TE_RGB)) {
+                if (GC_FALLS_THROUGH(texp->tev.c_in[0].exp->tev.c_range != 0) &&
+                    GC_TAKEN(texp->tev.c_in[0].exp->tev.c_clamp != 1))
+                    return 0;
+            } else {
+                if (GC_FALLS_THROUGH(texp->tev.c_in[0].exp->tev.a_range != 0) &&
+                    GC_TAKEN(texp->tev.c_in[0].exp->tev.a_clamp != 1))
+                    return 0;
+            }
+        }
+        swap = texp->tev.c_in[0];
+        texp->tev.c_in[0] = texp->tev.c_in[3];
+        texp->tev.c_in[3] = swap;
+    }
+
+    if (GC_FALLS_THROUGH(input->tev.c_scale == GX_CS_SCALE_1)) {
+        /* The biases add up (the input's one subtracted by a subtraction). */
+        steps = BiasHalfSteps(input->tev.c_bias);
+        if (GC_FALLS_THROUGH(texp->tev.c_op == GX_TEV_SUB))
+            steps = -steps;
+        steps += BiasHalfSteps(texp->tev.c_bias);
+        if (!GC_FALLS_THROUGH(BiasOfHalfSteps(steps, &bias)))
+            return 0;
+        scale = texp->tev.c_scale;
+    } else {
+        /* The input is scaled: the stage must add nothing and have no bias, then the scales multiply. */
+        if (!(GC_FALLS_THROUGH(texp->tev.c_in[3].sel == HSD_TE_0) && GC_FALLS_THROUGH(texp->tev.c_bias == GX_TB_ZERO)))
+            return 0;
+        if (!GC_FALLS_THROUGH(CombineScales(texp->tev.c_scale, input->tev.c_scale, &scale)))
+            return 0;
+        bias = input->tev.c_bias;
+    }
+
+    /* Subtracting a subtraction adds. */
+    if (GC_FALLS_THROUGH(texp->tev.c_op == GX_TEV_SUB))
+        texp->tev.c_op = input->tev.c_op == GX_TEV_ADD ? GX_TEV_SUB : GX_TEV_ADD;
+    else
+        texp->tev.c_op = input->tev.c_op;
+    for (i = 0; i < 3; i++) {
+        texp->tev.c_in[i] = input->tev.c_in[i];
+        HSD_TExpRef(texp->tev.c_in[i].exp, texp->tev.c_in[i].sel);
+        GC_TAKEN(i < 2); /* the original tests the end of the loop at its bottom only */
+    }
+    texp->tev.c_bias = bias;
+    texp->tev.c_scale = scale;
+    HSD_TExpUnref(input, sel);
+    TakeSources(texp, input);
+    return 1;
+}
+
+/* Colour, second case: the stage's d is the colour of a stage that shares the textures, the colour channel and at
+ * most one constant. A clamped stage that may leave [0, 1] replaces the whole stage when the stage only adds it (a, c
+ * and the bias 0); any other is merged into the d when the inputs and biases allow it. Returns 1 if the stage
+ * changed. */
+static inline s32 MergeColourAddend(PTR(HSD_TExp) texp)
+{
+    PTR(HSD_TExp) input = texp->tev.c_in[3].exp;
+    PTR(HSD_TExp) replaced;
+    u8 sel = texp->tev.c_in[3].sel;
+    u8 replaced_sel;
+    u8 bias;
+    u8 scale;
+    s32 steps;
+    s32 i;
+
+    if (!(GC_FALLS_THROUGH(texp->tev.c_in[3].type == HSD_TE_TEV) && GC_FALLS_THROUGH(sel == HSD_TE_RGB) &&
+          GC_FALLS_THROUGH(!UsesOtherSource(texp, input)) &&
+          (GC_TAKEN(!HasConstantColourInput(texp)) || GC_FALLS_THROUGH(!HasConstantColourInput(input)))))
+        return 0;
+
+    if (GC_FALLS_THROUGH(input->tev.c_range != 0) && GC_FALLS_THROUGH(input->tev.c_clamp == 1)) {
+        /* The clamped stage takes the place of this one: this one only scales it. */
+        if (!(GC_FALLS_THROUGH(texp->tev.c_in[0].sel == HSD_TE_0) && GC_FALLS_THROUGH(texp->tev.c_in[2].sel == HSD_TE_0) &&
+              GC_FALLS_THROUGH(texp->tev.c_bias == GX_TB_ZERO) &&
+              GC_FALLS_THROUGH(texp->tev.c_scale != GX_CS_DIVIDE_2)))
+            return 0;
+        if (!GC_FALLS_THROUGH(CombineScales(texp->tev.c_scale, input->tev.c_scale, &scale)))
+            return 0;
+        texp->tev.c_bias = input->tev.c_bias;
+        texp->tev.c_scale = scale;
+        if (GC_FALLS_THROUGH(texp->tev.c_clamp != 1))
+            texp->tev.c_clamp = input->tev.c_clamp;
+        TakeSources(texp, input);
+        for (i = 0; i < 4; i++) {
+            replaced = texp->tev.c_in[i].exp;
+            replaced_sel = texp->tev.c_in[i].sel;
+            texp->tev.c_in[i] = input->tev.c_in[i];
+            HSD_TExpRef(texp->tev.c_in[i].exp, texp->tev.c_in[i].sel);
+            HSD_TExpUnref(replaced, replaced_sel);
+            GC_TAKEN(i < 3); /* the original tests the end of the loop at its bottom only */
+        }
+        return 1;
+    }
+
+    /* An alpha comparison of colour components (8-13) reads the colour inputs: the input stage must then pass its d
+     * alone. */
+    if (!(GC_TAKEN(texp->tev.a_op == HSD_TE_UNDEF) ||
+          GC_TAKEN(texp->tev.a_op == GX_TEV_COMP_A8_GT || texp->tev.a_op == GX_TEV_COMP_A8_EQ) ||
+          GC_TAKEN(texp->tev.a_op <= GX_TEV_SUB))) {
+        if (!(GC_FALLS_THROUGH(input->tev.c_in[0].sel == HSD_TE_0) &&
+              GC_FALLS_THROUGH(input->tev.c_in[1].sel == HSD_TE_0) &&
+              GC_FALLS_THROUGH(input->tev.c_in[2].sel == HSD_TE_0)))
+            return 0;
+    }
+    if (GC_FALLS_THROUGH(input->tev.c_scale == GX_CS_SCALE_1)) {
+        /* Only one of the two stages may compute something of its own besides its d. */
+        if (!(GC_FALLS_THROUGH(texp->tev.c_in[0].sel == HSD_TE_0) && GC_TAKEN(texp->tev.c_in[2].sel == HSD_TE_0))) {
+            if (!(GC_FALLS_THROUGH(input->tev.c_in[0].sel == HSD_TE_0) &&
+                  GC_FALLS_THROUGH(input->tev.c_in[2].sel == HSD_TE_0)))
+                return 0;
+        }
+        steps = BiasHalfSteps(input->tev.c_bias);
+        steps += BiasHalfSteps(texp->tev.c_bias);
+        if (!GC_FALLS_THROUGH(BiasOfHalfSteps(steps, &bias)))
+            return 0;
+        scale = texp->tev.c_scale;
+    } else {
+        /* The input is scaled: this stage must only add it, without bias; then the scales multiply. */
+        if (!(GC_FALLS_THROUGH(texp->tev.c_in[0].sel == HSD_TE_0) && GC_FALLS_THROUGH(texp->tev.c_in[1].sel == HSD_TE_0) &&
+              GC_FALLS_THROUGH(texp->tev.c_in[2].sel == HSD_TE_0) && GC_FALLS_THROUGH(texp->tev.c_bias == GX_TB_ZERO)))
+            return 0;
+        if (!GC_FALLS_THROUGH(CombineScales(texp->tev.c_scale, input->tev.c_scale, &scale)))
+            return 0;
+        bias = input->tev.c_bias;
+    }
+    texp->tev.c_in[3] = input->tev.c_in[3];
+    HSD_TExpRef(texp->tev.c_in[3].exp, texp->tev.c_in[3].sel);
+    texp->tev.c_bias = bias;
+    texp->tev.c_scale = scale;
+    TakeSources(texp, input);
+    if (GC_TAKEN(input->tev.c_in[0].sel != HSD_TE_0) || GC_TAKEN(input->tev.c_in[1].sel != HSD_TE_0) ||
+        GC_FALLS_THROUGH(input->tev.c_in[2].sel != HSD_TE_0)) {
+        /* The input computes something: its a, b and c replace this stage's. */
+        for (i = 0; i < 3; i++) {
+            replaced = texp->tev.c_in[i].exp;
+            replaced_sel = texp->tev.c_in[i].sel;
+            texp->tev.c_in[i] = input->tev.c_in[i];
+            HSD_TExpRef(texp->tev.c_in[i].exp, texp->tev.c_in[i].sel);
+            HSD_TExpUnref(replaced, replaced_sel);
+            GC_TAKEN(i < 2); /* the original tests the end of the loop at its bottom only */
+        }
+    }
+    HSD_TExpUnref(input, sel);
+    return 1;
+}
+
+/* Alpha, first case: as MergeColourStage, on the alpha part. */
+static inline s32 MergeAlphaStage(PTR(HSD_TExp) texp)
+{
+    PTR(HSD_TExp) input;
+    u8 sel;
+    u8 bias;
+    u8 scale;
+    s32 steps;
+    s32 i;
+    HSD_TEArg swap;
+
+    if (!(GC_TAKEN(texp->tev.a_op == GX_TEV_ADD) || GC_FALLS_THROUGH(texp->tev.a_op == GX_TEV_SUB)))
+        return 0;
+    if (!GC_FALLS_THROUGH(texp->tev.a_in[2].sel == HSD_TE_0))
+        return 0;
+    input = texp->tev.a_in[0].exp;
+    sel = texp->tev.a_in[0].sel;
+    if (!(GC_FALLS_THROUGH(texp->tev.a_in[0].type == HSD_TE_TEV) && GC_FALLS_THROUGH(input->tev.a_range == 0) &&
+          GC_FALLS_THROUGH(input->tev.a_in[3].sel == HSD_TE_0) && GC_FALLS_THROUGH(!UsesOtherSource(texp, input)) &&
+          (GC_TAKEN(!HasConstantAlphaInput(texp)) || GC_TAKEN(!HasConstantAlphaInput(input))))) {
+        input = texp->tev.a_in[3].exp;
+        sel = texp->tev.a_in[3].sel;
+        /* Here the original tests the input's constants twice, never this stage's. */
+        if (!(GC_FALLS_THROUGH(texp->tev.a_op == GX_TEV_ADD) &&
+              GC_FALLS_THROUGH(texp->tev.a_in[3].type == HSD_TE_TEV) && GC_FALLS_THROUGH(input->tev.a_range == 0) &&
+              GC_FALLS_THROUGH(input->tev.a_in[3].sel == HSD_TE_0) && GC_FALLS_THROUGH(!UsesOtherSource(texp, input)) &&
+              (GC_TAKEN(!HasConstantAlphaInput(input)) || GC_FALLS_THROUGH(!HasConstantAlphaInput(input)))))
+            return 0;
+        if (GC_FALLS_THROUGH(texp->tev.a_in[0].type == HSD_TE_TEV) &&
+            GC_FALLS_THROUGH(texp->tev.a_in[0].exp->tev.a_range != 0) &&
+            GC_TAKEN(texp->tev.a_in[0].exp->tev.a_clamp != 1))
+            return 0;
+        swap = texp->tev.a_in[0];
+        texp->tev.a_in[0] = texp->tev.a_in[3];
+        texp->tev.a_in[3] = swap;
+    }
+
+    if (GC_FALLS_THROUGH(input->tev.a_scale == GX_CS_SCALE_1)) {
+        steps = BiasHalfSteps(input->tev.a_bias);
+        if (GC_FALLS_THROUGH(texp->tev.a_op == GX_TEV_SUB))
+            steps = -steps;
+        steps += BiasHalfSteps(texp->tev.a_bias);
+        if (!GC_FALLS_THROUGH(BiasOfHalfSteps(steps, &bias)))
+            return 0;
+        scale = texp->tev.a_scale;
+    } else {
+        if (!(GC_FALLS_THROUGH(texp->tev.a_in[3].sel == HSD_TE_0) && GC_FALLS_THROUGH(texp->tev.a_bias == GX_TB_ZERO)))
+            return 0;
+        if (!GC_FALLS_THROUGH(CombineScales(texp->tev.a_scale, input->tev.a_scale, &scale)))
+            return 0;
+        bias = input->tev.a_bias;
+    }
+
+    if (GC_FALLS_THROUGH(texp->tev.a_op == GX_TEV_SUB))
+        texp->tev.a_op = input->tev.a_op == GX_TEV_ADD ? GX_TEV_SUB : GX_TEV_ADD;
+    else
+        texp->tev.a_op = input->tev.a_op;
+    for (i = 0; i < 3; i++) {
+        texp->tev.a_in[i] = input->tev.a_in[i];
+        HSD_TExpRef(texp->tev.a_in[i].exp, texp->tev.a_in[i].sel);
+        GC_TAKEN(i < 2); /* the original tests the end of the loop at its bottom only */
+    }
+    texp->tev.a_bias = bias;
+    texp->tev.a_scale = scale;
+    HSD_TExpUnref(input, sel);
+    TakeSources(texp, input);
+    return 1;
+}
+
+/* Alpha, second case: as MergeColourAddend, on the alpha part (no comparison test). */
+static inline s32 MergeAlphaAddend(PTR(HSD_TExp) texp)
+{
+    PTR(HSD_TExp) input = texp->tev.a_in[3].exp;
+    PTR(HSD_TExp) replaced;
+    u8 sel = texp->tev.a_in[3].sel;
+    u8 replaced_sel;
+    u8 bias;
+    u8 scale;
+    s32 steps;
+    s32 i;
+
+    if (!(GC_FALLS_THROUGH(texp->tev.a_in[3].type == HSD_TE_TEV) && GC_FALLS_THROUGH(!UsesOtherSource(texp, input)) &&
+          (GC_TAKEN(!HasConstantAlphaInput(texp)) || GC_FALLS_THROUGH(!HasConstantAlphaInput(input)))))
+        return 0;
+
+    if (GC_FALLS_THROUGH(input->tev.a_range != 0) && GC_FALLS_THROUGH(input->tev.a_clamp == 1)) {
+        if (!(GC_FALLS_THROUGH(texp->tev.a_in[0].sel == HSD_TE_0) && GC_FALLS_THROUGH(texp->tev.a_in[2].sel == HSD_TE_0) &&
+              GC_FALLS_THROUGH(texp->tev.a_bias == GX_TB_ZERO) &&
+              GC_FALLS_THROUGH(texp->tev.a_scale != GX_CS_DIVIDE_2)))
+            return 0;
+        if (!GC_FALLS_THROUGH(CombineScales(texp->tev.a_scale, input->tev.a_scale, &scale)))
+            return 0;
+        texp->tev.a_bias = input->tev.a_bias;
+        texp->tev.a_scale = scale;
+        if (GC_FALLS_THROUGH(texp->tev.a_clamp != 1))
+            texp->tev.a_clamp = input->tev.a_clamp;
+        TakeSources(texp, input);
+        for (i = 0; i < 4; i++) {
+            replaced = texp->tev.a_in[i].exp;
+            replaced_sel = texp->tev.a_in[i].sel;
+            texp->tev.a_in[i] = input->tev.a_in[i];
+            HSD_TExpRef(texp->tev.a_in[i].exp, texp->tev.a_in[i].sel);
+            HSD_TExpUnref(replaced, replaced_sel);
+            GC_TAKEN(i < 3); /* the original tests the end of the loop at its bottom only */
+        }
+        return 1;
+    }
+
+    if (GC_FALLS_THROUGH(input->tev.a_scale == GX_CS_SCALE_1)) {
+        if (!(GC_FALLS_THROUGH(texp->tev.a_in[0].sel == HSD_TE_0) && GC_TAKEN(texp->tev.a_in[2].sel == HSD_TE_0))) {
+            if (!(GC_FALLS_THROUGH(input->tev.a_in[0].sel == HSD_TE_0) &&
+                  GC_FALLS_THROUGH(input->tev.a_in[2].sel == HSD_TE_0)))
+                return 0;
+        }
+        steps = BiasHalfSteps(input->tev.a_bias);
+        steps += BiasHalfSteps(texp->tev.a_bias);
+        if (!GC_FALLS_THROUGH(BiasOfHalfSteps(steps, &bias)))
+            return 0;
+        scale = texp->tev.a_scale;
+    } else {
+        if (!(GC_FALLS_THROUGH(texp->tev.a_in[0].sel == HSD_TE_0) && GC_FALLS_THROUGH(texp->tev.a_in[1].sel == HSD_TE_0) &&
+              GC_FALLS_THROUGH(texp->tev.a_in[2].sel == HSD_TE_0) && GC_FALLS_THROUGH(texp->tev.a_bias == GX_TB_ZERO)))
+            return 0;
+        if (!GC_FALLS_THROUGH(CombineScales(texp->tev.a_scale, input->tev.a_scale, &scale)))
+            return 0;
+        bias = input->tev.a_bias;
+    }
+    texp->tev.a_in[3] = input->tev.a_in[3];
+    HSD_TExpRef(texp->tev.a_in[3].exp, texp->tev.a_in[3].sel);
+    texp->tev.a_bias = bias;
+    texp->tev.a_scale = scale;
+    TakeSources(texp, input);
+    if (GC_TAKEN(input->tev.a_in[0].sel != HSD_TE_0) || GC_TAKEN(input->tev.a_in[1].sel != HSD_TE_0) ||
+        GC_FALLS_THROUGH(input->tev.a_in[2].sel != HSD_TE_0)) {
+        for (i = 0; i < 3; i++) {
+            replaced = texp->tev.a_in[i].exp;
+            replaced_sel = texp->tev.a_in[i].sel;
+            texp->tev.a_in[i] = input->tev.a_in[i];
+            HSD_TExpRef(texp->tev.a_in[i].exp, texp->tev.a_in[i].sel);
+            HSD_TExpUnref(replaced, replaced_sel);
+            GC_TAKEN(i < 2); /* the original tests the end of the loop at its bottom only */
+        }
+    }
+    HSD_TExpUnref(input, sel);
+    return 1;
+}
+
+/* Merges into a stage the stages it reads when one stage can compute both, until nothing changes (colour then alpha,
+ * each through its a and then through its d). Returns 1 if anything changed. */
+static s32 SimplifyByMerge(PTR(HSD_TExp) texp)
+{
+    s32 result = 0;
+    s32 changed;
+
+    do {
+        changed = 0;
+        if (MergeColourStage(texp))
+            changed = 1;
+        if (MergeColourAddend(texp))
+            changed = 1;
+        if (MergeAlphaStage(texp))
+            changed = 1;
+        if (MergeAlphaAddend(texp))
+            changed = 1;
+        if (GC_FALLS_THROUGH(changed))
+            result = 1;
+    } while (GC_TAKEN(changed));
     return result;
 }
 
@@ -760,7 +1255,7 @@ s32 HSD_TExpSimplify(PTR(HSD_TExp) texp)
         changed = 1;
     if (GC_FALLS_THROUGH(GC_CALL(SimplifyThis)(texp)))
         changed = 1;
-    if (GC_FALLS_THROUGH(SimplifyByMerge(texp)))
+    if (GC_FALLS_THROUGH(GC_CALL(SimplifyByMerge)(texp)))
         changed = 1;
     GC_CALL(TExpSimplifyExtra)(texp);
     return changed;
