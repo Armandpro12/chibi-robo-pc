@@ -56,11 +56,12 @@ s32 HSD_TExpSimplify(HSD_TExp* texp);
 s32 HSD_TExpSimplify2(HSD_TExp* texp);
 #endif
 
-/* A failed assertion of this unit at `line` (the original's line): `text` names the text of its condition. */
+/* A failed assertion of this unit at `line` (the original's line): `text` names the text of its condition. The
+ * original branches over the call when the condition holds (GC_TAKEN). */
 #define TEXP_ASSERT(line, text, condition)                                                                            \
-    ((condition) ? (void)0 : __assert(GC_TEXT(texp_file, "texp.c"), line, GC_TEXT(text, #condition)))
+    (GC_TAKEN(condition) ? (void)0 : __assert(GC_TEXT(texp_file, "texp.c"), line, GC_TEXT(text, #condition)))
 #define TEXP_ASSERT_MSG(line, text, literal, condition)                                                               \
-    ((condition) ? (void)0 : __assert(GC_TEXT(texp_file, "texp.c"), line, GC_TEXT(text, literal)))
+    (GC_TAKEN(condition) ? (void)0 : __assert(GC_TEXT(texp_file, "texp.c"), line, GC_TEXT(text, literal)))
 
 /* Kind of a node: zero for no node, texture or raster for the two marker pointers, otherwise the node's own type. */
 s32 HSD_TExpGetType(PTR(HSD_TExp) texp)
@@ -78,9 +79,9 @@ s32 HSD_TExpGetType(PTR(HSD_TExp) texp)
  * Other kinds keep no count. */
 void HSD_TExpRef(PTR(HSD_TExp) texp, u8 sel)
 {
-    switch (HSD_TExpGetType(texp)) {
+    switch (GC_PATH_SWITCH(HSD_TExpGetType(texp), ref_kind_path)) {
     case HSD_TE_TEV:
-        if (sel == HSD_TE_RGB)
+        if (GC_FALLS_THROUGH(sel == HSD_TE_RGB))
             texp->tev.c_ref += 1;
         else
             texp->tev.a_ref += 1;
@@ -245,13 +246,14 @@ PTR(HSD_TExp) HSD_TExpCnst(PTR(void) val, s32 comp, s32 type, PTR(PTR(HSD_TExp))
     PTR(HSD_TExp) texp;
 
     TEXP_ASSERT_MSG(362, texp_assert_list, "texp_list", texp_list);
-    for (texp = *texp_list; texp != NULL; texp = texp->cnst.next) {
-        if (texp->type == HSD_TE_CNST && texp->cnst.val == val && texp->cnst.comp == comp) {
+    for (texp = *texp_list; GC_TAKEN(texp != NULL); texp = texp->cnst.next) {
+        if (GC_FALLS_THROUGH(texp->type == HSD_TE_CNST) && GC_FALLS_THROUGH(texp->cnst.val == val) &&
+            GC_FALLS_THROUGH(texp->cnst.comp == comp)) {
             TEXP_ASSERT(369, texp_assert_ctype, texp->cnst.ctype == type);
             return texp;
         }
     }
-    if (comp == HSD_TE_0)
+    if (GC_FALLS_THROUGH(comp == HSD_TE_0))
         return NULL;
     texp = CnstAlloc();
     texp->cnst.type = HSD_TE_CNST;
@@ -274,7 +276,7 @@ void HSD_TExpColorOp(PTR(HSD_TExp) texp, s32 op, s32 bias, s32 scale, u8 clamp)
     TEXP_ASSERT(411, texp_assert_is_tev, HSD_TExpGetType(texp) == HSD_TE_TEV);
     texp->tev.c_op = (u8)op;
     texp->tev.c_clamp = clamp ? 1 : 0;
-    if (op == GX_TEV_ADD || op == GX_TEV_SUB) {
+    if (GC_TAKEN(op == GX_TEV_ADD) || GC_FALLS_THROUGH(op == GX_TEV_SUB)) {
         texp->tev.c_bias = (u8)bias;
         texp->tev.c_scale = (u8)scale;
     } else {
@@ -290,7 +292,7 @@ void HSD_TExpAlphaOp(PTR(HSD_TExp) texp, s32 op, s32 bias, s32 scale, u8 clamp)
     TEXP_ASSERT(437, texp_assert_is_tev, HSD_TExpGetType(texp) == HSD_TE_TEV);
     texp->tev.a_op = (u8)op;
     texp->tev.a_clamp = clamp ? 1 : 0;
-    if (op == GX_TEV_ADD || op == GX_TEV_SUB) {
+    if (GC_TAKEN(op == GX_TEV_ADD) || GC_FALLS_THROUGH(op == GX_TEV_SUB)) {
         texp->tev.a_bias = (u8)bias;
         texp->tev.a_scale = (u8)scale;
     } else {
@@ -587,7 +589,7 @@ void HSD_TExpOrder(PTR(HSD_TExp) texp, PTR(HSD_TObj) tex, s32 chan)
     TEXP_ASSERT(839, texp_assert_texp, texp);
     TEXP_ASSERT(840, texp_assert_is_tev, HSD_TExpGetType(texp) == HSD_TE_TEV);
     texp->tev.tex = tex;
-    if (chan == 0xFF) {
+    if (GC_FALLS_THROUGH(chan == 0xFF)) {
         texp->tev.chan = 0xFF;
         return;
     }
@@ -1028,10 +1030,10 @@ void HSD_TExpSetReg(PTR(HSD_TExp) clist)
                 color[cnst->reg] = rgb;
                 break;
             case HSD_TE_U32: {
-                PTR(u32) words = GC_PTR_CAST(BE(u32), cnst->val);
-                color[cnst->reg].r = words[0] < 0x100 ? words[0] : 0xFF;
-                color[cnst->reg].g = words[1] < 0x100 ? words[1] : 0xFF;
-                color[cnst->reg].b = words[2] < 0x100 ? words[2] : 0xFF;
+                PTR(BE(u32)) words = GC_PTR_CAST(BE(u32), cnst->val);
+                color[cnst->reg].r = words[0] < 0x100 ? (u32)words[0] : 0xFF;
+                color[cnst->reg].g = words[1] < 0x100 ? (u32)words[1] : 0xFF;
+                color[cnst->reg].b = words[2] < 0x100 ? (u32)words[2] : 0xFF;
                 break;
             }
             default:
@@ -1154,7 +1156,7 @@ s32 HSD_TExpCompile(PTR(HSD_TExp) texp, PTR(PTR(HSD_TExpTevDesc)) tevdesc, PTR(P
     num = HSD_TExpMakeDag(texp, list);
     HSD_TExpSchedule(num, list, order, &res);
     for (i = 0; i < num; i++) {
-        val = TExpAssignReg(order[i], &res);
+        val = TExpAssignReg(order[i], GC_ADDRESS_OF(res));
         TEXP_ASSERT_MSG(1649, texp_assert_val, "val >= 0", val >= 0);
     }
     for (i = num - 1; i >= 0; i--)
@@ -1180,7 +1182,7 @@ void HSD_TExpFreeTevDesc(PTR(HSD_TExpTevDesc) tdesc)
 {
     PTR(HSD_TExpTevDesc) next;
 
-    while (tdesc != NULL) {
+    while (GC_TAKEN(tdesc != NULL)) {
         next = GC_PTR_CAST(HSD_TExpTevDesc, tdesc->desc.next);
         hsdFreeMemPiece(tdesc, sizeof(HSD_TExpTevDesc));
         tdesc = next;
