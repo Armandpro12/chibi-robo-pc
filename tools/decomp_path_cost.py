@@ -21,8 +21,18 @@ one node per entry but the last, at the bctr's address, each asking "is it this 
 `not_taken` to the next node, the last node's to the last entry (gc::path::jump_table walks them; the graph format is
 the same). DolRecomp's bctr leaves its chunk through the dispatcher, without a charge: a case runs from the target's
 label, with the charges from there on. Refused (ValueError): any other indirect jump (bcctr without link), a
-conditional call, rfi, a straight-line loop, a path that runs off the end of the function, a function whose loops
-DolRecomp outlined (`loop_<address>`, not read here), an instruction absent from the generated code.
+conditional call, rfi, a straight-line loop, a path that runs off the end of the function, an instruction absent from
+the generated code.
+
+Outlined loops: DolRecomp moves a straight loop (no end of block before its backward b/bc, loads, stores and
+arithmetic only) into `static void loop_<head>(CPUState*)` (src/backend/c_cfg.c c_function_cfg_build, `loop_ends`;
+src/backend/emitter.c emit_counted_loop). That function charges once per turn, at the head only (emit_group_charge of
+the head's group: the cycles up to the next leader); the function's own `label_<head>:` calls it without a charge
+(emit_function, `continue` after the call), and its body after the head keeps its own labels and charges, run only
+when a branch enters the loop past its head (a `for` tested at the bottom: `b` to the test). So the graph follows the
+loop as part of the function, an instruction of the loop being charged as the path runs it: from the head, the head's
+charge of `loop_<head>` and nothing else to the backward branch; entered past the head, the charges of the function's
+labels. The backward branch is a node like any other (taken: a turn from the head).
 
 Call sites (issue #68): the graph also lists the original's reachable call sites (bl, bcl, bcctrl, and the branches
 out of the function: tail calls), each with its target (0 for bcctrl), the cycles charged after it until the next
@@ -80,6 +90,15 @@ class Call:
     next: int    # node index or RETURN
     from_node: int = ENTRY  # the edge the call lies on: node whose outcome starts it, or ENTRY
     taken: bool = False     # that outcome (False for the entry edge)
+
+
+class Charges(dict):
+    """{instruction address: cycles charged at its label} (GeneratedCode.charges), with `outlined_loops` {head address:
+    address of its backward branch}: the loops DolRecomp ran in a `loop_<head>` function (module doc)."""
+
+    def __init__(self, *args, outlined_loops: dict[int, int] | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.outlined_loops = dict(outlined_loops or {})
 
 
 @dataclass
@@ -171,17 +190,29 @@ def _target(word: int, at: int) -> int:
 
 
 def build_graph(words: list[int], address: int, charges: dict[int, int],
-                tables: dict[int, tuple[int, ...]] | None = None) -> Graph:
+                tables: dict[int, tuple[int, ...]] | None = None,
+                loops: dict[int, int] | None = None) -> Graph:
     """Graph of the function whose instructions are `words` (starting at `address`), with the cycle charges of its
     cost-group heads (`charges`: {instruction address: N}). `tables`: {bctr: targets by index}, by default those of
-    `words` when it is a FunctionWords. ValueError if the code is not supported (module doc)."""
+    `words` when it is a FunctionWords. `loops`: {head: backward branch} of the loops DolRecomp outlined, by default
+    those of `charges` when it is a Charges. ValueError if the code is not supported (module doc)."""
     n = len(words)
     end = address + 4 * n
     tables = getattr(words, "jump_tables", {}) if tables is None else tables
     refusals = getattr(words, "jump_refusals", {})
+    loops = getattr(charges, "outlined_loops", {}) if loops is None else loops
 
     def inside(t: int) -> bool:
         return address <= t < end and (t - address) % 4 == 0
+
+    loop_last: dict[int, int] = {}  # head index -> index of the backward branch, for the loops of this function
+    for head, back in loops.items():
+        if not (inside(head) and inside(back) and head < back):
+            continue  # another function's loop (charges of a wider range)
+        w = words[(back - address) // 4]
+        if w >> 26 not in (16, 18) or w & 1 or _target(w, back) != head:
+            raise ValueError(f"{head:08X}: DolRecomp's loop_{head:08X} does not end on a branch back to its head")
+        loop_last[(head - address) // 4] = (back - address) // 4
 
     # Kind of each instruction: ("go", index) straight or unconditional branch; ("ret",) end of the path;
     # ("cond", taken target index or None for a return or a tail branch); ("jump", target indexes by entry).
@@ -243,6 +274,7 @@ def build_graph(words: list[int], address: int, charges: dict[int, int],
     def follow(i: int, path: list[int] | None = None) -> Edge:
         """Edge from instruction i; `path` receives the indices of the instructions it runs, in order."""
         cycles, seen = 0, set()
+        turn = (-1, -1)  # (head, backward branch) of the outlined loop this edge runs from its head, else (-1, -1)
         while True:
             if not 0 <= i < n:
                 raise ValueError(f"{address:08X}: a path runs off the end of the function")
@@ -252,7 +284,12 @@ def build_graph(words: list[int], address: int, charges: dict[int, int],
             reached.add(i)
             if path is not None:
                 path.append(i)
-            cycles += charges.get(address + 4 * i, 0)
+            if i in loop_last:
+                turn = (i, loop_last[i])
+            elif not turn[0] < i <= turn[1]:
+                turn = (-1, -1)
+            # Inside loop_<head>, past the head: no charge (the head's charge covers the turn, module doc).
+            cycles += 0 if turn[0] < i <= turn[1] else charges.get(address + 4 * i, 0)
             k = kinds[i]
             if k[0] == "go":
                 i = k[1]
@@ -331,23 +368,33 @@ class GeneratedCode:
             raise ValueError(f"{recomp_dir}: no generated code")
         self._parsed: dict[Path, tuple[dict[int, int], set[int], set[int]]] = {}
 
-    def _parse(self, path: Path) -> tuple[dict[int, int], set[int], set[int]]:
+    def _parse(self, path: Path) -> tuple[dict[int, int], set[int], dict[int, int]]:
         if path not in self._parsed:
             charges: dict[int, int] = {}
             seen: set[int] = set()
-            outlined: set[int] = set()
+            outlined: dict[int, int] = {}  # loop_<head> -> its last instruction (the backward branch)
+            loop = None  # head of the loop_ function being read
             cur = None
             for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
                 m = LABEL.match(line)
                 if m:
                     cur = int(m.group(1), 16)
+                    if loop is not None and cur != loop:
+                        raise ValueError(f"{path.name}: label_{cur:08X} inside loop_{loop:08X}")
                     continue
                 m = OUTLINED_LOOP.match(line)
                 if m:
-                    outlined.add(int(m.group(1), 16))
+                    loop = int(m.group(1), 16)
+                    outlined[loop] = loop
+                    continue
+                if loop is not None and line.startswith("}"):
+                    loop = None
+                    continue
                 m = COMMENT.match(line)
                 if m:
                     seen.add(int(m.group(1), 16))
+                    if loop is not None:
+                        outlined[loop] = max(outlined[loop], int(m.group(1), 16))
                     cur = None  # the head's charge comes before its first instruction
                     continue
                 if cur is not None:
@@ -369,11 +416,12 @@ class GeneratedCode:
         based.sort(reverse=True)
         return [f for _, f in based[:2]] + [f for f in self.files if f not in {g for _, g in based[:2]}]
 
-    def charges(self, address: int, size: int) -> dict[int, int]:
+    def charges(self, address: int, size: int) -> Charges:
         """A function DolRecomp cut between chunk files (its code goes on in the next file) takes each instruction's
-        charge from the file that holds it: the charges the recompiled code actually runs."""
+        charge from the file that holds it: the charges the recompiled code actually runs. The head of an outlined loop
+        has the charge of its `loop_` function (its own label has none), listed in `outlined_loops` (module doc)."""
         wanted = set(range(address, address + size, 4))
-        out: dict[int, int] = {}
+        out = Charges()
         missing = wanted
         start = None
         while missing:
@@ -383,10 +431,7 @@ class GeneratedCode:
                 if first not in seen:
                     continue
                 part = missing & seen
-                loops = sorted(a for a in outlined if a in part)
-                if loops:
-                    raise ValueError(f"{address:08X}: DolRecomp outlined a loop at {loops[0]:08X} (loop_ functions are "
-                                     f"not read by this tool)")
+                out.outlined_loops.update({h: b for h, b in outlined.items() if h in part})
                 out.update({a: c for a, c in charges.items() if a in part})
                 missing = missing - part
                 start = start or f

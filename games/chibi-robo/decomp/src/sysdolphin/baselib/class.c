@@ -91,9 +91,8 @@ void hsdInitClassInfo(PTR(HSD_ClassInfo) info, PTR(HSD_ClassInfo) parent, PTR(ch
 /* The size class `idx` of the allocator, made if needed (null when memory runs out). memory_list grows to the next
  * power of two that holds `idx` (32 entries at first); a new class is linked after the next smaller class that
  * exists, or before the next larger one.
- * Branch markers: none on the two counted loops at the end (a bound test then a count register, which one marker
- * per condition cannot follow); no path graph exists for this function (DolRecomp outlines its first loop), so it
- * is exported without them (flag_none) and charged its mean cost.
+ * Branch markers: the two searches at the end test their bound once, then count their turns down in CTR (bdnz):
+ * one marker before each loop for the bound, one at the end of a turn for the count.
  * NonMatching (CodeWarrior, three tries): the original keeps old_size in r28, a fourth saved register; ours shares
  * r29 with new_list (same instructions otherwise). */
 PTR(HSD_MemoryEntry) GetMemoryEntry(s32 idx)
@@ -158,20 +157,24 @@ PTR(HSD_MemoryEntry) GetMemoryEntry(s32 idx)
 
         /* Linked after the next smaller class that exists, else before the next larger one. */
         found = 0;
+        GC_FALLS_THROUGH(idx - 1 >= 0); /* the bound, tested once */
         for (i = idx - 1; i >= 0; i--) {
-            if (memory_list[i] != NULL) {
+            if (GC_FALLS_THROUGH(memory_list[i] != NULL)) {
                 found = 1;
                 entry->next = memory_list[i]->next;
                 memory_list[i]->next = entry;
                 break;
             }
+            GC_TAKEN(i > 0); /* the original counts the turns down in CTR (bdnz) */
         }
-        if (!found) {
+        if (GC_FALLS_THROUGH(!found)) {
+            GC_FALLS_THROUGH(idx + 1 < nb_memory_list); /* the bound, tested once */
             for (i = idx + 1; i < nb_memory_list; i++) {
-                if (memory_list[i] != NULL) {
+                if (GC_FALLS_THROUGH(memory_list[i] != NULL)) {
                     entry->next = memory_list[i];
                     break;
                 }
+                GC_TAKEN(i + 1 < nb_memory_list); /* the original counts the turns down in CTR (bdnz) */
             }
         }
     }

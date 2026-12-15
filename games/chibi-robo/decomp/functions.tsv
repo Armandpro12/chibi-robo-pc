@@ -86,7 +86,7 @@ hsd_end_render	dol	801CAFC0	801CD8BC	0x4	verified	yes
 hsd_robj_get_by_type	dol	801D0CC4	801D35C0	0x58	verified	yes
 hsd_wobj_set_position	dol	801D32BC	801D5BB8	0x48	verified	yes
 hsd_init_class_info	dol	801D5C34	801D8530	0xE8	disabled	-
-get_memory_entry	dol	801D5D1C	801D8618	0x264	disabled	-
+get_memory_entry	dol	801D5D1C	801D8618	0x264	unverified	-
 hsd_alloc_mem_piece	dol	801D5F80	801D887C	0x1C8	disabled	-
 hsd_free_mem_piece	dol	801D6148	801D8A44	0x58	disabled	-
 hsd_class_alloc	dol	801D61A0	801D8A9C	0x58	disabled	-

@@ -94,7 +94,7 @@ template <class F, class E> [[noreturn]] static void __assert(const F& file, s32
 } // namespace hsd_class
 
 GC_DECOMP_EXPORT(hsd_init_class_info, hsd_class::hsdInitClassInfo, gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(get_memory_entry, hsd_class::GetMemoryEntry, gc::abi::flag_none);
+GC_DECOMP_EXPORT(get_memory_entry, hsd_class::GetMemoryEntry, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_alloc_mem_piece, hsd_class::hsdAllocMemPiece, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_free_mem_piece, hsd_class::hsdFreeMemPiece, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_class_alloc, hsd_class::_hsdClassAlloc, gc::abi::flag_path_marked);
