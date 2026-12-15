@@ -899,29 +899,73 @@ def report(cfg: dict, fns: list[Fn] | None, versions: list[str], modules: set[st
     return out
 
 
+BLOCKED_REASONS = ("extern-data", "readability", "hand-asm")
+
+
+def read_matching_blocked(path: Path, versions: list[str]) -> dict[tuple[str, str], str]:
+    """{(symbol, version): reason} of decomp/matching_blocked.tsv: functions whose byte-matching is proven impossible
+    under the project's rules (columns symbol, version, reason, detail; reasons BLOCKED_REASONS). Absent file: {}.
+    A malformed line, an unknown reason or version, or a duplicate raises ConfigError."""
+    out: dict[tuple[str, str], str] = {}
+    if not path.is_file():
+        return out
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line or line.startswith("#") or line.startswith("symbol\t"):
+            continue
+        cols = line.split("\t")
+        if len(cols) < 3 or not cols[0]:
+            raise ConfigError(f"{rel_path(path)}:{n}: expected symbol, version, reason[, detail]")
+        sym, vid, reason = cols[0], cols[1], cols[2]
+        if vid not in versions:
+            raise ConfigError(f"{rel_path(path)}:{n}: unknown version {vid!r}")
+        if reason not in BLOCKED_REASONS:
+            raise ConfigError(f"{rel_path(path)}:{n}: unknown reason {reason!r} (known: {', '.join(BLOCKED_REASONS)})")
+        if (sym, vid) in out:
+            raise ConfigError(f"{rel_path(path)}:{n}: {sym} {vid} listed twice")
+        out[(sym, vid)] = reason
+    return out
+
+
 def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict:
     """Byte-matching with the original compiler (decomp/matching.tsv next to the functions table, written by
-    tools/mwcc_match.py diff --record): counted apart, never as decompiled (the oracle decides that)."""
+    tools/mwcc_match.py diff --record): counted apart, never as decompiled (the oracle decides that).
+    decomp/matching_blocked.tsv (read_matching_blocked) gives a second share, matched / matchable: a checked row that
+    does not match and is listed there leaves the matchable count. Neither file is an input of the oracle's proofs."""
     path = cfg["table"].parent / "matching.tsv"
-    res = {"path": rel_path(path), "present": path.is_file(), "versions": {}}
+    bpath = cfg["table"].parent / "matching_blocked.tsv"
+    res = {"path": rel_path(path), "present": path.is_file(), "versions": {},
+           "blocked_path": rel_path(bpath), "blocked_present": bpath.is_file()}
     if not path.is_file():
         return res
+    blocked = read_matching_blocked(bpath, [v for v, _ in cfg["versions"]])
     size_at = {}
     for f in fns or []:
         for vid, a in f.addr.items():
             if a is not None:
                 size_at[(vid, a[1] if isinstance(a, tuple) else a)] = f.size
+    seen = set()
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#") or line.startswith("symbol\t"):
             continue
         cols = line.split("\t")
         if len(cols) < 4 or cols[1] not in versions:
             continue
-        v = res["versions"].setdefault(cols[1], {"rows": 0, "matched": 0, "matched_bytes": 0})
+        v = res["versions"].setdefault(cols[1], {"rows": 0, "matched": 0, "matched_bytes": 0, "blocked": 0,
+                                                  "blocked_reasons": {}, "blocked_but_matched": []})
         v["rows"] += 1
+        reason = blocked.get((cols[0], cols[1]))
+        seen.add((cols[0], cols[1]))
         if cols[3] == "matched":
             v["matched"] += 1
             v["matched_bytes"] += size_at.get((cols[1], int(cols[2], 16)), 0)
+            if reason:
+                v["blocked_but_matched"].append(cols[0])  # listed as impossible, yet it matches: the list is wrong
+        elif reason:
+            v["blocked"] += 1
+            v["blocked_reasons"][reason] = v["blocked_reasons"].get(reason, 0) + 1
+    for v_id, v in res["versions"].items():
+        v["matchable"] = v["rows"] - v["blocked"]
+        v["blocked_not_checked"] = sorted(s for (s, vid) in blocked if vid == v_id and (s, vid) not in seen)
     return res
 
 
@@ -990,6 +1034,12 @@ def print_text(out: dict, want_list: bool) -> None:
         print(f"\nMatched with the original compiler ({mc['path']}; counted apart, not as decompiled):")
         for vid, v in sorted(mc["versions"].items()):
             print(f"  {vid}: {v['matched']} of {v['rows']} functions checked, {v['matched_bytes']} B")
+            if mc.get("blocked_present"):
+                why = ", ".join(f"{n} {r}" for r, n in sorted(v["blocked_reasons"].items())) or "none"
+                print(f"  {vid}: {v['matched']} of {v['matchable']} matchable ({v['blocked']} blocked: {why}; "
+                      f"{mc['blocked_path']})")
+                if v["blocked_but_matched"]:
+                    print(f"  {vid}: listed as blocked but matched: {', '.join(v['blocked_but_matched'])}")
     tw = out.get("twins", {}).get("versions", {})
     if tw:
         print("\nVerified functions that are twins of another function (tools/decomp_twins.py; counted above, "
@@ -1568,7 +1618,11 @@ def main() -> int:
     rows = read_table(cfg, warnings)
     table = apply_table(cfg, fns, rows, warnings) if rows is not None else None
     code = scan_code(cfg, table["names"] if table else [])
-    out = report(cfg, fns, versions, modules, ns.list, table, code, warnings)
+    try:
+        out = report(cfg, fns, versions, modules, ns.list, table, code, warnings)
+    except ConfigError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     out["twins"] = twins_summary(cfg, fns, versions, modules)
     if ns.routes or ns.closure:
         if fns is None:
