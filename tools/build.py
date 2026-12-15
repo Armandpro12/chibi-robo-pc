@@ -887,6 +887,21 @@ def path_costs_for_build(version: str, entries: list, words: dict[int, list[int]
     return lines, names
 
 
+def oracle_file_starts(version: str, words: dict[int, list[int]], recomp_dir: Path | None) -> list[int]:
+    """Oracle builds: the addresses where a function of the table goes on in another file of the generated code
+    (tools/decomp_path_cost.py file_starts_for). The recompiled code opens a cost group there, which the instructions
+    do not show; the oracle's call hook charges it like any other group head (runtime/core/decomp/gc_oracle_branch.h
+    call_site_group_charge, issue #79). A function the tool cannot read is reported and gets none."""
+    if recomp_dir is None or not words:
+        return []
+    import decomp_path_cost  # noqa: E402
+    errors: dict[int, str] = {}
+    starts = decomp_path_cost.file_starts_for(recomp_dir, words, errors)
+    for a, e in sorted(errors.items()):
+        print(f"== WARNING: {version}: {a:08X}: generated file starts not read ({e})")
+    return starts
+
+
 def decomp_registry(game: str, version: str, disc_root: Path, build_dir: Path, oracle: dict | None = None,
                     allow_no_guest_cost: bool = False, recomp_dir: Path | None = None) -> str:
     """Registration table of the decompiled functions for `version` (tools/decomp_functions.py), written into the
@@ -925,6 +940,7 @@ def decomp_registry(game: str, version: str, disc_root: Path, build_dir: Path, o
                                   bool(oracle), allow_no_guest_cost)
     paths, path_names = path_costs_for_build(version, entries, words, recomp_dir, costs, bool(oracle),
                                              path_marked_functions(game_cfg, oracle))
+    file_starts = oracle_file_starts(version, words, recomp_dir) if oracle else None
     decomp_functions.write_if_changed(path, decomp_functions.registry_source(version, entries, oracle=bool(oracle),
                                                                              records=records, blocks=blocks,
                                                                              sources_hash=sources_hash, fpu=fpu,
@@ -934,7 +950,8 @@ def decomp_registry(game: str, version: str, disc_root: Path, build_dir: Path, o
                                                                              no_return=sorted(
                                                                                  decomp_functions.no_return_addresses(
                                                                                      game_cfg, version))
-                                                                             if oracle else None))
+                                                                             if oracle else None,
+                                                                             file_starts=file_starts))
     print(f"== Decompiled functions: {len(entries)} registered for {version} ({path.name}), "
           f"{sum(1 for a, _ in entries if fpu.get(a))} with floating-point instructions")
     for line in unregistered_abi_calls(game, game_cfg, {f.name for _, f in entries}, oracle):

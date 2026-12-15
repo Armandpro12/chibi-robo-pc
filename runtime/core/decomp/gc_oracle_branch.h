@@ -116,7 +116,9 @@ template <class ReadWord> branch_u32 register_helper_end(branch_u32 target, Read
 // instruction_uses_fallback, instruction_cycles; src/backend/emitter.c emit_function, emit_group_charge). The code it
 // generates charges the guest cycles of a group (`ctx->downcount -= N`) at the group's head, AFTER the HLE hook compiled
 // at that address (--hle-hooks): a hook that handles the instruction returns before the charge. A head is the
-// function's entry, the instruction after one that ends a group, and the target of a b or bc inside the function.
+// function's entry, the instruction after one that ends a group, the target of a b or bc inside the function, and the
+// first instruction of each file DolRecomp writes (a function cut between two output files goes on in the next file
+// with a new group there): the instructions do not show that one, so the caller passes it (`starts_file`).
 // True if `word` ends a group: b, bc, bclr, bcctr, sc, rfi, or an instruction DolRecomp runs through its fallback
 // (dcbst, dcbf, dcbi, icbi, mfspr/mtspr of an SPR it does not compile, a word it does not decode).
 // shortcut: of the words DolRecomp does not decode, only the invalid forms of opcodes 17, 19 and 31 read here are
@@ -154,10 +156,12 @@ inline bool ends_cost_group(branch_u32 word) noexcept {
 // when the branch sits inside a group already charged. The oracle's call hook, which replaces a call instruction and
 // returns before the group's charge, charges this itself (gc_oracle.cpp call_hook): without it, a call that follows a
 // conditional branch, or that a branch targets, was measured one cycle short of the original. `read_word` gives the
-// instruction word at an address.
+// instruction word at an address. `starts_file`: `address` is the first instruction of an output file of the recompiler
+// (tools/build.py gives the oracle these addresses inside the enabled functions).
 template <class ReadWord>
-branch_u32 call_site_group_charge(branch_u32 address, branch_u32 start, branch_u32 size, ReadWord read_word) {
-    bool head = address == start || ends_cost_group(read_word(address - 4u));
+branch_u32 call_site_group_charge(branch_u32 address, branch_u32 start, branch_u32 size, ReadWord read_word,
+                                  bool starts_file) {
+    bool head = starts_file || address == start || ends_cost_group(read_word(address - 4u));
     for (branch_u32 a = start; !head && a - start < size; a += 4) {
         const branch_u32 w = read_word(a), op = w >> 26;
         if (op != 16 && op != 18)
@@ -170,6 +174,12 @@ branch_u32 call_site_group_charge(branch_u32 address, branch_u32 start, branch_u
         head = ((w & 2u) ? static_cast<branch_u32>(off) : a + static_cast<branch_u32>(off)) == address;
     }
     return head ? 1u : 0u;
+}
+
+// The same for an address that starts no output file of the recompiler.
+template <class ReadWord>
+branch_u32 call_site_group_charge(branch_u32 address, branch_u32 start, branch_u32 size, ReadWord read_word) {
+    return call_site_group_charge(address, start, size, read_word, false);
 }
 
 } // namespace gc::oracle

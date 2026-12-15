@@ -94,11 +94,14 @@ class Call:
 
 class Charges(dict):
     """{instruction address: cycles charged at its label} (GeneratedCode.charges), with `outlined_loops` {head address:
-    address of its backward branch}: the loops DolRecomp ran in a `loop_<head>` function (module doc)."""
+    address of its backward branch}: the loops DolRecomp ran in a `loop_<head>` function (module doc), and
+    `file_starts`: the instructions after the entry where the function goes on in another generated file (each heads a
+    cost group there, which its instructions do not show: the oracle is given them, tools/build.py)."""
 
     def __init__(self, *args, outlined_loops: dict[int, int] | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.outlined_loops = dict(outlined_loops or {})
+        self.file_starts: list[int] = []
 
 
 @dataclass
@@ -431,6 +434,8 @@ class GeneratedCode:
                 if first not in seen:
                     continue
                 part = missing & seen
+                if start is not None:
+                    out.file_starts.append(first)
                 out.outlined_loops.update({h: b for h, b in outlined.items() if h in part})
                 out.update({a: c for a, c in charges.items() if a in part})
                 missing = missing - part
@@ -442,6 +447,23 @@ class GeneratedCode:
                 raise ValueError(f"{address:08X}: instructions {first:08X}... not in {start.name} nor in another "
                                  f"generated file")
         return out
+
+
+def file_starts_for(recomp_dir: Path, words: dict[int, list[int]],
+                    errors: dict[int, str] | None = None) -> list[int]:
+    """Sorted Charges.file_starts of the functions `words` ({address: instruction words}) of one build: where a
+    function goes on in another generated file. A function this tool cannot read has none; its reason goes into
+    `errors` if given, else it raises."""
+    code = GeneratedCode(recomp_dir)
+    out: list[int] = []
+    for a, w in words.items():
+        try:
+            out += code.charges(a, 4 * len(w)).file_starts
+        except ValueError as e:
+            if errors is None:
+                raise
+            errors[a] = str(e)
+    return sorted(set(out))
 
 
 def graphs_for(recomp_dir: Path, words: dict[int, list[int]],

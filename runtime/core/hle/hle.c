@@ -14,7 +14,10 @@
  * Table of replacements (open addressing, guest address -> callback)
  * ------------------------------------------------------------------------------------------- */
 
-#define REPL_SLOTS 4096u /* power of 2; an oracle build also hooks every block and call site of each original here */
+/* Power of 2 (the hash masks with REPL_SLOTS - 1). An oracle build also hooks every block and call site of each
+ * original here: a measured oracle build needed 4145 entries (issue #80), more than the 4096 slots there were. 8192
+ * slots cost 160 KiB of zero-initialized memory (.bss), in a production build too. */
+#define REPL_SLOTS 8192u
 typedef struct {
     u32 address; /* 0: free */
     GcrtHleFn fn;
@@ -405,8 +408,15 @@ static bool compiled_with_hook(u32 address) {
 bool gcrt_hle_register(GcrtCpu* g, u32 address, const char* name, GcrtHleFn fn) {
     Replacement* r = repl_slot(address, true);
     if (!r) {
-        fprintf(stderr, "gcrt hle: replacement table full\n");
-        return false;
+        /* Deterministic for a given executable and disc (the registrations are made at start-up): a replacement left
+         * out would silently not run, or an oracle probe would silently miss its block. Stop instead. */
+        char text[300];
+        snprintf(text, sizeof(text),
+                 "all %u HLE replacement slots are in use; %s (%08X) could not be registered. Raise REPL_SLOTS in "
+                 "hle/hle.c.",
+                 REPL_SLOTS, name ? name : "?", address);
+        fprintf(stderr, "gcrt hle: ERROR: %s\n", text);
+        gcrt_fatal_error("HLE replacement table full", text);
     }
     /* Two different replacements at one address: the second would silently take the place of the first (e.g. a
      * decompiled function at the address of a native SDK replacement). Refused, loudly; the first one stays. The same
