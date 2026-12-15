@@ -92,7 +92,9 @@ COMPONENTS = [
      "project's repository); Copyright 2010 and 2017 Dolphin Emulator Project (display copy filter coefficients and "
      "computation: runtime/core/gx/xfb_filter.cpp); Copyright 2009 Dolphin Emulator Project (floating-point "
      "rounding of the Gekko, Force25Bit, ForceSingle and NI_madd_msub of Interpreter_FPUtils.h, through DolRecomp: "
-     "runtime/core/decomp/gc_float.h). Each adapted file names the Dolphin files it comes from.",
+     "runtime/core/decomp/gc_float.h); Copyright 2018 Dolphin Emulator Project (approximate reciprocal square root of the "
+     "Gekko, ApproximateReciprocalSquareRoot of Common/FloatUtils.cpp, through DolRecomp: runtime/core/decomp/gc_float.h). "
+     "Each adapted file names the Dolphin files it comes from.",
      "https://github.com/dolphin-emu/dolphin", None),
     ("Aurora", "commit 50e5be30ec12 with the project's patches (tools/patches/aurora/ of this project's repository)",
      "the game executable", "MIT License", "https://github.com/encounter/aurora", [("aurora", "LICENSE")]),

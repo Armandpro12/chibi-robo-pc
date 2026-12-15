@@ -1,0 +1,37 @@
+# Synthetic cases of the decompilation oracle for hsd_alloc_mem_piece (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data): the four failure returns
+# the scenarios never reach. In a synthetic case the callees do not run: one `call` line each (GetMemoryEntry,
+# HSD_MemAlloc). Request of 0x20 bytes (size class 0). Memory entries (size +0, nb_alloc +4, nb_free +8,
+# free_list +C, next +10): the class of the piece at S, a larger class at S+20, the class of the rest at S+40.
+# The new-block cases need at least 2 size classes in the game's list (rest class = classes - 0 - 2 >= 0).
+
+case hsd_alloc_mem_piece no_entry
+r3 = 20
+call r3 = 0
+end
+
+case hsd_alloc_mem_piece larger_without_rest_entry
+r3 = 20
+mem S 4 20
+mem S+10 4 S+20
+mem S+20 4 60
+mem S+2C 4 S+80
+call r3 = S
+call r3 = 0
+end
+
+case hsd_alloc_mem_piece new_block_without_rest_entry
+r3 = 20
+mem S 4 20
+call r3 = S
+call r3 = 0
+end
+
+case hsd_alloc_mem_piece new_block_out_of_memory
+r3 = 20
+mem S 4 20
+mem S+40 4 40
+call r3 = S
+call r3 = S+40
+call r3 = 0
+end

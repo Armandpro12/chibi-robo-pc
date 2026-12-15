@@ -165,3 +165,102 @@ externals = { aobj_alloc_data = [0x8064AE48, 0x80651CC8], endcallback_list = [0x
 # 0x80259C5C / 0x8026077C), three short strings (.sdata, up to lobj.c's 0x8065AE70 / 0x80661D08), the float constants
 # 0.0 and 1.0 (.sdata2, up to lobj.c's 0x8065FA28 / 0x80666B70). No .rodata, no extab (C unit).
 sections = { ".data" = [0x802596C0, 0x802601E0], ".sdata" = [0x8065AE60, 0x80661CF8], ".sdata2" = [0x8065FA20, 0x80666B68] }
+
+[[unit]]
+name = "sysdolphin/baselib/texp.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/texp.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+text = { GGTE01 = [0x801D65E0, 0x801D9798], GGTP01 = [0x801D8EDC, 0x801DC094] }
+functions = { HSD_TExpGetType = [0x801D65E0, 0x801D8EDC], HSD_TExpRef = [0x801D661C, 0x801D8F18], HSD_TExpUnref = [0x801D66A4, 0x801D8FA0], HSD_TExpFreeList = [0x801D6C20, 0x801D951C], HSD_TExpTev = [0x801D6F40, 0x801D983C], HSD_TExpCnst = [0x801D7000, 0x801D98FC], HSD_TExpColorOp = [0x801D7120, 0x801D9A1C], HSD_TExpAlphaOp = [0x801D7208, 0x801D9B04], HSD_TExpColorInSub = [0x801D72F0, 0x801D9BEC], HSD_TExpColorIn = [0x801D78A8, 0x801DA1A4], HSD_TExpAlphaInSub = [0x801D79B0, 0x801DA2AC], HSD_TExpAlphaIn = [0x801D7DA8, 0x801DA6A4], HSD_TExpOrder = [0x801D7EB0, 0x801DA7AC], AssignColorReg = [0x801D7F74, 0x801DA870], AssignColorKonst = [0x801D80EC, 0x801DA9E8], AssignAlphaKonst = [0x801D8318, 0x801DAC14], TExpAssignReg = [0x801D847C, 0x801DAD78], TExp2TevDesc = [0x801D8B48, 0x801DB444], HSD_TExpSetReg = [0x801D8F48, 0x801DB844], HSD_TExpSetupTev = [0x801D9444, 0x801DBD40], HSD_TExpCompile = [0x801D94B0, 0x801DBDAC], HSD_TExpFreeTevDesc = [0x801D9758, 0x801DC054] }
+externals = { _savegpr_23 = [0x801515E0, 0x80153E90], _savegpr_24 = [0x801515E4, 0x80153E94], _savegpr_25 = [0x801515E8, 0x80153E98], _savegpr_26 = [0x801515EC, 0x80153E9C], _savegpr_27 = [0x801515F0, 0x80153EA0], _restgpr_23 = [0x8015162C, 0x80153EDC], _restgpr_24 = [0x80151630, 0x80153EE0], _restgpr_25 = [0x80151634, 0x80153EE4], _restgpr_26 = [0x80151638, 0x80153EE8], _restgpr_27 = [0x8015163C, 0x80153EEC], HSD_StateInvalidate = [0x801A9F7C, 0x801AC878], HSD_StateAssignTev = [0x801B875C, 0x801BB058], HSD_SetupTevStage = [0x801B87B8, 0x801BB0B4], HSD_Index2TevStage = [0x801B8A9C, 0x801BB398], hsdAllocMemPiece = [0x801D5F80, 0x801D887C], hsdFreeMemPiece = [0x801D6148, 0x801D8A44], HSD_TExpSchedule = [0x801DA468, 0x801DCD64], HSD_TExpSimplify = [0x801DCF24, 0x801DF820], HSD_TExpSimplify2 = [0x801DCFB4, 0x801DF8B0], register_alpha_args = [0x8025AEC4, 0x802619E4], register_colour_args = [0x8025AED4, 0x802619F4], register_alpha_input_args = [0x8025AEE4, 0x80261A04], konst_component_colour_sel = [0x8025AEF4, 0x80261A14], konst_colour_sel = [0x8025AF34, 0x80261A54], konst_component_alpha_sel = [0x8025AF44, 0x80261A64], stage_output_register = [0x8025AF90, 0x80261AB0], colour_register_id = [0x8025AFD8, 0x80261AF8] }
+# .data [0x8025ACA8, 0x8025B010): strings, two switch tables (0x8025AE08 ColorInSub, 0x8025AEA8 AlphaInSub) AND
+# constant int tables (0x8025AEC4.., 0x8025AF90.., 0x8025AFD8..): the tables are game data -> extern, named by the
+# developer [to settle at the probe: split the range]. .sdata: "texp.c", "texp", "0", "desc", "tevdesc";
+# .sdata2: 255.0f and 255.0 (up to the next unit's 0.0f at 0x8065FD68 / 0x80666EB0). HSD_StateInvalidate: melee
+# state.c name, behaviour read (walks the {mask, function} table of the declared table_walk 801A9FB0) [hypothesis].
+# Ends (US / PAL, start of the next unit's data): .data 0x8025B010 / 0x80261B30, .sdata 0x8065B060 / 0x80661EF8, .sdata2 0x8065FD68 / 0x80666EB0
+sections = { ".data" = [0x8025ACA8, 0x802617C8], ".sdata" = [0x8065B038, 0x80661ED0], ".sdata2" = [0x8065FD58, 0x80666EA0] }
+# The unit's .data holds its lookup tables (extern) between its strings and jump tables: its objects are searched up
+# to the end of the unit's .data (tools/mwcc_match.py, section_ends).
+section_ends = { ".data" = [0x8025B010, 0x80261B30] }
+
+[[unit]]
+name = "sysdolphin/baselib/texpdag.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/texpdag.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+text = { GGTE01 = [0x801D9798, 0x801DD1B0], GGTP01 = [0x801DC094, 0x801DFAAC] }
+functions = { assign_reg = [0x801D9798, 0x801DC094], order_dag = [0x801D9948, 0x801DC244], CalcDistance = [0x801D9B80, 0x801DC47C], HSD_TExpMakeDag = [0x801D9FB8, 0x801DC8B4], HSD_TExpSchedule = [0x801DA468, 0x801DCD64], SimplifySrc = [0x801DA7D0, 0x801DD0CC], SimplifyThis = [0x801DAC68, 0x801DD564], SimplifyByMerge = [0x801DB4A8, 0x801DDDA4], TExpSimplifyExtra = [0x801DCC70, 0x801DF56C], HSD_TExpSimplify = [0x801DCF24, 0x801DF820], HSD_TExpSimplify2 = [0x801DCFB4, 0x801DF8B0] }
+externals = { _savegpr_20 = [0x801515D4, 0x80153E84], _savegpr_22 = [0x801515DC, 0x80153E8C], _savegpr_24 = [0x801515E4, 0x80153E94], _savegpr_26 = [0x801515EC, 0x80153E9C], _savegpr_27 = [0x801515F0, 0x80153EA0], _restgpr_20 = [0x80151620, 0x80153ED0], _restgpr_22 = [0x80151628, 0x80153ED8], _restgpr_24 = [0x80151630, 0x80153EE0], _restgpr_26 = [0x80151638, 0x80153EE8], _restgpr_27 = [0x8015163C, 0x80153EEC], HSD_TExpGetType = [0x801D65E0, 0x801D8EDC], HSD_TExpRef = [0x801D661C, 0x801D8F18], HSD_TExpUnref = [0x801D66A4, 0x801D8FA0], texpdag_sbss2_0 = [0x806602E8, 0x80667430], texpdag_sbss2_1 = [0x806602EC, 0x80667434], stage_colour_arg = [0x8025B054, 0x80261B74], stage_colour_alpha_arg = [0x8025B064, 0x80261B84], stage_alpha_arg = [0x8025B074, 0x80261B94], zero_input = [0x8065B068, 0x80661F00] }
+# .data: "texpdag.c", assert strings, an int table at 0x8025B054 (game data -> extern, to split out) and the switch
+# table of SimplifyThis at 0x8025B088 (8 words); .sdata: "l < num" and two words. The two .sbss2 words (zero
+# constants) are listed as externs with placeholder names [hypothesis: their role is not read yet].
+# Ends (US / PAL, start of the next unit's data): .data 0x8025B0C8 / 0x80261BE8, .sdata 0x8065B070 / 0x80661F08
+sections = { ".data" = [0x8025B010, 0x80261B30], ".sdata" = [0x8065B060, 0x80661EF8] }
+
+[[unit]]
+name = "sysdolphin/baselib/debug.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/debug.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+text = { GGTE01 = [0x801DD1B0, 0x801DD33C], GGTP01 = [0x801DFAAC, 0x801DFC38] }
+functions = { HSD_SaveContext = [0x801DD1B0, 0x801DFAAC], __assert = [0x801DD248, 0x801DFB44], HSD_Panic = [0x801DD2A4, 0x801DFBA0] }
+externals = { panic_context = [0x8064CA88, 0x80653908], panic_callback = [0x8065BA78, 0x80662918] }
+# .data: two format strings (up to particle.c's file name); .sdata: one empty string. .bss context and .sbss
+# callback (declared `unset` at 801DD308) are extern.
+# Ends (US / PAL, start of the next unit's data): .data 0x8025B0F8 / 0x80261C18, .sdata 0x8065B078 / 0x80661F10
+sections = { ".data" = [0x8025B0C8, 0x80261BE8], ".sdata" = [0x8065B070, 0x80661F08] }
+# bytecode.c: block proposed by the reverse mission L6-R1, put back with the unit's source. HSD_ByteCodeEval:
+# doldecomp/melee name (names only) [hypothesis]; the unit's own file-name string "bytecode.c" [verified US and PAL].
+# MSL math names: fdlibm wrappers in alphabetical link order, anchored by fmod (lot 5) [hypothesis]. Sections: .data
+# +0x6B20, .sdata +0x6E98, .sdata2 +0x7148 from US to PAL in this zone.
+[[unit]]
+name = "sysdolphin/baselib/bytecode.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/bytecode.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+text = { GGTE01 = [0x801D466C, 0x801D5C34], GGTP01 = [0x801D6F68, 0x801D8530] }
+functions = { HSD_ByteCodeEval = [0x801D466C, 0x801D6F68] }
+externals = { _savegpr_22 = [0x801515DC, 0x80153E8C], _restgpr_22 = [0x80151628, 0x80153ED8], atan = [0x8015C1AC, 0x8015EA5C], cos = [0x8015C3EC, 0x8015EC9C], sin = [0x8015C954, 0x8015F204], tan = [0x8015CA2C, 0x8015F2DC], acos = [0x8015CAA4, 0x8015F354], asin = [0x8015CAC4, 0x8015F374], atan2 = [0x8015CAE4, 0x8015F394], exp = [0x8015CB04, 0x8015F3B4], fmod = [0x8015CB24, 0x8015F3D4], log = [0x8015CB44, 0x8015F3F4], pow = [0x8015CB64, 0x8015F414], HSD_SListAllocAndPrepend = [0x801D3C30, 0x801D652C], HSD_SListRemove = [0x801D3D70, 0x801D666C], HSD_Randf = [0x801D45D8, 0x801D6ED4], HSD_Randi = [0x801D4630, 0x801D6F2C] }
+# .data: the file name and 6 messages (after archive.c's last string, up to class.c's hsdClass); .sdata: two short
+# strings (up to "class.c"); .sdata2: 8 constants (0.0f, pi/180, 180/pi, 0.5, 3.0, +-pi/2, int-to-float bias).
+# Ends (US / PAL, start of the next unit's data): .data 0x8025AB00 / 0x80261620, .sdata 0x8065B028 / 0x80661EC0, .sdata2 0x8065FD58 / 0x80666EA0
+sections = { ".data" = [0x8025AA60, 0x80261580], ".sdata" = [0x8065B018, 0x80661EB0], ".sdata2" = [0x8065FD20, 0x80666E68] }
+
+[[unit]]
+name = "sysdolphin/baselib/class.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/class.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# [hsdInitClassInfo, first function of hash.c): the same 0x8AC bytes in both versions (notes/fonctions.md, section
+# class.c, reverse mission L6-R1; PAL = US + 0x28FC).
+text = { GGTE01 = [0x801D5C34, 0x801D64E0], GGTP01 = [0x801D8530, 0x801D8DDC] }
+functions = { hsdInitClassInfo = [0x801D5C34, 0x801D8530], GetMemoryEntry = [0x801D5D1C, 0x801D8618], hsdAllocMemPiece = [0x801D5F80, 0x801D887C], hsdFreeMemPiece = [0x801D6148, 0x801D8A44], _hsdClassAlloc = [0x801D61A0, 0x801D8A9C], _hsdClassInit = [0x801D61F8, 0x801D8AF4], _hsdClassRelease = [0x801D6200, 0x801D8AFC], _hsdClassDestroy = [0x801D6204, 0x801D8B00], _hsdClassAmnesia = [0x801D6270, 0x801D8B6C], _hsdClassInfoInit = [0x801D629C, 0x801D8B98], hsdNew = [0x801D6338, 0x801D8C34], hsdIsDescendantOf = [0x801D6400, 0x801D8CFC], hsdSearchClassInfo = [0x801D64A0, 0x801D8D9C] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01]: hsdClass (0x3C bytes, first word
+# _hsdClassInfoInit) is initialised game data, extern, never defined here; the three .sbss words (memory_list and
+# nb_memory_list: cbr_decomp's names, CC0 1.0; class_info_hash: this project's [hypothesis], only 0 is ever stored
+# there); HSD_MemAlloc (doldecomp/melee memory.c name, names only [hypothesis]; three arguments here: size, 4, 1).
+externals = { hsdClass = [0x8025AB00, 0x80261620], memory_list = [0x8065BA68, 0x80662908], nb_memory_list = [0x8065BA6C, 0x8066290C], class_info_hash = [0x8065BA70, 0x80662910], HSD_MemAlloc = [0x801D426C, 0x801D6B68] }
+# Where the original placed the data our object defines itself -> [GGTE01, GGTP01]: the assertion strings after
+# hsdClass (.data, up to hash.c's string at 0x8025AC90 / 0x802617B0) and "class.c" (.sdata, up to 0x8065B030 /
+# 0x80661EC8).
+sections = { ".data" = [0x8025AB3C, 0x8026165C], ".sdata" = [0x8065B028, 0x80661EC0] }
+
+[[unit]]
+name = "sysdolphin/baselib/hash.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/hash.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# [HSD_HashSearch, first function of texp.c): the same 0x100 bytes in both versions (reverse mission L6-R1).
+text = { GGTE01 = [0x801D64E0, 0x801D65E0], GGTP01 = [0x801D8DDC, 0x801D8EDC] }
+functions = { HSD_HashSearch = [0x801D64E0, 0x801D8DDC] }
+# Where the original placed the data our object defines itself -> [GGTE01, GGTP01]: one assertion string (.data, up
+# to texp.c's first string at 0x8025ACA8 / 0x802617C8) and "hash.c" (.sdata, up to 0x8065B038 / 0x80661ED0).
+sections = { ".data" = [0x8025AC90, 0x802617B0], ".sdata" = [0x8065B030, 0x80661EC8] }

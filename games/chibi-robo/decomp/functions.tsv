@@ -85,8 +85,21 @@ hsd_jobj_get_dobj	dol	801C7014	801C9910	0x2C	verified	yes
 hsd_end_render	dol	801CAFC0	801CD8BC	0x4	verified	yes
 hsd_robj_get_by_type	dol	801D0CC4	801D35C0	0x58	verified	yes
 hsd_wobj_set_position	dol	801D32BC	801D5BB8	0x48	verified	yes
+hsd_byte_code_eval	dol	801D466C	801D6F68	0x15C8	disabled	-
+hsd_init_class_info	dol	801D5C34	801D8530	0xE8	disabled	-
+get_memory_entry	dol	801D5D1C	801D8618	0x264	unverified	-
+hsd_alloc_mem_piece	dol	801D5F80	801D887C	0x1C8	verified	yes
+hsd_free_mem_piece	dol	801D6148	801D8A44	0x58	verified	yes
+hsd_class_alloc	dol	801D61A0	801D8A9C	0x58	disabled	-
 hsd_class_init	dol	801D61F8	801D8AF4	0x8	verified	yes
 hsd_class_release	dol	801D6200	801D8AFC	0x4	verified	yes
+hsd_class_destroy	dol	801D6204	801D8B00	0x6C	verified	yes
+hsd_class_amnesia	dol	801D6270	801D8B6C	0x2C	disabled	-
+hsd_class_info_init	dol	801D629C	801D8B98	0x9C	unverified	-
+hsd_new	dol	801D6338	801D8C34	0xC8	verified	yes
+hsd_is_descendant_of	dol	801D6400	801D8CFC	0xA0	disabled	-
+hsd_search_class_info	dol	801D64A0	801D8D9C	0x40	disabled	-
+hsd_hash_search	dol	801D64E0	801D8DDC	0x100	disabled	-
 hsd_texp_get_type	dol	801D65E0	801D8EDC	0x3C	verified	yes
 hsd_texp_ref	dol	801D661C	801D8F18	0x88	verified	yes
 ps_read_count	dol	801DE698	801E0F94	0x30	verified	yes
@@ -234,3 +247,50 @@ hsd_foreach_anim	dol	801BC38C	801BEC88	0xC84	unverified	-
 hsd_aobj_set_rate	dol	801BD010	801BF90C	0x10	verified	yes
 hsd_aobj_set_rewind_frame	dol	801BD020	801BF91C	0x10	verified	yes
 hsd_aobj_set_end_frame	dol	801BD030	801BF92C	0x10	verified	yes
+# texp.c (lot 6, L6-M1b, L6-M1f): the enabled functions have every conditional branch of their original marked
+# (flag_path_marked); HSD_TExpUnref follows the two levels of its own recursion the original inlines (texp_exports.cpp).
+# Disabled: FreeList, ColorInSub (path marks still to write, 46 and 69 branches), HSD_TExpSetReg (its local colours
+# are partly unset when passed to GXSetTevKColor/GXSetTevColor: the original passes its stack's leftover bytes, which
+# a host local cannot give; waits for guest locals), SetupTev (calls SetReg), ColorIn and AlphaIn (a ninth argument on
+# the stack, gc_abi.h), Compile (locals of 0x80 and 0x500 bytes passed to guest code, guest_frame holds 0x40).
+hsd_texp_unref	dol	801D66A4	801D8FA0	0x57C	unverified	-
+hsd_texp_free_list	dol	801D6C20	801D951C	0x320	disabled	-
+hsd_texp_tev	dol	801D6F40	801D983C	0xC0	unverified	-
+hsd_texp_cnst	dol	801D7000	801D98FC	0x120	unverified	-
+hsd_texp_color_op	dol	801D7120	801D9A1C	0xE8	unverified	-
+hsd_texp_alpha_op	dol	801D7208	801D9B04	0xE8	unverified	-
+hsd_texp_color_in_sub	dol	801D72F0	801D9BEC	0x5B8	disabled	-
+hsd_texp_color_in	dol	801D78A8	801DA1A4	0x108	disabled	-
+hsd_texp_alpha_in_sub	dol	801D79B0	801DA2AC	0x3F8	unverified	-
+hsd_texp_alpha_in	dol	801D7DA8	801DA6A4	0x108	disabled	-
+hsd_texp_order	dol	801D7EB0	801DA7AC	0xC4	unverified	-
+texp_assign_reg	dol	801D847C	801DAD78	0x6CC	unverified	-
+texp_to_tev_desc	dol	801D8B48	801DB444	0x400	unverified	-
+hsd_texp_set_reg	dol	801D8F48	801DB844	0x4FC	disabled	-
+hsd_texp_setup_tev	dol	801D9444	801DBD40	0x6C	disabled	-
+hsd_texp_compile	dol	801D94B0	801DBDAC	0x2A8	disabled	-
+hsd_texp_free_tev_desc	dol	801D9758	801DC054	0x40	verified	yes
+# texpdag.c (lot 6, L6-M1c, L6-M1d): one source for CodeWarrior and clang (texpdag_exports.cpp). Enabled: SimplifyThis,
+# SimplifyByMerge, TExpSimplifyExtra, HSD_TExpSimplify2 (every conditional branch of the original marked,
+# flag_path_marked). Disabled: HSD_TExpSimplify and SimplifySrc (marked; enabled, HSD_TExpSimplify hides its four
+# callees from the oracle, which then replays their recorded calls, and SimplifySrc calls HSD_TExpSimplify by GC_CALL:
+# both wait until their callees are verified); order_dag (11 arguments, 3 on the stack: the gateway passes none);
+# HSD_TExpMakeDag, HSD_TExpSchedule (local arrays of 0x80 bytes passed to CalcDistance / order_dag, more than a guest
+# frame holds); assign_reg, CalcDistance (two levels of its own recursion inlined): path marks still to write.
+texpdag_assign_reg	dol	801D9798	801DC094	0x1B0	disabled	-
+texpdag_order_dag	dol	801D9948	801DC244	0x238	disabled	-
+texpdag_calc_distance	dol	801D9B80	801DC47C	0x438	disabled	-
+hsd_texp_make_dag	dol	801D9FB8	801DC8B4	0x4B0	disabled	-
+hsd_texp_schedule	dol	801DA468	801DCD64	0x368	disabled	-
+texpdag_simplify_src	dol	801DA7D0	801DD0CC	0x498	disabled	-
+texpdag_simplify_this	dol	801DAC68	801DD564	0x840	unverified	-
+texpdag_simplify_by_merge	dol	801DB4A8	801DDDA4	0x17C8	unverified	-
+texpdag_simplify_extra	dol	801DCC70	801DF56C	0x2B4	verified	yes
+hsd_texp_simplify	dol	801DCF24	801DF820	0x90	disabled	-
+hsd_texp_simplify2	dol	801DCFB4	801DF8B0	0x1FC	unverified	-
+# debug.c (lot 6, L6-M1b): 3/3 matching, US and PAL, no clang companion. Disabled: HSD_SaveContext is hand-written
+# assembly (SPRG0, GQR0-7, SRR0/1; a native equivalent is for D3, decisions.md); __assert and HSD_Panic are never
+# called in the reference scenarios (an assertion that fails stops the game): no guest cost can be measured.
+hsd_save_context	dol	801DD1B0	801DFAAC	0x98	disabled	-
+hsd_debug_assert	dol	801DD248	801DFB44	0x5C	disabled	-
+hsd_debug_panic	dol	801DD2A4	801DFBA0	0x98	disabled	-

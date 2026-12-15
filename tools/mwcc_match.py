@@ -15,7 +15,8 @@ Subcommands:
                                  exception tables) are compared with the DOL: at their place (section start from
                                  `sections` + their offset), else found by content in the original's section, when
                                  the original compiler laid them out in another order ("moved": the content and the
-                                 references to it match, the layout differs; counted apart). A relocation to one of
+                                 references to it match, the layout differs; counted apart). A unit whose section also holds
+                                 its externs (game tables) gives `section_ends`: the search then runs up to there. A relocation to one of
                                  them resolves to where the DOL has it. Functions our object defines that are not
                                  the unit's (weak inline functions such as destructors, kept from another unit in the
                                  original) are not compared; their exception table entries are left out; a reference
@@ -413,6 +414,7 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
     placed."""
     col = list(cfg["versions"]).index(vid)
     places = {n: a[col] for n, a in unit.get("sections", {}).items()}
+    ends = {n: a[col] for n, a in unit.get("section_ends", {}).items()}
     skip = extra_function_data(ours, unit)
     objects = []
     for idx, sec in enumerate(ours.sections):
@@ -443,6 +445,10 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
                     hits = [at]
                 else:
                     window = ours.sections[idx]["size"] + 0x40
+                    # The unit's own end of the section, when externs of the unit (game tables) lie between its objects.
+                    end = ends.get(ours.sections[idx]["name"])
+                    if end is not None:
+                        window = max(window, end - base)
                     hits = [a for a in range(base, base + window - n + 1, 4) if free(a) and dol_bytes(dol, a, n) == want]
                 if len(hits) > 1:
                     ambiguous.append((key, hits))
