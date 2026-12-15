@@ -448,8 +448,9 @@ third batch (`lobj.c`).
   with no difference from the original (286 distinct cases in PAL, 291 in US); the four helpers are not called by any
   scenario. None of the five is verified (14 of 266 blocks reached for `HSD_ForeachAnim`; the helpers never ran). The
   96 verified functions are unchanged and all re-proved on the final code in US and PAL; 134 functions are enabled.
-  A production build is refused until these five rows have a guest cost: `HSD_ForeachAnim` costs 74 cycles per call,
-  the helpers have no measurement.
+  The five rows now have a guest cost, so a production build accepts them in US and PAL: `HSD_ForeachAnim` costs
+  74 cycles per call (measured on every call of the full oracle); the helpers, never called, are charged by their
+  original's path graph, with the shortest entry-to-return path as the fallback of a path error.
 - **Shared SDK signatures** (D2): a small accessor such as `ARGetSize` (`lwz r3,d(r13); blr`) has 20 copies with the
   same instruction pattern in each DOL (the register offsets differ), and the runtime replaces only the copy it anchors (after `ARInit`). The build now treats the
   copies the runtime cannot replace as plain hook points, so a decompiled game function there is accepted (eight
