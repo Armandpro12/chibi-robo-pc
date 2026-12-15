@@ -16,7 +16,9 @@ binds the source to the guest), exports from the companion, and the companion is
 copy of the source beside it). An export may name an entry function of the companion (it adapts the guest's register
 arguments); its cases then judge the source functions that entry calls. A companion that does not include <name>.c or
 <name>.cpp, an export whose function the source does not define (an entry of the companion that calls none of the
-source's functions counts as not defined), or a .c source without a companion is an error, never a unit with no mutant.
+source's functions counts as not defined), or a .c source without a companion that holds a GC_DECOMP_EXPORT line is an
+error, never a unit with no mutant. A .c source with neither companion nor export is written for the original compiler
+alone (matching): clang never compiles it (decomp_common.compiled_sources), so it is listed and skipped.
 
 Operators (OPERATORS, on the functions of the table, their helpers in the same file, the constants and field types
 they use): invert_branch (a condition, each operand of || and &&, == and != outside conditions), relational (< and <=,
@@ -454,9 +456,15 @@ def read_units(folder: Path) -> list[Unit]:
                                                  f"{', '.join(absent)}" if absent else "no GC_DECOMP_EXPORT line"))
         units.append(unit)
         paired.add(source)
-    lone = [str(c) for c in sorted(folder.rglob("*.c")) if c not in paired]
-    if lone:
-        raise SystemExit(f"a .c source needs its <name>{COMPANION} companion: {', '.join(lone)}")
+    # A .c source with no companion is never compiled by clang (decomp_common.compiled_sources), so it holds no
+    # mutant. That is allowed only for a source written for the original compiler alone (matching), which exports
+    # nothing; a lone .c with a GC_DECOMP_EXPORT line would silently lose its exports: an error.
+    lone = [c for c in sorted(folder.rglob("*.c")) if c not in paired]
+    exporting = [str(c) for c in lone if "GC_DECOMP_EXPORT" in read_source(c)]
+    if exporting:
+        raise SystemExit(f"a .c source needs its <name>{COMPANION} companion: {', '.join(exporting)}")
+    for c in lone:
+        print(f"{c}: no {COMPANION} companion and no export: compiled for matching only, no mutant")
     units += [read_unit(p) for p in sorted(folder.rglob("*.cpp")) if p not in paired and not p.name.endswith(COMPANION)]
     return sorted(units, key=lambda u: u.compiled)
 
