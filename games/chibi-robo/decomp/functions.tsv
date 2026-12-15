@@ -234,12 +234,13 @@ hsd_foreach_anim	dol	801BC38C	801BEC88	0xC84	disabled	-
 hsd_aobj_set_rate	dol	801BD010	801BF90C	0x10	verified	yes
 hsd_aobj_set_rewind_frame	dol	801BD020	801BF91C	0x10	verified	yes
 hsd_aobj_set_end_frame	dol	801BD030	801BF92C	0x10	verified	yes
-# texp.c (lot 6, L6-M1b): the six enabled functions have every conditional branch of their original marked
-# (flag_path_marked). Disabled: HSD_TExpUnref, FreeList, ColorInSub, AlphaInSub, TExpAssignReg, TExp2TevDesc,
-# HSD_TExpSetReg (path marks still to write: 38 to 79 branches each, Unref's own recursion inlined), SetupTev (calls
-# SetReg), ColorIn and AlphaIn (a ninth argument on the stack, gc_abi.h), Compile (locals of 0x80 and 0x500 bytes
-# passed to guest code, guest_frame holds 0x40).
-hsd_texp_unref	dol	801D66A4	801D8FA0	0x57C	disabled	-
+# texp.c (lot 6, L6-M1b, L6-M1f): the enabled functions have every conditional branch of their original marked
+# (flag_path_marked); HSD_TExpUnref follows the two levels of its own recursion the original inlines (texp_exports.cpp).
+# Disabled: FreeList, ColorInSub (path marks still to write, 46 and 69 branches), HSD_TExpSetReg (its local colours
+# are partly unset when passed to GXSetTevKColor/GXSetTevColor: the original passes its stack's leftover bytes, which
+# a host local cannot give; waits for guest locals), SetupTev (calls SetReg), ColorIn and AlphaIn (a ninth argument on
+# the stack, gc_abi.h), Compile (locals of 0x80 and 0x500 bytes passed to guest code, guest_frame holds 0x40).
+hsd_texp_unref	dol	801D66A4	801D8FA0	0x57C	unverified	-
 hsd_texp_free_list	dol	801D6C20	801D951C	0x320	disabled	-
 hsd_texp_tev	dol	801D6F40	801D983C	0xC0	unverified	-
 hsd_texp_cnst	dol	801D7000	801D98FC	0x120	unverified	-
@@ -247,11 +248,11 @@ hsd_texp_color_op	dol	801D7120	801D9A1C	0xE8	unverified	-
 hsd_texp_alpha_op	dol	801D7208	801D9B04	0xE8	unverified	-
 hsd_texp_color_in_sub	dol	801D72F0	801D9BEC	0x5B8	disabled	-
 hsd_texp_color_in	dol	801D78A8	801DA1A4	0x108	disabled	-
-hsd_texp_alpha_in_sub	dol	801D79B0	801DA2AC	0x3F8	disabled	-
+hsd_texp_alpha_in_sub	dol	801D79B0	801DA2AC	0x3F8	unverified	-
 hsd_texp_alpha_in	dol	801D7DA8	801DA6A4	0x108	disabled	-
 hsd_texp_order	dol	801D7EB0	801DA7AC	0xC4	unverified	-
-texp_assign_reg	dol	801D847C	801DAD78	0x6CC	disabled	-
-texp_to_tev_desc	dol	801D8B48	801DB444	0x400	disabled	-
+texp_assign_reg	dol	801D847C	801DAD78	0x6CC	unverified	-
+texp_to_tev_desc	dol	801D8B48	801DB444	0x400	unverified	-
 hsd_texp_set_reg	dol	801D8F48	801DB844	0x4FC	disabled	-
 hsd_texp_setup_tev	dol	801D9444	801DBD40	0x6C	disabled	-
 hsd_texp_compile	dol	801D94B0	801DBDAC	0x2A8	disabled	-

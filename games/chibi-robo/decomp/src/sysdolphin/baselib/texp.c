@@ -26,11 +26,12 @@
 
 #if GC_ORIGINAL_COMPILER
 /* The unit's lookup tables (the game's, in its memory): the GX arguments of the alpha and the colour of colour
- * registers 4-7, the constant colour selections of one component of constant registers 0-3 and of a whole register,
+ * registers 4-7 for a colour input, the GX arguments of their alpha for an alpha input, the constant colour selections of one component of constant registers 0-3 and of a whole register,
  * the constant alpha selections of one component, the output register of a stage by its destination, and the
  * registers HSD_TExpSetReg loads (constant colours 0-3, colour registers 4-6). */
 extern u32 register_alpha_args[4];
 extern u32 register_colour_args[4];
+extern u32 register_alpha_input_args[4];
 extern u32 konst_component_colour_sel[4][4];
 extern u32 konst_colour_sel[4];
 extern u32 konst_component_alpha_sel[4][4];
@@ -62,6 +63,16 @@ s32 HSD_TExpSimplify2(HSD_TExp* texp);
     (GC_TAKEN(condition) ? (void)0 : __assert(GC_TEXT(texp_file, "texp.c"), line, GC_TEXT(text, #condition)))
 #define TEXP_ASSERT_MSG(line, text, literal, condition)                                                               \
     (GC_TAKEN(condition) ? (void)0 : __assert(GC_TEXT(texp_file, "texp.c"), line, GC_TEXT(text, literal)))
+/* An assertion that always fails (`assert(0)` in a case that must not happen): the original calls without a test. */
+#define TEXP_FAIL(line, text) __assert(GC_TEXT(texp_file, "texp.c"), line, GC_TEXT(text, "0"))
+
+#if GC_ORIGINAL_COMPILER
+/* HSD_TExpUnref's kind of a node and its recursive call. The original inlines two levels of its own recursion: the
+ * copies at depth 0 and 1 inline HSD_TExpGetType, those at depth 2 call it and call HSD_TExpUnref. Plain calls here;
+ * the clang companion (texp_exports.cpp) follows the depth to mark the original's branches and make its calls. */
+#define TEXP_UNREF_TYPE(texp) HSD_TExpGetType(texp)
+#define TEXP_UNREF_INPUT(texp, sel) HSD_TExpUnref(texp, sel)
+#endif
 
 /* Kind of a node: zero for no node, texture or raster for the two marker pointers, otherwise the node's own type. */
 s32 HSD_TExpGetType(PTR(HSD_TExp) texp)
@@ -92,28 +103,46 @@ void HSD_TExpRef(PTR(HSD_TExp) texp, u8 sel)
     }
 }
 
+/* HSD_TExpRef as the original inlines it in the input functions (HSD_TExpColorInSub, HSD_TExpAlphaInSub), where its
+ * last kind test branches to the stage's counts (input_ref_kind_path) instead of to the end. */
+static inline void TExpRefInput(PTR(HSD_TExp) texp, u8 sel)
+{
+    switch (GC_PATH_SWITCH(HSD_TExpGetType(texp), input_ref_kind_path)) {
+    case HSD_TE_TEV:
+        if (GC_FALLS_THROUGH(sel == HSD_TE_RGB))
+            texp->tev.c_ref += 1;
+        else
+            texp->tev.a_ref += 1;
+        break;
+    case HSD_TE_CNST:
+        texp->cnst.ref += 1;
+        break;
+    }
+}
+
 /* Drops one reference to the node. A stage left without any reference drops those it holds on its eight inputs. */
 void HSD_TExpUnref(PTR(HSD_TExp) texp, u8 sel)
 {
     s32 i;
 
-    switch (HSD_TExpGetType(texp)) {
+    switch (GC_PATH_SWITCH(TEXP_UNREF_TYPE(texp), input_ref_kind_path)) {
     case HSD_TE_TEV:
-        if (sel == HSD_TE_RGB) {
-            if (texp->tev.c_ref != 0)
+        if (GC_FALLS_THROUGH(sel == HSD_TE_RGB)) {
+            if (GC_FALLS_THROUGH(texp->tev.c_ref != 0))
                 texp->tev.c_ref -= 1;
-        } else if (texp->tev.a_ref != 0) {
+        } else if (GC_FALLS_THROUGH(texp->tev.a_ref != 0)) {
             texp->tev.a_ref -= 1;
         }
-        if (texp->tev.c_ref == 0 && texp->tev.a_ref == 0) {
+        if (GC_FALLS_THROUGH(texp->tev.c_ref == 0) && GC_FALLS_THROUGH(texp->tev.a_ref == 0)) {
             for (i = 0; i < 4; i++) {
-                HSD_TExpUnref(texp->tev.c_in[i].exp, texp->tev.c_in[i].sel);
-                HSD_TExpUnref(texp->tev.a_in[i].exp, texp->tev.a_in[i].sel);
+                TEXP_UNREF_INPUT(texp->tev.c_in[i].exp, texp->tev.c_in[i].sel);
+                TEXP_UNREF_INPUT(texp->tev.a_in[i].exp, texp->tev.a_in[i].sel);
+                GC_TAKEN(i + 1 < 4);
             }
         }
         break;
     case HSD_TE_CNST:
-        if (texp->cnst.ref != 0)
+        if (GC_FALLS_THROUGH(texp->cnst.ref != 0))
             texp->cnst.ref -= 1;
         break;
     }
@@ -485,7 +514,7 @@ void HSD_TExpAlphaInSub(PTR(HSD_TETev) tev, s32 sel, PTR(HSD_TExp) exp, s32 idx)
     tev->a_in[idx].type = (u8)HSD_TExpGetType(exp);
     tev->a_in[idx].arg = HSD_TE_UNDEF;
 
-    switch (sel) {
+    switch (GC_PATH_SWITCH(sel, alpha_selection_path)) {
     case HSD_TE_0:
         tev->a_in[idx].type = HSD_TE_ZERO;
         tev->a_in[idx].arg = GX_CA_ZERO;
@@ -527,14 +556,14 @@ void HSD_TExpAlphaInSub(PTR(HSD_TETev) tev, s32 sel, PTR(HSD_TExp) exp, s32 idx)
             ksel = GX_TEV_KASEL_1;
             break;
         }
-        if (tev->kasel == HSD_TE_UNDEF)
+        if (GC_FALLS_THROUGH(tev->kasel == HSD_TE_UNDEF))
             tev->kasel = ksel;
         else
             TEXP_ASSERT(750, texp_assert_kasel, tev->kasel == ksel);
         tev->a_in[idx].type = HSD_TE_KONST;
         break;
     default:
-        switch (tev->a_in[idx].type) {
+        switch (GC_PATH_SWITCH(tev->a_in[idx].type, input_kind_path)) {
         case HSD_TE_ZERO:
             tev->a_in[idx].exp = NULL;
             tev->a_in[idx].type = HSD_TE_ZERO;
@@ -543,14 +572,17 @@ void HSD_TExpAlphaInSub(PTR(HSD_TETev) tev, s32 sel, PTR(HSD_TExp) exp, s32 idx)
             break;
         case HSD_TE_TEV:
             TEXP_ASSERT(773, texp_assert_sel_a, sel == HSD_TE_A);
-            TEXP_ASSERT(774, texp_assert_a_clamp, idx == 3 || exp->tev.a_clamp);
-            HSD_TExpRef(tev->a_in[idx].exp, tev->a_in[idx].sel);
+            TEXP_ASSERT_MSG(774, texp_assert_a_clamp, "idx == 3 || exp->tev.a_clamp",
+                            GC_TAKEN(idx == 3) || GC_FALLS_THROUGH(exp->tev.a_clamp != 0));
+            TExpRefInput(tev->a_in[idx].exp, tev->a_in[idx].sel);
             break;
         case HSD_TE_CNST:
-            TEXP_ASSERT(778, texp_assert_cnst_sel, sel == HSD_TE_A || sel == HSD_TE_X);
+            /* One branch for the whole condition, then the assertion's own test. */
+            TEXP_ASSERT_MSG(778, texp_assert_cnst_sel, "sel == HSD_TE_A || sel == HSD_TE_X",
+                            GC_TAKEN(sel == HSD_TE_A || sel == HSD_TE_X));
             TEXP_ASSERT(779, texp_assert_cnst_comp, exp->cnst.comp == HSD_TE_X);
             tev->a_in[idx].sel = HSD_TE_X;
-            HSD_TExpRef(tev->a_in[idx].exp, tev->a_in[idx].sel);
+            TExpRefInput(tev->a_in[idx].exp, tev->a_in[idx].sel);
             break;
         case HSD_TE_TEX:
             TEXP_ASSERT(784, texp_assert_sel_a, sel == HSD_TE_A);
@@ -561,11 +593,11 @@ void HSD_TExpAlphaInSub(PTR(HSD_TETev) tev, s32 sel, PTR(HSD_TExp) exp, s32 idx)
             tev->a_in[idx].arg = GX_CA_RASA;
             break;
         default:
-            TEXP_ASSERT(792, texp_assert_zero, 0);
+            TEXP_FAIL(792, texp_assert_zero);
             break;
         }
     }
-    HSD_TExpUnref(prev.exp, prev.sel);
+    GC_CALL(HSD_TExpUnref)(prev.exp, prev.sel);
 }
 
 /* Feeds the four alpha inputs of a stage. */
@@ -651,22 +683,23 @@ static inline s32 AssignAlphaReg(PTR(HSD_TETev) tev, s32 idx, PTR(HSD_TExpRes) r
     s32 j;
 
     cnst = GC_ADDRESS_OF(tev->a_in[idx].exp->cnst);
-    if (cnst->reg != HSD_TE_UNDEF) {
-        if (cnst->reg < 4)
+    if (GC_FALLS_THROUGH(cnst->reg != HSD_TE_UNDEF)) {
+        if (GC_FALLS_THROUGH(cnst->reg < 4))
             return -1;
         tev->a_in[idx].type = HSD_TE_IMM;
-        tev->a_in[idx].arg = (u8)register_alpha_args[cnst->reg - 4];
+        tev->a_in[idx].arg = (u8)register_alpha_input_args[cnst->reg - 4];
         return 0;
     }
     for (j = 4; j < 8; j++) {
-        if (res->reg[j].alpha == 0) {
+        if (GC_FALLS_THROUGH(res->reg[j].alpha == 0)) {
             res->reg[j].alpha = 1;
             cnst->reg = (u8)j;
             cnst->idx = 3;
             tev->a_in[idx].type = HSD_TE_IMM;
-            tev->a_in[idx].arg = (u8)register_alpha_args[j - 4];
+            tev->a_in[idx].arg = (u8)register_alpha_input_args[j - 4];
             return 0;
         }
+        GC_TAKEN(j + 1 < 8);
     }
     return -1;
 }
@@ -787,13 +820,13 @@ static inline s32 IsThroughColor(PTR(HSD_TExp) texp)
     s32 r0, r1, r2, result;
 
     result = 0, r2 = 0, r1 = 0, r0 = 0;
-    if (texp->tev.c_op == GX_TEV_ADD && texp->tev.c_in[0].sel == HSD_TE_0)
+    if (GC_FALLS_THROUGH(texp->tev.c_op == GX_TEV_ADD) && GC_FALLS_THROUGH(texp->tev.c_in[0].sel == HSD_TE_0))
         r0 = 1;
-    if (r0 && texp->tev.c_in[1].sel == HSD_TE_0)
+    if (r0 && GC_FALLS_THROUGH(texp->tev.c_in[1].sel == HSD_TE_0))
         r1 = 1;
-    if (r1 && texp->tev.c_bias == 0)
+    if (r1 && GC_FALLS_THROUGH(texp->tev.c_bias == 0))
         r2 = 1;
-    if (r2 && texp->tev.c_scale == 0)
+    if (r2 && GC_FALLS_THROUGH(texp->tev.c_scale == 0))
         result = 1;
     return result;
 }
@@ -804,20 +837,21 @@ static inline s32 IsThroughAlpha(PTR(HSD_TExp) texp)
     s32 r0, r1, r2, result;
 
     result = 0, r2 = 0, r1 = 0, r0 = 0;
-    if (texp->tev.a_op == GX_TEV_ADD && texp->tev.a_in[0].sel == HSD_TE_0)
+    if (GC_FALLS_THROUGH(texp->tev.a_op == GX_TEV_ADD) && GC_FALLS_THROUGH(texp->tev.a_in[0].sel == HSD_TE_0))
         r0 = 1;
-    if (r0 && texp->tev.a_in[1].sel == HSD_TE_0)
+    if (r0 && GC_FALLS_THROUGH(texp->tev.a_in[1].sel == HSD_TE_0))
         r1 = 1;
-    if (r1 && texp->tev.a_bias == 0)
+    if (r1 && GC_FALLS_THROUGH(texp->tev.a_bias == 0))
         r2 = 1;
-    if (r2 && texp->tev.a_scale == 0)
+    if (r2 && GC_FALLS_THROUGH(texp->tev.a_scale == 0))
         result = 1;
     return result;
 }
 
 /* Assigns a register to every constant input of a stage whose results are used: a constant register through the
- * stage's constant selection when it is free (a pass-through stage tries a colour register first for its alpha),
- * otherwise a colour register. 0 on success, a negative value if nothing is left. */
+ * stage's constant selection when it is free, otherwise a colour register (input d of a pass-through stage tries a
+ * colour register first). 0 on success, a negative value if nothing is left. The first loops of each part test their
+ * bound at the end of an iteration (GC_TAKEN(i + 1 < 4)); the last ones, entered with i = 4, test it first. */
 s32 TExpAssignReg(PTR(HSD_TExp) texp, PTR(HSD_TExpRes) res)
 {
     s32 i;
@@ -825,31 +859,37 @@ s32 TExpAssignReg(PTR(HSD_TExp) texp, PTR(HSD_TExpRes) res)
     PTR(HSD_TETev) tev;
 
     tev = GC_ADDRESS_OF(texp->tev);
-    if (tev->c_ref > 0) {
-        if (tev->kcsel != HSD_TE_UNDEF) {
+    if (GC_FALLS_THROUGH(tev->c_ref > 0)) {
+        if (GC_FALLS_THROUGH(tev->kcsel != HSD_TE_UNDEF)) {
             for (i = 0; i < 4; i++) {
-                if (tev->c_in[i].type == HSD_TE_CNST && (val = AssignColorReg(tev, i, res)) < 0) {
+                if (GC_FALLS_THROUGH(tev->c_in[i].type == HSD_TE_CNST) &&
+                    GC_FALLS_THROUGH((val = GC_CALL(AssignColorReg)(tev, i, res)) < 0)) {
                     TEXP_ASSERT_MSG(1149, texp_assert_val, "val >= 0", val >= 0);
                     return val;
                 }
+                GC_TAKEN(i + 1 < 4);
             }
         } else {
-            if (IsThroughColor(texp) && tev->c_in[3].type == HSD_TE_CNST) {
-                if (AssignColorKonst(tev, 3, res) < 0 && (val = AssignColorReg(tev, 3, res)) < 0) {
+            if (GC_FALLS_THROUGH(IsThroughColor(texp)) && GC_FALLS_THROUGH(tev->c_in[3].type == HSD_TE_CNST)) {
+                if (GC_FALLS_THROUGH(GC_CALL(AssignColorReg)(tev, 3, res) < 0) &&
+                    GC_FALLS_THROUGH((val = GC_CALL(AssignColorKonst)(tev, 3, res)) < 0)) {
                     TEXP_ASSERT_MSG(1161, texp_assert_val, "val >= 0", val >= 0);
                     return val;
                 }
             } else {
                 for (i = 0; i < 4; i++) {
-                    if (tev->c_in[i].type == HSD_TE_CNST) {
-                        if (AssignColorKonst(tev, i, res) < 0 && (val = AssignColorReg(tev, i, res)) < 0) {
+                    if (GC_FALLS_THROUGH(tev->c_in[i].type == HSD_TE_CNST)) {
+                        if (GC_FALLS_THROUGH(GC_CALL(AssignColorKonst)(tev, i, res) < 0) &&
+                            GC_FALLS_THROUGH((val = GC_CALL(AssignColorReg)(tev, i, res)) < 0)) {
                             TEXP_ASSERT_MSG(1174, texp_assert_val, "val >= 0", val >= 0);
                             return val;
                         }
                     }
+                    GC_TAKEN(i + 1 < 4);
                 }
-                for (; i < 4; i++) {
-                    if (tev->c_in[i].type == HSD_TE_CNST && (val = AssignColorReg(tev, i, res)) < 0) {
+                for (; GC_TAKEN(i < 4); i++) {
+                    if (GC_FALLS_THROUGH(tev->c_in[i].type == HSD_TE_CNST) &&
+                        GC_FALLS_THROUGH((val = GC_CALL(AssignColorReg)(tev, i, res)) < 0)) {
                         TEXP_ASSERT_MSG(1183, texp_assert_val, "val >= 0", val >= 0);
                         return val;
                     }
@@ -857,31 +897,37 @@ s32 TExpAssignReg(PTR(HSD_TExp) texp, PTR(HSD_TExpRes) res)
             }
         }
     }
-    if (tev->a_ref > 0) {
-        if (tev->kasel != HSD_TE_UNDEF) {
+    if (GC_FALLS_THROUGH(tev->a_ref > 0)) {
+        if (GC_FALLS_THROUGH(tev->kasel != HSD_TE_UNDEF)) {
             for (i = 0; i < 4; i++) {
-                if (tev->a_in[i].type == HSD_TE_CNST && (val = AssignAlphaReg(tev, i, res)) < 0) {
+                if (GC_FALLS_THROUGH(tev->a_in[i].type == HSD_TE_CNST) &&
+                    GC_FALLS_THROUGH((val = AssignAlphaReg(tev, i, res)) < 0)) {
                     TEXP_ASSERT_MSG(1199, texp_assert_val, "val >= 0", val >= 0);
                     return val;
                 }
+                GC_TAKEN(i + 1 < 4);
             }
         } else {
-            if (IsThroughAlpha(texp) && tev->a_in[3].type == HSD_TE_CNST) {
-                if (AssignAlphaReg(tev, 3, res) < 0 && (val = AssignAlphaKonst(tev, 3, res)) < 0) {
+            if (GC_FALLS_THROUGH(IsThroughAlpha(texp)) && GC_FALLS_THROUGH(tev->a_in[3].type == HSD_TE_CNST)) {
+                if (GC_FALLS_THROUGH(AssignAlphaReg(tev, 3, res) < 0) &&
+                    GC_FALLS_THROUGH((val = GC_CALL(AssignAlphaKonst)(tev, 3, res)) < 0)) {
                     TEXP_ASSERT_MSG(1211, texp_assert_val, "val >= 0", val >= 0);
                     return val;
                 }
             } else {
                 for (i = 0; i < 4; i++) {
-                    if (tev->a_in[i].type == HSD_TE_CNST) {
-                        if (AssignAlphaKonst(tev, i, res) < 0 && (val = AssignAlphaReg(tev, i, res)) < 0) {
+                    if (GC_FALLS_THROUGH(tev->a_in[i].type == HSD_TE_CNST)) {
+                        if (GC_FALLS_THROUGH(GC_CALL(AssignAlphaKonst)(tev, i, res) < 0) &&
+                            GC_FALLS_THROUGH((val = AssignAlphaReg(tev, i, res)) < 0)) {
                             TEXP_ASSERT_MSG(1224, texp_assert_val, "val >= 0", val >= 0);
                             return val;
                         }
                     }
+                    GC_TAKEN(i + 1 < 4);
                 }
-                for (; i < 4; i++) {
-                    if (tev->a_in[i].type == HSD_TE_CNST && (val = AssignAlphaReg(tev, i, res)) < 0) {
+                for (; GC_TAKEN(i < 4); i++) {
+                    if (GC_FALLS_THROUGH(tev->a_in[i].type == HSD_TE_CNST) &&
+                        GC_FALLS_THROUGH((val = AssignAlphaReg(tev, i, res)) < 0)) {
                         TEXP_ASSERT_MSG(1233, texp_assert_val, "val >= 0", val >= 0);
                         return val;
                     }
@@ -897,7 +943,7 @@ static inline u32 TExpSetting(u8 value, u32 undefined_value)
 {
     u32 setting = value;
 
-    if (setting == HSD_TE_UNDEF)
+    if (GC_FALLS_THROUGH(setting == HSD_TE_UNDEF))
         setting = undefined_value;
     return setting;
 }
@@ -905,7 +951,7 @@ static inline u32 TExpSetting(u8 value, u32 undefined_value)
 /* Fills the description of one compiled stage from its node: the texture and channel it reads, its swaps and
  * constant selections, then its colour and alpha settings. A result nobody uses becomes "add zero to the previous
  * stage's result" (or to zero for the first such stage: `init_cprev`, `init_aprev`). */
-void TExp2TevDesc(PTR(HSD_TExp) texp, PTR(HSD_TExpTevDesc) desc, s32* init_cprev, s32* init_aprev)
+void TExp2TevDesc(PTR(HSD_TExp) texp, PTR(HSD_TExpTevDesc) desc, PTR(BE(s32)) init_cprev, PTR(BE(s32)) init_aprev)
 {
     PTR(HSD_TETev) tev;
     PTR(HSD_TevDesc) tevdesc;
@@ -918,7 +964,7 @@ void TExp2TevDesc(PTR(HSD_TExp) texp, PTR(HSD_TExpTevDesc) desc, s32* init_cprev
     tevdesc->next = NULL;
     tevdesc->flags = 1;
     desc->tobj = tev->tex;
-    if (tev->tex == NULL) {
+    if (GC_FALLS_THROUGH(tev->tex == NULL)) {
         tevdesc->coord = HSD_TE_UNDEF;
         tevdesc->map = HSD_TE_UNDEF;
     }
@@ -928,13 +974,15 @@ void TExp2TevDesc(PTR(HSD_TExp) texp, PTR(HSD_TExpTevDesc) desc, s32* init_cprev
     tevdesc->tevconf.kcsel = TExpSetting(tev->kcsel, 0);
     tevdesc->tevconf.kasel = TExpSetting(tev->kasel, 0);
 
-    if (tev->c_op == HSD_TE_UNDEF || (tev->c_ref == 0 && tev->a_op != 8 && tev->a_op != 9 && tev->a_op != 0xA &&
-                                      tev->a_op != 0xB && tev->a_op != 0xC && tev->a_op != 0xD)) {
+    if (GC_TAKEN(tev->c_op == HSD_TE_UNDEF) ||
+        (GC_FALLS_THROUGH(tev->c_ref == 0) && GC_FALLS_THROUGH(tev->a_op != 8) && GC_FALLS_THROUGH(tev->a_op != 9) &&
+         GC_FALLS_THROUGH(tev->a_op != 0xA) && GC_FALLS_THROUGH(tev->a_op != 0xB) &&
+         GC_FALLS_THROUGH(tev->a_op != 0xC) && GC_FALLS_THROUGH(tev->a_op != 0xD))) {
         tevdesc->tevconf.clr_op = GX_TEV_ADD;
         tevdesc->tevconf.clr_a = GX_CC_ZERO;
         tevdesc->tevconf.clr_b = GX_CC_ZERO;
         tevdesc->tevconf.clr_c = GX_CC_ZERO;
-        if (*init_cprev != 0) {
+        if (GC_FALLS_THROUGH(*init_cprev != 0)) {
             *init_cprev = 0;
             tevdesc->tevconf.clr_d = GX_CC_ZERO;
         } else {
@@ -955,16 +1003,16 @@ void TExp2TevDesc(PTR(HSD_TExp) texp, PTR(HSD_TExpTevDesc) desc, s32* init_cprev
         tevdesc->tevconf.clr_clamp = tev->c_clamp != 0 ? 1 : 0;
         TEXP_ASSERT(1354, texp_assert_c_dst, tev->c_dst != HSD_TE_UNDEF);
         tevdesc->tevconf.clr_out_reg = stage_output_register[tev->c_dst];
-        if (tevdesc->tevconf.clr_out_reg == 0)
+        if (GC_FALLS_THROUGH(tevdesc->tevconf.clr_out_reg == 0))
             *init_cprev = 0;
     }
 
-    if (tev->a_op == HSD_TE_UNDEF || tev->a_ref == 0) {
+    if (GC_TAKEN(tev->a_op == HSD_TE_UNDEF) || GC_FALLS_THROUGH(tev->a_ref == 0)) {
         tevdesc->tevconf.alpha_op = GX_TEV_ADD;
         tevdesc->tevconf.alpha_a = GX_CA_ZERO;
         tevdesc->tevconf.alpha_b = GX_CA_ZERO;
         tevdesc->tevconf.alpha_c = GX_CA_ZERO;
-        if (*init_aprev != 0) {
+        if (GC_FALLS_THROUGH(*init_aprev != 0)) {
             *init_aprev = 0;
             tevdesc->tevconf.alpha_d = GX_CA_ZERO;
         } else {
@@ -985,7 +1033,7 @@ void TExp2TevDesc(PTR(HSD_TExp) texp, PTR(HSD_TExpTevDesc) desc, s32* init_cprev
         tevdesc->tevconf.alpha_clamp = tev->a_clamp != 0 ? 1 : 0;
         TEXP_ASSERT(1390, texp_assert_a_dst, tev->a_dst != HSD_TE_UNDEF);
         tevdesc->tevconf.alpha_out_reg = stage_output_register[tev->a_dst];
-        if (tevdesc->tevconf.alpha_out_reg == 0)
+        if (GC_FALLS_THROUGH(tevdesc->tevconf.alpha_out_reg == 0))
             *init_aprev = 0;
     }
     tevdesc->tevconf.mode = GX_TC_LINEAR;
@@ -1142,8 +1190,8 @@ s32 HSD_TExpCompile(PTR(HSD_TExp) texp, PTR(PTR(HSD_TExpTevDesc)) tevdesc, PTR(P
     HSD_TExpRes res;
     PTR(HSD_TExp) order[32];
     HSD_TExpDag list[32];
-    s32 init_cprev = 1;
-    s32 init_aprev = 1;
+    BE(s32) init_cprev = 1;
+    BE(s32) init_aprev = 1;
     PTR(HSD_TExpTevDesc) tdesc;
 
     TEXP_ASSERT(1616, texp_assert_tevdesc, tevdesc);
@@ -1168,7 +1216,7 @@ s32 HSD_TExpCompile(PTR(HSD_TExp) texp, PTR(PTR(HSD_TExpTevDesc)) tevdesc, PTR(P
     for (i = 0; i < num; i++) {
         tdesc = GC_PTR_CAST(HSD_TExpTevDesc, hsdAllocMemPiece(sizeof(HSD_TExpTevDesc)));
         tdesc->desc.stage = HSD_Index2TevStage(i);
-        TExp2TevDesc(order[num - i - 1], tdesc, &init_cprev, &init_aprev);
+        TExp2TevDesc(order[num - i - 1], tdesc, GC_ADDRESS_OF(init_cprev), GC_ADDRESS_OF(init_aprev));
         tdesc->desc.next = GC_ADDRESS_OF((*tevdesc)->desc);
         *tevdesc = tdesc;
     }

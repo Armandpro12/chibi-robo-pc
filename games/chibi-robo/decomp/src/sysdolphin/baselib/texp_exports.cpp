@@ -26,6 +26,7 @@ static_assert(offsetof(HSD_TObj, id) == 0xC && offsetof(HSD_TObj, coord) == 0xA4
 using lookup_row = gc::array<BE(u32), 4>;
 constexpr gc::global<lookup_row, global_id::hsd_texp_register_alpha_args> register_alpha_args_global{};
 constexpr gc::global<lookup_row, global_id::hsd_texp_register_colour_args> register_colour_args_global{};
+constexpr gc::global<lookup_row, global_id::hsd_texp_register_alpha_input_args> register_alpha_input_args_global{};
 constexpr gc::global<gc::array<lookup_row, 4>, global_id::hsd_texp_konst_component_colour_sel>
     konst_component_colour_sel_global{};
 constexpr gc::global<lookup_row, global_id::hsd_texp_konst_colour_sel> konst_colour_sel_global{};
@@ -35,6 +36,7 @@ constexpr gc::global<lookup_row, global_id::hsd_texp_stage_output_register> stag
 constexpr gc::global<gc::array<BE(u32), 7>, global_id::hsd_texp_colour_register_id> colour_register_id_global{};
 #define register_alpha_args (*register_alpha_args_global)
 #define register_colour_args (*register_colour_args_global)
+#define register_alpha_input_args (*register_alpha_input_args_global)
 #define konst_component_colour_sel (*konst_component_colour_sel_global)
 #define konst_colour_sel (*konst_colour_sel_global)
 #define konst_component_alpha_sel (*konst_component_alpha_sel_global)
@@ -132,10 +134,74 @@ static s32 ref_kind_path(s32 type) {
     return type;
 }
 
+// The original's branches of the kind switches it inlines (HSD_TExpUnref at every depth, HSD_TExpRef inlined in the
+// input functions), in its order (signed compares): constant, above constant, then a stage.
+static s32 input_ref_kind_path(s32 type) {
+    if (GC_TAKEN(type == HSD_TE_CNST))
+        return type;
+    if (GC_TAKEN(type > HSD_TE_CNST))
+        return type;
+    GC_TAKEN(type == HSD_TE_TEV);
+    return type;
+}
+
+// HSD_TExpAlphaInSub's switch on the selection: zero, below zero (a node), then past the constants (a node); the
+// constants' own jump table follows (GC_PATH_JUMP_TABLE).
+static s32 alpha_selection_path(s32 sel) {
+    if (GC_TAKEN(sel == HSD_TE_0))
+        return sel;
+    if (GC_TAKEN(sel < HSD_TE_0))
+        return sel;
+    GC_TAKEN(sel >= HSD_TE_7_8 + 1);
+    return sel;
+}
+
+// The switch of an input function on the kind of the input's node: texture, above texture (constant, then above
+// constant: none of the cases, otherwise rasterised colour), then zero, then a stage (signed compare with zero).
+static s32 input_kind_path(s32 type) {
+    if (GC_TAKEN(type == HSD_TE_TEX))
+        return type;
+    if (GC_TAKEN(type > HSD_TE_TEX)) {
+        if (!GC_TAKEN(type == HSD_TE_CNST))
+            GC_TAKEN(type > HSD_TE_CNST);
+        return type;
+    }
+    if (!GC_TAKEN(type == HSD_TE_ZERO))
+        GC_TAKEN(type >= 0);
+    return type;
+}
+
+// HSD_TExpUnref (texp.c, TEXP_UNREF_TYPE and TEXP_UNREF_INPUT): the original inlines two levels of its own recursion.
+// unref_depth is the depth of the copy that runs in the current call from the gateway: copies at depth 0 and 1 inline
+// HSD_TExpGetType and the next level (plain C++ calls, their branches on this call's walk); the copy at depth 2 calls
+// HSD_TExpGetType and HSD_TExpUnref as the original does (through the gateway, which starts a new walk at depth 0).
+static thread_local s32 unref_depth = 0;
+constexpr s32 unref_inlined_depth = 2;
+s32 HSD_TExpGetType(PTR(HSD_TExp) texp);
+void HSD_TExpUnref(PTR(HSD_TExp) texp, u8 sel);
+static void unref_input(PTR(HSD_TExp) texp, u8 sel) {
+    const s32 depth = unref_depth;
+    if (depth == unref_inlined_depth) {
+        unref_depth = 0;
+        GC_CALL(HSD_TExpUnref)(texp, sel);
+    } else {
+        unref_depth = depth + 1;
+        HSD_TExpUnref(texp, sel);
+    }
+    unref_depth = depth;
+}
+#define TEXP_UNREF_TYPE(texp)                                                                                         \
+    (unref_depth == unref_inlined_depth ? GC_CALL(HSD_TExpGetType)(texp) : HSD_TExpGetType(texp))
+#define TEXP_UNREF_INPUT(texp, sel) unref_input((texp), (sel))
+
 #include "texp.c"
+
+#undef TEXP_UNREF_TYPE
+#undef TEXP_UNREF_INPUT
 
 #undef register_alpha_args
 #undef register_colour_args
+#undef register_alpha_input_args
 #undef konst_component_colour_sel
 #undef konst_colour_sel
 #undef konst_component_alpha_sel
@@ -146,6 +212,10 @@ static s32 ref_kind_path(s32 type) {
 
 GC_DECOMP_EXPORT(hsd_texp_get_type, hsd_texp::HSD_TExpGetType, gc::abi::flag_reads_only | gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_ref, hsd_texp::HSD_TExpRef, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_texp_unref, hsd_texp::HSD_TExpUnref, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_texp_alpha_in_sub, hsd_texp::HSD_TExpAlphaInSub, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(texp_assign_reg, hsd_texp::TExpAssignReg, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(texp_to_tev_desc, hsd_texp::TExp2TevDesc, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_tev, hsd_texp::HSD_TExpTev, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_cnst, hsd_texp::HSD_TExpCnst, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_color_op, hsd_texp::HSD_TExpColorOp, gc::abi::flag_path_marked);

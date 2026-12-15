@@ -92,6 +92,10 @@ hsd_texp_order	32.9132	32.9132
 hsd_texp_free_tev_desc	28.9131	28.9131
 texpdag_simplify_this	216.9568	216.9568
 texpdag_simplify_by_merge	90.0629	89.3855
+hsd_texp_unref	22.5100	22.5100
+hsd_texp_alpha_in_sub	51.5331	51.5331
+texp_assign_reg	91.7088	91.7088
+texp_to_tev_desc	147.9287	147.9287
 texpdag_simplify_extra	101.8452	101.8452
 hsd_texp_simplify2	114.5084	114.5073
 ps_setup_tev_invalid_state	3	3
@@ -258,3 +262,11 @@ hsd_aobj_set_end_frame	4	4
 #   hsd_dobj_resolve_refs_all GGTE01: 17..498 cycles per call, mean 30.7335 over 4218 calls
 #   hsd_dobj_count_vertices GGTP01: 37..81 cycles per call, mean 59.0000 over 4 calls
 #   hsd_dobj_count_vertices GGTE01: 37..81 cycles per call, mean 59.0000 over 4 calls
+#   hsd_texp_unref GGTP01: 22..159 cycles per call, mean 22.5100 over 206690 calls
+#   hsd_texp_unref GGTE01: 22..159 cycles per call, mean 22.5100 over 206690 calls
+#   hsd_texp_alpha_in_sub GGTP01: 42..80 cycles per call, mean 51.5331 over 181368 calls
+#   hsd_texp_alpha_in_sub GGTE01: 42..80 cycles per call, mean 51.5331 over 181368 calls
+#   texp_assign_reg GGTP01: 52..141 cycles per call, mean 91.7088 over 46914 calls
+#   texp_assign_reg GGTE01: 52..141 cycles per call, mean 91.7088 over 46914 calls
+#   texp_to_tev_desc GGTP01: 133..168 cycles per call, mean 147.9287 over 35942 calls
+#   texp_to_tev_desc GGTE01: 133..168 cycles per call, mean 147.9287 over 35942 calls

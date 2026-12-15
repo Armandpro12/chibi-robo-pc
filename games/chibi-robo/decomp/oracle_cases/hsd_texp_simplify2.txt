@@ -2,7 +2,8 @@
 # "Synthetic cases"). Hand-written starting states with invented values (no game data): the branches of a
 # pass-through input whose added input is a constant colour (HSD_TE_KONST), not reached by the scenarios. The stage
 # is at S (HSD_TETev offsets: c_in at +24, a_in at +44, kcsel +20, kasel +21), the stage it reads at S+80 (5
-# references, so that HSD_TExpUnref never drops its inputs).
+# references, so that HSD_TExpUnref never drops its inputs). The cases whose constant is taken (`taken`, `same`) end
+# with the two calls the original then makes, HSD_TExpRef and HSD_TExpUnref (no result: two bare `call` lines).
 
 case hsd_texp_simplify2 colour_constant_taken
 area 100
@@ -19,6 +20,8 @@ mem S+BC 1 6
 mem S+BD 1 C
 mem S+20 1 FF
 mem S+A0 1 3
+call
+call
 end
 
 case hsd_texp_simplify2 colour_constant_same
@@ -36,6 +39,8 @@ mem S+BC 1 6
 mem S+BD 1 C
 mem S+20 1 3
 mem S+A0 1 3
+call
+call
 end
 
 case hsd_texp_simplify2 colour_constant_other
@@ -70,6 +75,8 @@ mem S+DC 1 6
 mem S+DD 1 C
 mem S+21 1 FF
 mem S+A1 1 3
+call
+call
 end
 
 case hsd_texp_simplify2 alpha_constant_same
@@ -87,6 +94,8 @@ mem S+DC 1 6
 mem S+DD 1 C
 mem S+21 1 3
 mem S+A1 1 3
+call
+call
 end
 
 case hsd_texp_simplify2 alpha_constant_other
