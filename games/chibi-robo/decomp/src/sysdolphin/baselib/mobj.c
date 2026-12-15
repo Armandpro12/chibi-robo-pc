@@ -15,6 +15,13 @@
  * cbr_decomp's: animation values are clamped to [0, 1], the colour setters check the material, the TEV expression
  * follows the diffuse and alpha sources of the render mode, and the material class has an update function.
  * Assertion lines are the original's, read in its code. */
+
+#ifdef __MWERKS__
+/* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw: the
+ * console compiler is told so here rather than in the zone's option set (CodeWarrior pragma, probe of lot 5 over
+ * the HSD C units: no function lost, eight gained). clang never sees it. */
+#pragma use_lmw_stmw off
+#endif
 #include "decomp/gcsrc.h"
 #include "mobj.h"
 
@@ -322,9 +329,6 @@ PTR(HSD_MObj) HSD_MObjLoadDesc(PTR(HSD_MObjDesc) desc)
     return NULL;
 }
 
-/* NonMatching (CodeWarrior): the original saves its registers with a call to _savegpr_24, the frozen options give
- * stmw (as HSD_LObjSetCurrentAll of lobj.c); every other instruction is the original's (checked with the save and
- * restore lines left out, US and PAL). */
 /* Builds the material's TEV expression (the material class's `make_texp`) into `list` and returns its result:
  * - the colour and alpha inputs, from the material colours, the vertex colours (rasterized colour) or the toon
  *   texture, as the diffuse source (RENDER_DIFFUSE_BITS) and the alpha source (RENDER_ALPHA_BITS, by default the

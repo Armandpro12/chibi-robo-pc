@@ -72,8 +72,9 @@ Promotion rule (report). A row of the game's functions table is proposed `verifi
     callee of the original, other threads running and storing before it returned ("parked_in_original", guest
     fibers, mission F-D1: same handling as fpu_reclaimed_in_original); neither kind ever counts as a compared call or
     case; and synthetic
-    cases of a DISABLED row the executable does not build (header synthetic_skipped_functions; skipping the cases of an
-    enabled row or of a name that is not in the table is a problem). Also reported, never part of the verdict: the
+    cases of a row the executable does not build (header synthetic_skipped_functions: a disabled row, or one its own
+    table disabled, see below; skipping the cases of a function the file has a summary for, or of a name that is not
+    in the table, is a problem). Also reported, never part of the verdict: the
     compared calls whose decompiled fmadds under NI = 1 Dolphin would flush to zero and DolRecomp does not
     (gc_float.h, "fmadds_dolphin_divergent");
   * block coverage: every basic block of the original reachable from its entry (tools/decomp_functions.py
@@ -83,8 +84,17 @@ Promotion rule (report). A row of the game's functions table is proposed `verifi
     not required, and refused if it runs; the report counts these blocks per function (read from the disc of the
     manifest; a block that also has a branch or a table entry leading to it stays required);
   * at least --min-cases distinct real starting states (default 10; a distinct state = argument registers + bytes the
-    decompiled version read), or fewer when they are saturated: at least --saturation comparisons (default 1000),
-    all on those few states [hypothesis: heuristic thresholds, notes/decomp.md D1.3].
+    decompiled version read), or fewer when they are saturated: at least --saturation comparisons (default 1000) in
+    ONE label, all on those few states (the same scenarios under several labels add comparisons, never states)
+    [hypothesis: heuristic thresholds, notes/decomp.md D1.3].
+Labels of executables built from different tables (lesson L-006: a second oracle executable with some callers
+disabled, so that their callees get cases) go in one report: each label is read against the functions ITS executable
+registers (one summary each, gc_oracle.cpp), not against the table checked out, and a function's verdict adds up only
+the labels whose executable has it (listed on its row); the sources hash, which covers every row's name and addresses
+but not its status, must still be the current one. A label without a folder for a version is left out of that version
+(a label per version); a version that no label covers is a problem. --promote is refused while the working table
+disables a row that the committed one (git HEAD) enables: the table of a build in progress, whose restoration would
+lose the promotion; promote with the committed table, whatever table each executable was built from.
 "verified" therefore means: no difference on every compared call and synthetic case, with every reachable block of
 the original exercised. This is basic-block coverage (not edge or path coverage), and it does not prove equivalence
 on states that were never compared.
@@ -363,7 +373,7 @@ def new_aggregate(rec: dict) -> dict:
             "synthetic_not_compared": 0, "synthetic_no_return": 0, "blocks": None, "block_hits": {}, "dead_blocks": None,
             "dead_block_hits": {}, "results": set(), "results_count": 0, "path_count": 0, "synthetic_labels": set(),
             "journal_reattached": 0, "restore_errors": 0, "fpu_declined": 0, "fmadds_dolphin_divergent": 0,
-            "fpu_reclaimed_in_original": 0, "parked_in_original": 0}
+            "fpu_reclaimed_in_original": 0, "parked_in_original": 0, "label_compared": {}}
 
 
 def new_seen() -> dict[str, dict]:
@@ -377,22 +387,36 @@ def new_seen() -> dict[str, dict]:
 def read_results(bench: Path, game: str, labels: list[str], version: str,
                  current: dict | None = None, seen: dict | None = None,
                  addresses: dict[str, int] | None = None, kinds: dict[str, str] | None = None,
-                 skipped: dict[str, int] | None = None) -> tuple[dict, list[str]]:
+                 skipped: dict[str, int] | None = None, registered: dict[str, set[str] | None] | None = None,
+                 allow_absent: bool = False) -> tuple[dict, list[str]]:
     """{function: aggregate} over every oracle file of `labels` for `version`, and the problems found. A problem is
     blocking: --promote refuses, and every verdict of the version fails. `current`: {"sources": hash, "synthetic":
     hash} the results must have been produced with (None: not checked). `seen`: new_seen(), shared by the calls of one
     report (None: this call only). `addresses`: {function: address in `version`} of the table's DOL rows, which every
-    summary must carry (None: not checked). `kinds`: {row name: kind} of the functions table (tools/decomp_functions.py:
-    done, replaced, listed): the synthetic cases an executable skipped because their function was not built
-    (header synthetic_skipped_functions) are accepted, and counted into `skipped` ({function: cases, summed over the
-    files}), only for a disabled row ("listed"); any other name is a problem (None: every skipped case is one)."""
+    summary must carry (None: not checked).
+    Each label is read against the functions ITS executable registers: one summary per registered function (gc_oracle.cpp
+    writes one for each, header `functions` their count), so a label of an executable built from another table (rows
+    disabled to give their callees cases, lesson L-006) needs no table of its own: a function's aggregate only adds up
+    the labels that have it. `registered`, if given, is filled with {label: names of its summaries} (None: the label has
+    no folder for `version`); every file of a label must register the same functions (one label = one executable).
+    `kinds`: {row name: kind} of the functions table (tools/decomp_functions.py: done, replaced, listed): the synthetic
+    cases an executable skipped because their function was not built (header synthetic_skipped_functions) are
+    accepted, and counted into `skipped` ({function: cases, summed over the files}), for a disabled row ("listed") or a
+    row this executable does not register (no summary in the file: built from a table that disabled it); skipping the
+    cases of a function the file has a summary for, or of a name that is not a row, is a problem (`kinds` None: every
+    skipped case is one). `allow_absent`: a label without a folder for `version` is skipped (report over labels of
+    one version each); otherwise it is a problem."""
     import hashlib
     agg: dict[str, dict] = {}
     problems: list[str] = []
     skipped = skipped if skipped is not None else {}
     seen = seen if seen is not None else new_seen()
+    registered = registered if registered is not None else {}
     for label in labels:
         folder = oracle_dir(bench, game, label, version)
+        if allow_absent and not folder.exists():
+            registered[label] = None
+            continue
         files = sorted(folder.glob("oracle-*.jsonl"))
         if not files:
             problems.append(f"{label}/{version}: no oracle file in {folder}")
@@ -439,6 +463,7 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
             body = hashlib.sha1()
             header = None
             summaries = 0
+            file_functions: set[str] = set()  # the functions this executable registers (one summary each)
             ended = False
             other_version = None
             for line in data.decode("utf-8", errors="replace").splitlines():
@@ -477,6 +502,9 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                         a.setdefault("call_targets", {}).setdefault(site, set()).add(target)
                 if kind == "summary":
                     summaries += 1
+                    file_functions.add(name)
+                    # Comparisons per label: saturation must be reached in one run of the scenarios (verdict).
+                    a["label_compared"][label] = a["label_compared"].get(label, 0) + int(rec.get("compared", 0))
                     expected = (addresses or {}).get(name)
                     if expected is not None and str(rec.get("address", "")).upper() != f"{expected:08X}":
                         problems.append(f"{where}: {name} at {rec.get('address')}, the functions table gives "
@@ -635,17 +663,26 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                                         f"of synthetic_skipped_functions")
                     for skipped_name, n in listed_skips.items():
                         kind = (kinds or {}).get(skipped_name)
-                        if kind == "listed":
-                            skipped[skipped_name] = skipped.get(skipped_name, 0) + int(n)
-                        elif kind is None:
+                        if kind is None:
                             problems.append(f"{path.name}: {n} synthetic cases of {skipped_name}, which is not a row "
                                             f"of the functions table (misspelled name in decomp/oracle_cases?)")
+                        elif kind != "listed" and skipped_name in file_functions:
+                            problems.append(f"{path.name}: {n} synthetic cases of {skipped_name} skipped, yet the "
+                                            f"executable registers it (its summary is in this file)")
                         else:
-                            problems.append(f"{path.name}: {n} synthetic cases of {skipped_name} skipped: the row is "
-                                            f"enabled but the executable does not register it (old executable, or "
-                                            f"another table)")
+                            # A disabled row, or a row the executable's own table disabled (the sources hash, checked
+                            # above, covers every row's name and addresses but not its status): not built, no summary,
+                            # so this label says nothing about it.
+                            skipped[skipped_name] = skipped.get(skipped_name, 0) + int(n)
                 if summaries != int(header.get("functions", -1)):
                     problems.append(f"{path.name}: {summaries} summaries for {header.get('functions')} functions")
+            if summaries:
+                known = registered.setdefault(label, set(file_functions))
+                if known != file_functions:
+                    problems.append(f"{where}: the result files of {label}/{version} register different functions "
+                                    f"(only in this file: {', '.join(sorted(file_functions - known)) or '-'}; missing "
+                                    f"here: {', '.join(sorted(known - file_functions)) or '-'}): one label is one "
+                                    f"executable")
             if not ended:
                 problems.append(f"{path.name}: no end line (the run did not exit normally: crash or cut short)")
             if summaries == 0:
@@ -738,12 +775,15 @@ def verdict(a: dict | None, min_cases: int, saturation: int = 0, problems: list[
         cov += f" ({len(a['assert_blocks'])} assertion blocks, by synthetic cases: listed for review)"
     if n < min_cases:
         # Fewer distinct states than asked: accepted only if the scenarios have saturated them (at least
-        # `saturation` comparisons, all of them on these few states).
-        if saturation and a["compared"] >= saturation:
+        # `saturation` comparisons, all of them on these few states), within ONE label: the same scenarios replayed
+        # under several labels (several executables) add comparisons, never states.
+        best = max(a["label_compared"].values(), default=a["compared"]) if a.get("label_compared") else a["compared"]
+        if saturation and best >= saturation:
             return True, (f"{a['compared']} comparisons, all on {n} distinct cases (< {min_cases}: every state "
                           f"these scenarios reach, saturated at >= {saturation} comparisons), {cov}, 0 differences")
-        return False, (f"{n} distinct cases < {min_cases} in {a['compared']} comparisons (< {saturation} to call "
-                       f"them saturated): add a scenario that reaches other states")
+        in_one = f", at most {best} in one label" if best != a["compared"] else ""
+        return False, (f"{n} distinct cases < {min_cases} in {a['compared']} comparisons{in_one} (< {saturation} in "
+                       f"one label to call them saturated): add a scenario that reaches other states")
     return True, f"{a['compared']} comparisons, {n} distinct cases, {cov}, 0 differences"
 
 
@@ -857,11 +897,17 @@ def cmd_report(args) -> int:
     seen = new_seen()  # shared by every version: a copy into another version's folder is refused too
     kinds = {f.name: f.kind for f in functions}
     skipped: dict[str, dict[str, int]] = {}
+    registered: dict[str, dict[str, set[str] | None]] = {}
     for v in versions:
         addresses = {f.name: f.addresses[v] for f in functions if f.module == "dol" and f.addresses.get(v) is not None}
         skipped[v] = {}
-        results[v], p = read_results(bench, game, labels, v, current, seen, addresses, kinds, skipped[v])
+        registered[v] = {}
+        results[v], p = read_results(bench, game, labels, v, current, seen, addresses, kinds, skipped[v],
+                                     registered[v], allow_absent=True)
         problems += p
+        if all(registered[v].get(label) is None for label in labels) and not p:
+            problems.append(f"{v}: none of the labels {', '.join(labels)} holds results for this version (run "
+                            f"--versions, or add a label of {v})")
     after = {v: after_no_return(game, game_cfg, v) for v in versions}
     for v in versions:
         if isinstance(after[v], dict):
@@ -879,6 +925,24 @@ def cmd_report(args) -> int:
                   f"unreachable, not required), {v}: {sum(counted.values())} in {len(counted)} of {len(after[v])} "
                   f"enabled functions" + (f" ({', '.join(f'{n} {k}' for n, k in sorted(counted.items()))})"
                                           if counted else ""))
+    # Labels of executables built from other tables (rows disabled for the build): each is read against its own
+    # executable's functions, so a verdict only adds up the labels that have the function.
+    enabled = {f.name for f in functions if f.kind != "listed"}
+    for v in versions:
+        for label in labels:
+            have = registered[v].get(label)
+            if have is None:
+                if label not in registered[v]:
+                    continue  # no result file: a problem, reported below
+                print(f"Label {label}, {v}: no folder for this version (its verdicts come from the other labels)")
+                continue
+            missing, extra = sorted(enabled - have), sorted(have - enabled)
+            if missing or extra:
+                print(f"Label {label}, {v}: executable registers {len(have)} functions"
+                      + (f"; built without {len(missing)} rows the current table enables (their verdicts come from "
+                         f"the labels that have them): {', '.join(missing)}" if missing else "")
+                      + (f"; registers {len(extra)} rows the current table disables: {', '.join(extra)}"
+                         if extra else ""))
     print(f"{'function':34} {'version':8} {'calls':>9} {'compared':>9} {'notcmp':>6} {'diff':>6} {'cases':>6} "
           f"{'blocks':>7} {'synth':>6} {'results':>7}  verdict")
     proposed: dict[str, tuple[bool, list[str]]] = {}
@@ -898,6 +962,9 @@ def cmd_report(args) -> int:
                       f"{a['synthetic_compared']:>6} {a['results_count']:>7}  {'pass' if ok else 'refused'}: {why}")
                 hits = ", ".join(f"{b}:{a['block_hits'].get(b, 0)}" for b in blocks)
                 print(f"{'':44}blocks (compared calls + synthetic cases that ran each): {hits or '-'}")
+                if len(labels) > 1:
+                    print(f"{'':44}labels whose executable has it (compared calls): "
+                          f"{', '.join(f'{k} {n}' for k, n in a['label_compared'].items()) or '-'}")
                 listed = after[v].get(f.name, []) if isinstance(after[v], dict) else []
                 dead = [b for b in a.get("dead_blocks") or [] if b not in listed]
                 if dead:
@@ -992,6 +1059,13 @@ def cmd_report(args) -> int:
     if problems:
         print(f"--promote refused: {len(problems)} problems with the results (WARNING lines above)")
         return 2
+    temporary = temporary_disables(game_cfg)
+    if temporary:
+        print(f"--promote refused: {', '.join(temporary)} disabled in the working table but enabled in the committed "
+              f"one ({df.config(game_cfg)[0].name}, git HEAD): a temporary table for building another oracle "
+              f"executable, whose restoration would lose the promotion. Restore the committed table first: report "
+              f"reads each label against the functions its own executable registers")
+        return 2
     if grid and grid.unread:
         print(f"--promote refused: the grid was not read in full: {'; '.join(grid.unread)}")
         return 2
@@ -1018,6 +1092,30 @@ def cmd_report(args) -> int:
         for name in missing:
             print(f"WARNING: {name}: no single source unit holds its export: no proof digest, it reads as unknown")
     return exit_code
+
+
+def temporary_disables(game_cfg: dict) -> list[str]:
+    """Rows the working functions table disables while the committed one (git HEAD) enables them: a table changed
+    for building another oracle executable (lesson L-006). Empty when git or a committed table is not there."""
+    path, _ = df.config(game_cfg)
+    try:
+        r = subprocess.run(["git", "show", f"HEAD:./{path.name}"], cwd=path.parent, capture_output=True)
+    except OSError:
+        return []
+    if r.returncode:
+        return []
+
+    def disabled(text: str) -> dict[str, bool]:
+        rows = [line.split("\t") for line in text.replace("\r\n", "\n").split("\n")
+                if line.strip() and not line.startswith("#")]
+        if not rows or "name" not in rows[0] or "status" not in rows[0]:
+            return {}
+        name, status = rows[0].index("name"), rows[0].index("status")
+        return {c[name]: c[status].strip().lower() == "disabled" for c in rows[1:] if len(c) > max(name, status)}
+
+    committed = disabled(r.stdout.decode("utf-8", errors="replace"))
+    working = disabled(path.read_text(encoding="utf-8"))
+    return sorted(n for n, off in working.items() if off and committed.get(n) is False)
 
 
 def weaker_thresholds(args) -> list[str]:
@@ -1095,7 +1193,16 @@ def replay_sources(game: str, game_cfg: dict, out: Path, negative: Path | None,
     if negative:
         src += sorted(negative.rglob("*.cpp"))
     src += extra
-    names = [f.name for f in df.read_table(game_cfg)]
+    # Only the rows whose record the compiled sources define: a disabled row may have no GC_DECOMP_EXPORT at all (a
+    # function kept recompiled on purpose, such as a variadic one), and naming it would leave the link unresolved.
+    exported = {m.group(1) for p in src
+                for m in re.finditer(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,", p.read_text("utf-8", errors="replace"))}
+    rows = df.read_table(game_cfg)
+    names = [f.name for f in rows if f.name in exported]
+    unexported = [f.name for f in rows if f.name not in exported]
+    if unexported:
+        print(f"replay: {len(unexported)} table row(s) without an export, left out: {', '.join(unexported)}",
+              file=sys.stderr)
     records = build_negative_records(negative)
     names += [r for r in records.values()]
     names += [m.group(1) for p in extra for m in re.finditer(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,", p.read_text("utf-8"))]

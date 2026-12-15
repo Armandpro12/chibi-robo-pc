@@ -37,8 +37,9 @@
 //     argument says. A game that changes RN or enables exceptions needs other helpers [each game checks it: e.g. no
 //     mtfsf/mtfsb in its code]; FPSCR's status bits (FPRF, FI, FR, sticky exceptions) are not computed, the oracle
 //     does not compare FPSCR. Under NI = 1, subnormal operands are used as they are (DolRecomp and Dolphin do the
-//     same: they flush results only). The double-precision instructions (fadd, fmul...), which NI also flushes in
-//     DolRecomp (force_double), have no helper here;
+//     same: they flush results only). Among the double-precision instructions, which NI also flushes in DolRecomp
+//     (force_double), only fadd has a helper (fadd), with frsp (frsp) for its rounding to single; the others (fmul,
+//     fsub, fmadd...) have none yet;
 //   - operands are the full double-precision register values (pass f64, as the instruction reads them); the result
 //     of fmadds on a NaN operand that is not a single-precision value keeps the double NaN in the register, which an
 //     f32 result cannot hold [hypothesis: does not happen with operands that come from single-precision loads or
@@ -145,6 +146,22 @@ inline f32 fadds(mode m, f64 a, f64 b) noexcept {
 inline f32 fsubs(mode m, f64 a, f64 b) noexcept {
     const f64 r = a - b;
     return detail::round_to_single(m, std::isnan(r) ? detail::nan_result(a, b) : r);
+}
+
+// fadd frD, frA, frB (double precision): no rounding to single. NaN result as above; under NI = 1 a subnormal double
+// result becomes a zero of its sign (DolRecomp's binary_double and force_double, same commit as the header).
+inline f64 fadd(mode m, f64 a, f64 b) noexcept {
+    const f64 r = a + b;
+    if (std::isnan(r))
+        return detail::nan_result(a, b);
+    if (m == mode::non_ieee && std::fpclassify(r) == FP_SUBNORMAL)
+        return std::copysign(0.0, r);
+    return r;
+}
+
+// frsp frD, frB: a double rounded to single as a single-precision result is (DolRecomp's ppc_frsp: force_single).
+inline f32 frsp(mode m, f64 b) noexcept {
+    return detail::round_to_single(m, b);
 }
 
 // fmuls frD, frA, frC

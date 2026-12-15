@@ -6,9 +6,9 @@
 // the same names in cbr_decomp's jobj.c (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src, CC0 1.0);
 // JObjSortAnim is also the name doldecomp/melee (names only) and TeamOrre/xd-decomp (CC0) give the function at this
 // place of the unit. The symbol supplement proposed HSD_JObjPrependRObj for 801C7014 (US) by position only; its code
-// is that of HSD_JObjGetDObj (a getter, no list). Structures: jobj.h, aobj.h. Names are this project's
+// is that of HSD_JObjGetDObj (a getter, no list). Structures: jobj.h, aobj_cpp.h. Names are this project's
 // [hypothesis] (notes of the decompilation stage).
-#include "aobj.h"
+#include "aobj_cpp.h"
 #include "jobj.h"
 
 #include "decomp/gc_abi.h"
