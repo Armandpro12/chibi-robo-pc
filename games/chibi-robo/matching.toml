@@ -166,6 +166,24 @@ externals = { aobj_alloc_data = [0x8064AE48, 0x80651CC8], endcallback_list = [0x
 # 0.0 and 1.0 (.sdata2, up to lobj.c's 0x8065FA28 / 0x80666B70). No .rodata, no extab (C unit).
 sections = { ".data" = [0x802596C0, 0x802601E0], ".sdata" = [0x8065AE60, 0x80661CF8], ".sdata2" = [0x8065FA20, 0x80666B68] }
 
+# bytecode.c: block proposed by the reverse mission L6-R1, put back with the unit's source. HSD_ByteCodeEval:
+# doldecomp/melee name (names only) [hypothesis]; the unit's own file-name string "bytecode.c" [verified US and PAL].
+# MSL math names: fdlibm wrappers in alphabetical link order, anchored by fmod (lot 5) [hypothesis]. Sections: .data
+# +0x6B20, .sdata +0x6E98, .sdata2 +0x7148 from US to PAL in this zone.
+[[unit]]
+name = "sysdolphin/baselib/bytecode.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/bytecode.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+text = { GGTE01 = [0x801D466C, 0x801D5C34], GGTP01 = [0x801D6F68, 0x801D8530] }
+functions = { HSD_ByteCodeEval = [0x801D466C, 0x801D6F68] }
+externals = { _savegpr_22 = [0x801515DC, 0x80153E8C], _restgpr_22 = [0x80151628, 0x80153ED8], atan = [0x8015C1AC, 0x8015EA5C], cos = [0x8015C3EC, 0x8015EC9C], sin = [0x8015C954, 0x8015F204], tan = [0x8015CA2C, 0x8015F2DC], acos = [0x8015CAA4, 0x8015F354], asin = [0x8015CAC4, 0x8015F374], atan2 = [0x8015CAE4, 0x8015F394], exp = [0x8015CB04, 0x8015F3B4], fmod = [0x8015CB24, 0x8015F3D4], log = [0x8015CB44, 0x8015F3F4], pow = [0x8015CB64, 0x8015F414], HSD_SListAllocAndPrepend = [0x801D3C30, 0x801D652C], HSD_SListRemove = [0x801D3D70, 0x801D666C], HSD_Randf = [0x801D45D8, 0x801D6ED4], HSD_Randi = [0x801D4630, 0x801D6F2C] }
+# .data: the file name and 6 messages (after archive.c's last string, up to class.c's hsdClass); .sdata: two short
+# strings (up to "class.c"); .sdata2: 8 constants (0.0f, pi/180, 180/pi, 0.5, 3.0, +-pi/2, int-to-float bias).
+# Ends (US / PAL, start of the next unit's data): .data 0x8025AB00 / 0x80261620, .sdata 0x8065B028 / 0x80661EC0, .sdata2 0x8065FD58 / 0x80666EA0
+sections = { ".data" = [0x8025AA60, 0x80261580], ".sdata" = [0x8065B018, 0x80661EB0], ".sdata2" = [0x8065FD20, 0x80666E68] }
+
 [[unit]]
 name = "sysdolphin/baselib/class.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/class.c"

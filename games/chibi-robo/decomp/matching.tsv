@@ -278,6 +278,7 @@ HSD_LObjAddAnim	GGTP01	801C1988	matched	GC/1.3.2	base
 LObjRelease	GGTP01	801C1A1C	matched	GC/1.3.2	base
 LObjAmnesia	GGTP01	801C1B80	matched	GC/1.3.2	base
 LObjInfoInit	GGTP01	801C1BE0	21.9%	GC/1.3.2	base
+HSD_ByteCodeEval	GGTE01	801D466C	85.8%	GC/1.3.2	base
 hsdInitClassInfo	GGTE01	801D5C34	matched	GC/1.3.2	base
 GetMemoryEntry	GGTE01	801D5D1C	5.9%	GC/1.3.2	base
 hsdAllocMemPiece	GGTE01	801D5F80	matched	GC/1.3.2	base
@@ -292,6 +293,7 @@ hsdNew	GGTE01	801D6338	matched	GC/1.3.2	base
 hsdIsDescendantOf	GGTE01	801D6400	matched	GC/1.3.2	base
 hsdSearchClassInfo	GGTE01	801D64A0	matched	GC/1.3.2	base
 HSD_HashSearch	GGTE01	801D64E0	matched	GC/1.3.2	base
+HSD_ByteCodeEval	GGTP01	801D6F68	85.8%	GC/1.3.2	base
 hsdInitClassInfo	GGTP01	801D8530	matched	GC/1.3.2	base
 GetMemoryEntry	GGTP01	801D8618	5.9%	GC/1.3.2	base
 hsdAllocMemPiece	GGTP01	801D887C	matched	GC/1.3.2	base
