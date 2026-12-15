@@ -111,7 +111,7 @@ enum { ST_NULL = 0, ST_READY = 1, ST_RUNNING = 2, ST_WAITING = 4, ST_MORIBUND = 
 #define MSR_RI 0x00000002u
 #define MSR_RFI_MASK 0x87C0FFFFu /* bits taken from SRR1 by rfi (DolRecomp, PPC_MSR_RFI_MASK) */
 
-/* Idle: "magic" address (outside guest memory) handled by the host. */
+/* Idle: "magic" address (outside guest memory, above the return slots of hle.c) handled by the host. */
 #define MAGIC_IDLE 0xF0000900u
 /* Looping OSYieldThread: host wait of at most 1 emulated ms. */
 #define YIELD_WAIT_MAX_TICKS (GCRT_TB_HZ / 1000u)

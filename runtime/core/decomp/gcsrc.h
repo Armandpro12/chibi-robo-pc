@@ -75,6 +75,35 @@ typedef double f64;
 /* A field the console's code re-reads at every access (written by an interrupt or a callback). */
 #define GC_VOLATILE volatile
 
+/* Variable arguments, as the PowerPC EABI passes them and the original compiler reads them: the record holds the
+ * counts of argument registers already used, the stack area of the arguments that did not fit, and the area where the
+ * function saved its argument registers (r3..r10, then f1..f8 when CR bit 6 is set). The compiler fills it (its
+ * built-in __builtin_va_info), and the runtime's __va_arg returns the address of the next argument of a class (1:
+ * integer or pointer, 3: double). Declarations of cbr_decomp's include/stl/stdarg.h (CC0 1.0,
+ * https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main); the same algorithm as the game's __va_arg. */
+typedef struct {
+    char gpr;
+    char fpr;
+    char reserved[2];
+    char* input_arg_area;
+    char* reg_save_area;
+} va_list[1];
+void* __va_arg(va_list list, u8 type);
+#define va_start(list, last) ((void)last, __builtin_va_info(&list))
+#define va_arg(list, type) (*((type*)__va_arg(list, _var_arg_typeof(type))))
+#define va_end(list) ((void)0)
+
+/* A function with variable arguments, written once for both compilers: GC_VARIADIC as its last parameter, then
+ * GC_VA_LIST(list), GC_VA_START(list, last), GC_VA_ARG(list, type), GC_VA_END(list): here `...`, va_list, va_start,
+ * va_arg, va_end. GC_GUEST_LOCAL(type, name): a local whose address the function gives to other code (a plain local
+ * here; an object of guest memory in the clang companion). */
+#define GC_VARIADIC ...
+#define GC_VA_LIST(list) va_list list
+#define GC_VA_START(list, last) va_start(list, last)
+#define GC_VA_ARG(list, type) va_arg(list, type)
+#define GC_VA_END(list) va_end(list)
+#define GC_GUEST_LOCAL(type, name) type name
+
 /* C++ classes with virtual functions (C++ sources only), in the original compiler's layout: the class is a real C++
  * class here, and the compiler makes its vtable, its type descriptor (RTTI) and the inline destructor from these
  * declarations. In the clang companion the same class is a guest view without `virtual`: its vtable pointer is an
@@ -151,6 +180,22 @@ using f64 = double;
 /* Every access of a guest field is a load or a store of guest memory (gc_mem.h): none is kept in a register across
  * a call. */
 #define GC_VOLATILE
+
+/* Variable arguments (the original compiler's branch above says what each macro is). The list is the original's: its
+ * register save area and its record live in guest memory (gcsrc::va_list, a guest frame open for the function's
+ * scope), filled at GC_VA_START from the entry's copy of the registers (GC_VARIADIC: gc::abi::variable_arguments, which
+ * the gateway fills) as the original's prologue and __builtin_va_info fill them; GC_VA_ARG calls the game's __va_arg
+ * (a function `__va_arg` the companion binds to the guest code, a call the original makes too), then reads the
+ * argument where it returned. A local passed by address (GC_GUEST_LOCAL) is an object of guest memory in a guest
+ * frame open until the end of its scope (gcsrc::guest_local). */
+#define GC_VARIADIC ::gc::abi::variable_arguments gc_variable_arguments
+#define GC_VA_LIST(list) ::gcsrc::va_list list
+#define GC_VA_START(list, last) ((void)(last), (list).start(gc_variable_arguments))
+#define GC_VA_ARG(list, type) (::gcsrc::va_argument<type>(__va_arg((list).record(), ::gcsrc::va_type_code<type>())))
+#define GC_VA_END(list) ((void)0)
+#define GC_GUEST_LOCAL(type, name)                                                                                     \
+    ::gcsrc::guest_local<type> gc_guest_local_##name;                                                                  \
+    type& name = *gc_guest_local_##name
 
 /* Classes with virtual functions: a guest view. gc_vtable is the guest address of the vtable (CodeWarrior's layout:
  * type descriptor, offset, then one function address per slot); a virtual call reads the slot's address there and
@@ -248,6 +293,79 @@ public:
 };
 /* Passed to a guest function: its guest address. */
 template <class F> u32 guest_argument(const guest_function_pointer<F>& function) { return function.address(); }
+
+/* --- locals in guest memory, variable arguments ------------------------------------------------------------------ */
+/* An object of type T in a guest frame of its own, open from construction to destruction (lowering r1 under the
+ * frames already open): code that gets its address (guest code, or decompiled code through the oracle) reads and
+ * writes guest memory there, as the original's local in its own frame. Left as the stack holds it, like that local. */
+template <class T> class guest_local {
+    ::gc::abi::guest_frame frame_;
+    T* object_;
+
+public:
+    guest_local() : object_(::gc::to_host(::gc::ptr_from_guest_address<T>(frame_.reserve(sizeof(T))))) { frame_.enter(); }
+    guest_local(const guest_local&) = delete;
+    guest_local& operator=(const guest_local&) = delete;
+    T& operator*() const { return *object_; }
+};
+
+/* The record of a va_list as the original compiler lays it out (the original compiler's branch above). */
+struct va_record {
+    ::gc::be<u8> gpr;
+    ::gc::be<u8> fpr;
+    ::gc::be<u8> reserved[2];
+    ::gc::be<u32> input_arg_area;
+    ::gc::be<u32> reg_save_area;
+};
+static_assert(sizeof(va_record) == 12, "va_list record of the original compiler");
+
+/* A va_list and its register save area, in one guest frame: the save area (r3..r10 then f1..f8, as __va_arg reads it)
+ * and the record, two slots (the oracle compares the record by its bytes, a slot of its own). */
+class va_list {
+    ::gc::abi::guest_frame frame_;
+    u32 save_area_;
+    u32 record_;
+
+public:
+    static constexpr u32 save_area_size = 8 * 4 + 8 * 8;
+    va_list() : save_area_(frame_.reserve(save_area_size)), record_(frame_.reserve(sizeof(va_record))) { frame_.enter(); }
+    va_list(const va_list&) = delete;
+    va_list& operator=(const va_list&) = delete;
+    /* va_start: the original's prologue stores r3..r10, and f1..f8 only when CR bit 6 is set (bc 4,6 over the stfd);
+     * __builtin_va_info writes the counts of named argument registers with the reserved bytes 0 in one word, then the
+     * stack area of the caller (entry r1 + 8) and the save area. */
+    void start(const ::gc::abi::variable_arguments& arguments) const {
+        for (u32 i = 0; i < 8; i++)
+            ::gc::store(*::gc::ptr_from_guest_address<::gc::be<u32>>(save_area_ + 4 * i), arguments.gpr[i]);
+        if (arguments.fprs_passed)
+            for (u32 i = 0; i < 8; i++)
+                ::gc::store(*::gc::ptr_from_guest_address<::gc::be<::gc::u64>>(save_area_ + 32 + 8 * i), arguments.fpr[i]);
+        ::gc::store(*::gc::ptr_from_guest_address<::gc::be<u32>>(record_),
+                    (u32{arguments.named_gprs} << 24) | (u32{arguments.named_fprs} << 16));
+        va_record& r = *::gc::to_host(record());
+        ::gc::store(r.input_arg_area, arguments.stack_area);
+        ::gc::store(r.reg_save_area, save_area_);
+    }
+    ::gc::ptr<va_record> record() const { return ::gc::ptr_from_guest_address<va_record>(record_); }
+};
+
+/* The class __va_arg reads an argument of type T as (the original compiler's _var_arg_typeof): 3 for a double, 1 for
+ * an integer, an enumeration or a pointer of at most 32 bits [verified for double, u32 and void* on the game's calls];
+ * the other classes (64-bit integers, structures) are not needed yet. */
+template <class T> constexpr u8 va_type_code() {
+    static_assert(std::is_same_v<T, f64> || std::is_pointer_v<T> ||
+                      ((std::is_integral_v<T> || std::is_enum_v<T>) && sizeof(T) <= 4 && !std::is_same_v<T, bool>),
+                  "gcsrc: va_arg of a double, a 32-bit integer or enumeration, or a pointer only");
+    return std::is_same_v<T, f64> ? 3 : 1;
+}
+/* The argument __va_arg points at: a pointer as a guest pointer, any other type as its big-endian value. */
+template <class T> auto va_argument(::gc::ptr<void> where) {
+    if constexpr (std::is_pointer_v<T>)
+        return ::gc::ptr_from_guest_address<std::remove_pointer_t<T>>(
+            ::gc::load(*::gc::ptr_cast<::gc::be<u32>>(where)));
+    else
+        return static_cast<T>(::gc::load(*::gc::ptr_cast<::gc::be<T>>(where)));
+}
 
 /* --- calls of guest functions with the source's arguments ------------------------------------------------------- */
 /* An argument as a guest register holds it: a field's value, a guest pointer, the address of a game global; then, in

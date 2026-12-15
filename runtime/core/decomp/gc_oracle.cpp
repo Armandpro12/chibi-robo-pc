@@ -1935,7 +1935,7 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
     }
     // Arguments in a guest frame (gc_oracle_compare.h): a slot of the decompiled version's frame against a pointer
     // into the original's frame, compared by content; any other register by value.
-    oracle::pointee_pair pairs[8];
+    oracle::pointee_pair pairs[16];
     std::size_t pair_count = 0;
     for (unsigned r = 3; r <= 10; r++) {
         if (!((argument_gprs >> r) & 1u))
@@ -1951,7 +1951,13 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
             for (u32 i = 0; i < size; i++)
                 bytes[i] = read_byte(c->gpr[r] + i);
             pairs[pair_count++] = oracle::pointee_pair{p->address, oracle::canonical_address(c->gpr[r]), size};
-            if (const int i = oracle::pointee_difference(*p, bytes, size); i >= 0) {
+            // Words that point into each side's frame (gc_oracle_compare.h pair_frame_pointers): paired, not compared.
+            oracle::frame_pointee compared = *p;
+            compared.defined = oracle::pair_frame_pointers(
+                *p, bytes, size, k.before.gpr[1], s_entry_r1,
+                [](u32 address, u32& start, u32& length) { return guest_frame::slot_containing(address, start, length); },
+                pairs, pair_count, std::size(pairs));
+            if (const int i = oracle::pointee_difference(compared, bytes, size); i >= 0) {
                 std::snprintf(what, sizeof(what), "call%zu.r%u*", index, r);
                 s_call_diffs.push_back(difference{"", p->address + static_cast<u32>(i), p->bytes[i], bytes[i]});
                 std::snprintf(s_call_diffs.back().what, sizeof(what), "%s", what);
@@ -2020,8 +2026,13 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
     // and the reservation; the preserved ones are left as they are (a callee that changed them shows in the final
     // comparison, since the original's final registers come after it).
     c->gpr[0] = k.after.gpr[0];
-    for (unsigned r = 3; r <= 12; r++)
+    for (unsigned r = 3; r <= 12; r++) {
         c->gpr[r] = k.after.gpr[r];
+        // A result that points into a paired object of the original's frame (pair_frame_pointers): the decompiled
+        // version's own copy of it.
+        if (u32 to = 0; oracle::translate_frame_address(c->gpr[r], pairs, pair_count, &to))
+            c->gpr[r] = to;
+    }
     for (unsigned r = 0; r <= 13; r++) {
         std::memcpy(&c->fpr[r], &k.after.fpr[r], sizeof(u64));
         std::memcpy(&c->ps1[r], &k.after.ps1[r], sizeof(u64));

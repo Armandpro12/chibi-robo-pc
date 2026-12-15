@@ -51,22 +51,98 @@ static Replacement* repl_slot(u32 address, bool insert) {
  * ------------------------------------------------------------------------------------------- */
 
 #define RETURN_BASE 0xF0000000u
-#define RETURN_SLOTS 64u
+/* One slot per call prepared by the host that has not returned yet (nested guest runs of decompiled code, the
+ * oracle's runs of the originals, module linking...), whatever the guest fiber that holds it: a recursion that goes
+ * through the decompilation gateway takes one or more slots per level. The magic addresses must stay below the other
+ * magic addresses of the runtime (0xF0000800 in native_irq.c, 0xF0000900 in native_os.c): 512 slots at most.
+ * Measured need and choice: notes/decisions.md, 2026-12-15 (return slots). */
+#define RETURN_SLOTS 512u
+#define RETURN_END 0xF0000800u
+_Static_assert((RETURN_SLOTS & (RETURN_SLOTS - 1u)) == 0u, "gcrt_hle_is_return_address masks: a power of 2");
+_Static_assert(RETURN_BASE + RETURN_SLOTS * 4u <= RETURN_END, "below the other magic addresses of the runtime");
 
 typedef struct {
     bool used;
     u32 original_return;
     GcrtHleReturnFn fn;
     u8 data[64];
+    u32 guest_pc; /* diagnostics: guest pc and lr when the slot was taken (the call being prepared and its caller) */
+    u32 guest_lr;
+    u64 seq;      /* diagnostics: order of the pushes */
 } ReturnSlot;
 
 static ReturnSlot s_returns[RETURN_SLOTS];
+static u32 s_returns_in_use;
+static u32 s_returns_peak;
+static u64 s_returns_pushes;
+
+/* Diagnostic (GCRT_HLE_RETURN_SLOTS=<file>, written at exit, and after an overflow): the peak of slots in use at the
+ * same time, and the slots held when that peak was first reached, in push order (guest pc and lr at each push): the
+ * chain of nested calls that needs them. */
+typedef struct {
+    u64 seq;
+    u32 slot, guest_pc, guest_lr;
+} ReturnSnapshot;
+
+static char s_return_path[512];
+static ReturnSnapshot s_return_snapshot[RETURN_SLOTS];
+static u32 s_return_snapshot_count;
+
+static int return_snapshot_compare(const void* a, const void* b) {
+    const u64 x = ((const ReturnSnapshot*)a)->seq, y = ((const ReturnSnapshot*)b)->seq;
+    return x < y ? -1 : x > y;
+}
+
+static void return_snapshot_take(void) {
+    s_return_snapshot_count = 0;
+    for (u32 k = 0; k < RETURN_SLOTS; k++)
+        if (s_returns[k].used)
+            s_return_snapshot[s_return_snapshot_count++] =
+                (ReturnSnapshot){s_returns[k].seq, k, s_returns[k].guest_pc, s_returns[k].guest_lr};
+    qsort(s_return_snapshot, s_return_snapshot_count, sizeof(ReturnSnapshot), return_snapshot_compare);
+}
+
+static void return_slots_write(void) {
+    if (!s_return_path[0])
+        return;
+    FILE* f = fopen(s_return_path, "w");
+    if (!f) {
+        fprintf(stderr, "gcrt hle: GCRT_HLE_RETURN_SLOTS: cannot write %s\n", s_return_path);
+        return;
+    }
+    fprintf(f, "# HLE return slots: peak %u of %u in use at the same time, %llu pushes, %u in use now\n",
+            s_returns_peak, RETURN_SLOTS, (unsigned long long)s_returns_pushes, s_returns_in_use);
+    fprintf(f, "# slots held when the peak was first reached, in push order: depth slot guest_pc guest_lr\n");
+    for (u32 i = 0; i < s_return_snapshot_count; i++)
+        fprintf(f, "%u %u %08X %08X\n", i + 1u, s_return_snapshot[i].slot, s_return_snapshot[i].guest_pc,
+                s_return_snapshot[i].guest_lr);
+    fclose(f);
+}
+
+static void return_slots_init(void) {
+    const char* path = getenv("GCRT_HLE_RETURN_SLOTS");
+    if (!path || !path[0] || s_return_path[0])
+        return;
+    snprintf(s_return_path, sizeof(s_return_path), "%s", path);
+    atexit(return_slots_write);
+    fprintf(stderr, "gcrt hle: GCRT_HLE_RETURN_SLOTS: return slot peak written to %s at exit\n", s_return_path);
+}
+
+void gcrt_hle_return_slot_counts(unsigned* in_use, unsigned* peak, unsigned* capacity) {
+    if (in_use)
+        *in_use = s_returns_in_use;
+    if (peak)
+        *peak = s_returns_peak;
+    if (capacity)
+        *capacity = RETURN_SLOTS;
+}
 
 bool gcrt_hle_is_return_address(u32 address) {
     return (address & ~(RETURN_SLOTS * 4u - 1u)) == RETURN_BASE;
 }
 
 u32 gcrt_hle_push_return(GcrtCpu* g, u32 original_return, GcrtHleReturnFn fn, const void* data, size_t size) {
+    /* The lowest free slot, as before the counters: the magic addresses the guest stack keeps do not change. */
     for (u32 k = 0; k < RETURN_SLOTS; k++) {
         if (!s_returns[k].used) {
             s_returns[k].used = true;
@@ -75,12 +151,36 @@ u32 gcrt_hle_push_return(GcrtCpu* g, u32 original_return, GcrtHleReturnFn fn, co
             memset(s_returns[k].data, 0, sizeof(s_returns[k].data));
             if (data)
                 memcpy(s_returns[k].data, data, size < sizeof(s_returns[k].data) ? size : sizeof(s_returns[k].data));
+            s_returns[k].guest_pc = g ? g->state.pc : 0;
+            s_returns[k].guest_lr = g ? g->state.lr : 0;
+            s_returns[k].seq = ++s_returns_pushes;
+            if (++s_returns_in_use > s_returns_peak) {
+                s_returns_peak = s_returns_in_use;
+                if (s_return_path[0])
+                    return_snapshot_take();
+            }
             return RETURN_BASE + 4u * k;
         }
     }
-    fprintf(stderr, "gcrt hle: no return slot left (%u in use)\n", RETURN_SLOTS);
-    gcrt_cpu_request_stop(g);
-    return original_return;
+    /* Overflow: the call cannot be prepared, and going on would return to a wrong address (a crash at best). A clean
+     * stop with the chain that filled the slots (the caller's stop request would be cleared by the nested run). */
+    return_snapshot_take();
+    char text[600];
+    int n = snprintf(text, sizeof(text),
+                     "all %u HLE return slots are in use (nested calls between host code and guest code, e.g. a "
+                     "recursion through the decompilation gateway); guest pc %08X, lr %08X. Oldest and newest slots "
+                     "(guest pc):",
+                     RETURN_SLOTS, g ? g->state.pc : 0u, g ? g->state.lr : 0u);
+    for (u32 i = 0; i < s_return_snapshot_count && n > 0 && (size_t)n < sizeof(text) - 16u; i++) {
+        if (i == 4u && s_return_snapshot_count > 8u) {
+            n += snprintf(text + n, sizeof(text) - (size_t)n, " ...");
+            i = s_return_snapshot_count - 4u;
+        }
+        n += snprintf(text + n, sizeof(text) - (size_t)n, " %08X", s_return_snapshot[i].guest_pc);
+    }
+    fprintf(stderr, "gcrt hle: ERROR: %s\n", text);
+    return_slots_write();
+    gcrt_fatal_error("HLE return slots exhausted", text);
 }
 
 static bool handle_return(GcrtCpu* g, u32 address) {
@@ -92,6 +192,7 @@ static bool handle_return(GcrtCpu* g, u32 address) {
     }
     ReturnSlot slot = s_returns[k];
     s_returns[k].used = false;
+    s_returns_in_use--;
     slot.fn(g, slot.original_return, slot.data);
     return true;
 }
@@ -255,6 +356,10 @@ void gcrt_hle_init(GcrtCpu* g, bool trace) {
     register_fiber_locals();
     memset(s_repl, 0, sizeof(s_repl));
     memset(s_returns, 0, sizeof(s_returns));
+    s_returns_in_use = 0;
+    s_returns_peak = 0;
+    s_returns_pushes = 0;
+    s_return_snapshot_count = 0;
     s_repl_count = 0;
     s_trace = trace;
     s_stack_fill_size = 0;
@@ -273,6 +378,7 @@ void gcrt_hle_init(GcrtCpu* g, bool trace) {
                 (unsigned)s_stack_fill_size, (unsigned)(byte & 0xFFu));
     }
     miss_init();
+    return_slots_init();
     g->host_call = dispatch_chassis;    /* chassis */
     g->state.host_call = dispatch_hook; /* compiled hooks (ppc_host_call) */
 }

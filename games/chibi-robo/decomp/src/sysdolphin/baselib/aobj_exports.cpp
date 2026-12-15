@@ -2,14 +2,12 @@
 // and guest code, compiles aobj.c inside a namespace, then exports its functions to the gateway (option A,
 // decisions.md 2026-12-13; same pattern as mobj_exports.cpp). Never compiled by the original compiler.
 //
-// HSD_ForeachAnim is compiled but not exported: the gateway does not pass variable arguments (gc_abi.h), and its extra
-// argument, a local whose address the helpers get, would need a guest frame open for the whole call.
-// shortcut: hsd_foreach_anim stays disabled (functions.tsv) and its clang body never runs (GC_ADDRESS_OF of a host
-// local faults); export it once the gateway reads variable arguments (r8 / f1 after the named ones).
+// HSD_ForeachAnim reads its variable arguments through the gateway (gc::abi::variable_arguments, gcsrc.h GC_VA_*: the
+// original's va_list and register save area in guest memory, the game's __va_arg called as the original calls it),
+// and its extra argument, whose address the helpers get, is a local of guest memory (GC_GUEST_LOCAL).
 #include "decomp/gcsrc.h"
 #include "decomp_globals.h"
 
-#include <cstdarg>
 #include <cstddef>
 
 namespace hsd_aobj {
@@ -86,6 +84,7 @@ AOBJ_GUEST(PTR(void), HSD_IDGetDataFromTable, global_id::hsd_id_get_data_from_ta
 AOBJ_GUEST(PTR(HSD_JObj), HSD_JObjLoadJoint, global_id::hsd_jobj_load_joint)
 AOBJ_GUEST(void, HSD_JObjUnref, global_id::hsd_jobj_unref)
 AOBJ_GUEST(f64, fmod, global_id::msl_fmod)
+AOBJ_GUEST(PTR(void), __va_arg, global_id::msl_va_arg)
 #undef AOBJ_GUEST
 
 // The functions given a size: the source passes sizeof (a 64-bit size_t here, which the gateway would pass as a
@@ -109,11 +108,7 @@ template <class F, class M> [[noreturn]] static void HSD_Panic(const F& file, s3
     gcsrc::call_guest_no_return(hsd_panic.address(), file, line, message);
 }
 
-// A pointer of the variable arguments is a guest word (HSD_ForeachAnim, compiled but never run here: see above).
-#define AOBJ_VA_POINTER(list) ::gc::ptr_from_guest_address<void>(va_arg(list, u32))
-
 #include "aobj.c"
-#undef AOBJ_VA_POINTER
 
 #undef aobj_alloc_data
 #undef endcallback_list
@@ -137,6 +132,7 @@ GC_DECOMP_EXPORT(cobj_foreach_anim, hsd_aobj::CObjForeachAnim, gc::abi::flag_pat
 GC_DECOMP_EXPORT(lobj_foreach_anim, hsd_aobj::LObjForeachAnim, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(dobj_foreach_anim, hsd_aobj::DObjForeachAnim, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(jobj_foreach_anim, hsd_aobj::JObjForeachAnim, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_foreach_anim, hsd_aobj::HSD_ForeachAnim, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_aobj_set_rate, hsd_aobj::HSD_AObjSetRate, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_aobj_set_rewind_frame, hsd_aobj::HSD_AObjSetRewindFrame, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_aobj_set_end_frame, hsd_aobj::HSD_AObjSetEndFrame, gc::abi::flag_path_marked);

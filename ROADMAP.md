@@ -415,6 +415,42 @@ third batch (`lobj.c`).
   US and PAL disassembly of the 40 decompiled functions found no other copy with a different order: the matrix
   translation getter alternates loads and stores like its original (checked with overlapping cases). Every enabled
   function that copies a structure by pointer now has an overlapping synthetic case.
+- **Return slots of nested calls** (D2, 2026-12-15): each call the runtime prepares from host code into guest code
+  (decompiled code calling recompiled code, the oracle running an original, module linking) holds one of a fixed set
+  of "magic" return addresses until it returns. There were 64; a test build of the oracle with the five display-object
+  functions that load a list recursively ran out of them in `new-game` and `load-game` and crashed. Measured in
+  `new-game` with that test build: at most 77 in use at the same time in the oracle, in US and in PAL (two per element
+  of a 37-element list: the oracle runs each level's original), and 5 on the production path of the same build (the
+  recursion there is a plain C++ call). The set now holds 512 (the most that fits below the runtime's other magic
+  addresses), the peak can be written at exit (`GCRT_HLE_RETURN_SLOTS=<file>`, with the chain of calls that reached
+  it), and running out stops the game with a clear message instead of a crash. The five functions stay disabled: their
+  calls still reach indirect calls whose targets are not proved.
+- **Variable arguments through the gateway** (D2, 2026-12-15): a decompiled function can now take `...` when
+  recompiled code calls it. It receives the eight integer and eight float argument registers, the condition bit that
+  says whether floats were passed (CR bit 6), and the address of the caller's stack arguments; the same source compiles
+  with the original compiler as real `va_list` code, and under the PC compiler builds the original's register save area
+  and `va_list` record on the guest stack and reads them with the game's own `__va_arg`, so the calls and costs stay
+  those of the original. A local whose address is passed to guest code can be placed on the guest stack. The oracle
+  now compares, by content, a pointer into the caller's frame that differs only because the frames differ. In the
+  other direction, a call from decompiled into recompiled code sets or clears CR bit 6 as the PowerPC ABI requires.
+  `HSD_ForeachAnim` (animation walker) uses it and still matches the original in US and PAL; in a measurement build it
+  passed the oracle on all its 242 calls of `new-game` in US and in PAL, every one with a float argument. It stays
+  disabled: the callback it calls is one of its own arguments, which the build cannot yet prove. Arguments past the
+  eighth register (stack arguments) are not handled yet.
+- **Callbacks passed as constant arguments** (D2, 2026-12-15): a call through a function pointer that a function
+  receives as an argument is now proved when every call of that function in the whole program (main executable and
+  modules) passes a constant function, or passes on an argument its own caller received, followed the same way; none
+  of the functions on the way may have its address taken. A call from a module, whose function bounds are not known,
+  is read in the straight run of instructions just before it, which nothing else enters. `HSD_ForeachAnim` and its
+  four helpers (camera, light, display and joint objects) only ever call `HSD_AObjSetRate` or `HSD_AObjSetFlags`
+  (8 callers, 2 of them in modules, in US and PAL), so the five now replace their recompiled versions in US and PAL.
+  Full oracle (all five scenarios, US and PAL, tested 2026-12-15): `HSD_ForeachAnim` was called 979 times per version
+  with no difference from the original (286 distinct cases in PAL, 291 in US); the four helpers are not called by any
+  scenario. None of the five is verified (14 of 266 blocks reached for `HSD_ForeachAnim`; the helpers never ran). The
+  96 verified functions are unchanged and all re-proved on the final code in US and PAL; 134 functions are enabled.
+  The five rows now have a guest cost, so a production build accepts them in US and PAL: `HSD_ForeachAnim` costs
+  74 cycles per call (measured on every call of the full oracle); the helpers, never called, are charged by their
+  original's path graph, with the shortest entry-to-return path as the fallback of a path error.
 - **Shared SDK signatures** (D2): a small accessor such as `ARGetSize` (`lwz r3,d(r13); blr`) has 20 copies with the
   same instruction pattern in each DOL (the register offsets differ), and the runtime replaces only the copy it anchors (after `ARInit`). The build now treats the
   copies the runtime cannot replace as plain hook points, so a decompiled game function there is accepted (eight

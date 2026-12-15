@@ -26,7 +26,7 @@ struct GcrtCpu {
     gc::u32 gpr[32];
     gc::f64 fpr[32];
     gc::f64 ps1[32];
-    gc::u32 lr, pc;
+    gc::u32 lr, pc, cr;
 };
 
 extern const ::gc::abi::export_record* const gc_replay_records[];
@@ -38,7 +38,7 @@ GcrtCpu* s_cpu = nullptr; // CPU state of the case being replayed
 
 namespace gc::abi {
 registers registers_of(GcrtCpu* g) noexcept {
-    return registers{g->gpr, g->fpr, g->ps1, &g->lr, &g->pc};
+    return registers{g->gpr, g->fpr, g->ps1, &g->lr, &g->pc, &g->cr};
 }
 const export_record* find(u32) noexcept {
     return nullptr;
