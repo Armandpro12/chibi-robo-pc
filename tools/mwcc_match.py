@@ -23,6 +23,18 @@ Subcommands:
                                  to one resolves through `externals`.
                                  --source compiles another copy of the unit's source (counter-tests).
                                  --record writes the result rows of this version into games/<game>/decomp/matching.tsv
+  unit     <game> --unit NAME [--compare] [--source FILE --flags G --compiler C --include DIR]
+                                 derive the unit's [[unit]] entry from the objects alone (lot mechanics, task 5):
+                                 functions placed on the reference version's function list by their bodies
+                                 (relocations masked; the anchors fix the order), the other versions through the
+                                 transposition report, text = first function to the end of the last; dtk splits
+                                 with these bounds, then externals (names of our object not in the version's map)
+                                 and section starts from the relocations paired with the reference objects. A value
+                                 that cannot be derived is a TODO, never a guess (exit 1). --compare checks, value by
+                                 value, against the unit's entry (comments are not compared). Output: <out>/unit-*.toml
+  probe-pragma <game> [--unit NAME] [--versions ID]
+                                 task 4: functions matched with and without `#pragma use_lmw_stmw off` (two copies
+                                 of the source, same file name, through diff --source), in every version
   selftest                       checks the ELF reader and the comparison on built-in cases
 
 The compiled objects, the split objects and the DOL never leave the output folder (all ignored by Git).
@@ -86,7 +98,7 @@ class Elf:
                 for j in range(s["size"] // 16):
                     nm, value, size, info, other, shndx = struct.unpack_from(">IIIBBH", data, s["off"] + j * 16)
                     self.symbols.append(dict(name=self._str(strtab, nm), value=value, size=size,
-                                             type=info & 0xF, shndx=shndx))
+                                             type=info & 0xF, shndx=shndx, bind=info >> 4))
 
     def _str(self, base: int, off: int) -> str:
         end = self.data.index(b"\0", base + off)
@@ -619,6 +631,559 @@ def record(cfg: dict, vid: str, compiler: str, flags: str, rows: list) -> None:
     print(f"recorded {len(new)} rows of {vid} in {path.relative_to(ROOT)}")
 
 
+# --- lot mechanics: unit entry, pragma probes, paired relocations ---------------------------------------------------
+# Deterministic answers to the mechanical parts of a decompilation batch, written from the compiled object, the
+# reference objects dtk splits out of the user's DOL, the reference version's function list and the transposition
+# report (games/<game>/symbols/<ref>-to-<ID>.tsv). A value that cannot be derived is reported as TODO, never guessed.
+
+GEN_OUT = "build/matching-gen"  # output folder of the generator (ignored by Git), apart from the diff's own folder
+
+
+def game_tables(game: str):
+    """(game.toml, reference version, {version: transposition rows}) through the repository's generic readers."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import decomp_common as dc  # noqa: E402
+    import toolchain as tc  # noqa: E402
+    gcfg = tc.load_game(game)
+    ref = gcfg.get("decomp", {}).get("reference") or gcfg.get("symbols", {}).get("reference")
+    trans = {v["game_id"]: dc.read_transposition(dc.transposition_path(gcfg, ROOT, v["game_id"]))
+             for v in gcfg.get("versions", []) if v["game_id"] != ref}
+    return gcfg, ref, trans
+
+
+def ordered_functions(elf: Elf) -> list[tuple[str, int, int]]:
+    """(name, offset, size) of the object's .text functions in address order."""
+    return sorted(((n, o, s) for n, (o, s) in elf.functions().items()), key=lambda f: f[1])
+
+
+def masked_equal(code: bytes, relocs: dict, start: int, size: int, ref: bytes | None) -> bool:
+    """Our function body equals `ref` outside the fields our relocations fill in."""
+    if ref is None or len(ref) != size:
+        return False
+    fields = {(off - start) & ~3: t for off, (t, _, _) in relocs.items() if start <= off < start + size}
+    for off in range(0, size - size % 4, 4):
+        a, = struct.unpack_from(">I", code, start + off)
+        b, = struct.unpack_from(">I", ref, off)
+        mask = ~reloc_mask(fields[off]) & 0xFFFFFFFF if off in fields else 0xFFFFFFFF
+        if (a ^ b) & mask:
+            return False
+    return True
+
+
+SIMILAR = 0.6        # least shape similarity of a non-matching function to its original [hypothesis: lots 5 and 6]
+SIZE_SPAN = (0.75, 1.34)  # a candidate original is at most a third longer or a quarter shorter
+
+
+def shape(code: bytes) -> list[int]:
+    """Instruction shapes of a body (primary opcode, and the extended opcode where there is one): registers,
+    displacements and relocated fields left out, so that two compilations of the same function compare."""
+    out = []
+    for i in range(0, len(code) - 3, 4):
+        w = int.from_bytes(code[i:i + 4], "big")
+        op = w >> 26
+        out.append((op << 11) | ((w >> 1) & 0x3FF) if op in (4, 19, 31, 59, 63) else op << 11)
+    return out
+
+
+def locate_unit(ours: Elf, ref_funcs: list[tuple[int, int]], dol: bytes) -> tuple[dict, list[str], list[str]]:
+    """Places our object's functions on the reference version's function list (address, size). A function whose body
+    is found once, relocations masked, is an anchor; the anchors give the unit's window. Every other function takes
+    the original of the window most similar in shape (difflib ratio >= SIMILAR, sizes within SIZE_SPAN), one original
+    per function; a tie is settled by the order of the placed neighbours, else it is a TODO. A function with no such
+    original is left out (inlined or stripped in the original: the diff ignores it). An original inside the unit's
+    bounds that no function took is a TODO (a human choice: one of ours is shaped otherwise). Returns
+    ({name: index in ref_funcs}, notes, todos)."""
+    import difflib
+    text = ours.section_index(".text")
+    code, rel = ours.section_bytes(text), ours.relocs(text)
+    funcs = ordered_functions(ours)
+    n = len(funcs)
+    by_size: dict[int, list[int]] = {}
+    for j, (a, s) in enumerate(ref_funcs):
+        by_size.setdefault(s, []).append(j)
+    exact = {k: [j for j in by_size.get(s, []) if masked_equal(code, rel, o, s, dol_bytes(dol, ref_funcs[j][0], s))]
+             for k, (_, o, s) in enumerate(funcs)}
+    anchors = sorted(js[0] for js in exact.values() if len(js) == 1)
+    if anchors:  # the largest run of anchors no further apart than the unit's own function count
+        runs, cur = [], [anchors[0]]
+        for j in anchors[1:]:
+            if j - cur[-1] <= n + 2:
+                cur.append(j)
+            else:
+                runs.append(cur)
+                cur = [j]
+        runs.append(cur)
+        run = max(runs, key=len)
+        window = range(max(0, run[0] - n - 2), min(len(ref_funcs), run[-1] + n + 3))
+    else:
+        window = range(len(ref_funcs))
+    scores: dict[int, list[tuple[float, int]]] = {}
+    for k, (_, o, s) in enumerate(funcs):
+        mine = shape(code[o:o + s])
+        cands = []
+        for j in window:
+            rs = ref_funcs[j][1]
+            if j in exact[k]:
+                cands.append((1.0, j))
+            elif SIZE_SPAN[0] * s <= rs <= SIZE_SPAN[1] * s:
+                ratio = difflib.SequenceMatcher(None, mine, shape(dol_bytes(dol, ref_funcs[j][0], rs) or b""),
+                                                autojunk=False).ratio()
+                if ratio >= SIMILAR:
+                    cands.append((ratio, j))
+        scores[k] = sorted(cands, reverse=True)
+    placed: dict[int, int] = {}
+    taken: set[int] = set()
+    pending = set(range(n))
+    for k, js in exact.items():  # a body found once, relocations masked, is decisive
+        inside = [j for j in js if j in window]
+        if len(inside) == 1 and inside[0] not in taken:
+            placed[k] = inside[0]
+            taken.add(inside[0])
+            pending.discard(k)
+    progress = True
+    while progress:
+        progress = False
+        for k in sorted(pending, key=lambda k: -(scores[k][0][0] if scores[k] else 0)):
+            free = [(sc, j) for sc, j in scores[k] if j not in taken]
+            if not free:
+                continue
+            # Order of the placed neighbours, when known, bounds the candidates.
+            lo = max((placed[i] for i in placed if i < k), default=-1)
+            hi = min((placed[i] for i in placed if i > k), default=len(ref_funcs))
+            if len(free) > 1 and free[1][0] > free[0][0] - 0.02:
+                free = [c for c in free if lo < c[1] < hi]
+                if len(free) > 1 and free[1][0] > free[0][0] - 0.02:
+                    continue
+            if free:
+                placed[k] = free[0][1]
+                taken.add(free[0][1])
+                pending.discard(k)
+                progress = True
+                break
+    # Ties left: in a gap between placed neighbours with as many free originals as pending functions, by order.
+    for k in sorted(pending):
+        if k not in pending:
+            continue
+        lo_k = max((i for i in placed if i < k), default=None)
+        hi_k = min((i for i in placed if i > k), default=None)
+        if lo_k is None or hi_k is None:
+            continue
+        mine = [i for i in range(lo_k + 1, hi_k) if i in pending]
+        free = [j for j in range(placed[lo_k] + 1, placed[hi_k]) if j not in taken]
+        if len(mine) == len(free) and all(any(jj == j for _, jj in scores[i]) for i, j in zip(mine, free)):
+            for i, j in zip(mine, free):
+                placed[i] = j
+                taken.add(j)
+                pending.discard(i)
+    notes = [f"anchors (same body, relocations masked, found once): {len(anchors)} of {n}"]
+    todos = []
+    for k in sorted(pending):
+        name = funcs[k][0]
+        if any(j not in taken for _, j in scores[k]):
+            todos.append(f"functions.{name}: several originals of the same shape: " + ", ".join(
+                f"0x{ref_funcs[j][0]:08X} ({sc:.2f})" for sc, j in scores[k] if j not in taken))
+        else:
+            notes.append(f"{name}: no original of its shape in the window: left out (inlined or stripped there)")
+    if not placed:
+        return {}, notes, todos + ["functions and text: no function of the object was found in the original"]
+    lo, hi = min(placed.values()), max(placed.values())
+    holes = [j for j in range(lo, hi + 1) if j not in taken]
+    for j in holes:
+        todos.append(f"functions: the original at 0x{ref_funcs[j][0]:08X} (0x{ref_funcs[j][1]:X} bytes), inside the "
+                     f"unit's bounds, matches none of our functions")
+    for k, j in sorted(placed.items()):
+        name, _, s = funcs[k]
+        if j not in exact[k]:
+            sc = next(sc for sc, jj in scores[k] if jj == j)
+            notes.append(f"{name}: placed by shape ({sc:.2f}), size 0x{s:X} here, 0x{ref_funcs[j][1]:X} in the original")
+    return {funcs[k][0]: j for k, j in placed.items()}, notes, todos
+
+
+def pair_relocations(cfg: dict, unit: dict, vid: str, ours: Elf, ref: Elf) -> list[dict]:
+    """Relocations of our unit functions paired with the reference object's, function by function. Trust 1: the
+    function's body equals the original's (relocations masked, same relocation offsets and types): pairs by offset.
+    Trust 2: otherwise, relocations of the same type at instructions that difflib aligns in the two bodies (shapes,
+    `shape`). Each pair: function, offset, type, our symbol, our addend, trust, and `target` = the address the
+    reference resolves to (None if it does not)."""
+    import difflib
+    rres = ref_resolver(cfg, vid, unit, ref)
+    rt, ot = ref.section_index(".text"), ours.section_index(".text")
+    rcode, ocode = ref.section_bytes(rt), ours.section_bytes(ot)
+    rrel, orel = ref.relocs(rt), ours.relocs(ot)
+    rf, of = ref.functions(), ours.functions()
+    out = []
+    for fname in unit["functions"]:
+        if fname not in rf or fname not in of:
+            continue
+        (r0, rn), (o0, on) = rf[fname], of[fname]
+        rr = {off - r0: v for off, v in rrel.items() if r0 <= off < r0 + rn}
+        oo = {off - o0: v for off, v in orel.items() if o0 <= off < o0 + on}
+        same = rn == on and {k: v[0] for k, v in rr.items()} == {k: v[0] for k, v in oo.items()} and \
+            masked_equal(ocode, orel, o0, on, rcode[r0:r0 + rn])
+        if same:
+            pairs = [(off, rr[off], oo[off], 1) for off in sorted(oo)]
+        else:
+            sm = difflib.SequenceMatcher(None, shape(ocode[o0:o0 + on]), shape(rcode[r0:r0 + rn]), autojunk=False)
+            word = {}
+            for i, j, size in sm.get_matching_blocks():
+                for d in range(size):
+                    word[4 * (i + d)] = 4 * (j + d)
+            pairs = []
+            for off in sorted(oo):
+                roff = word.get(off & ~3)
+                r = rr.get(roff + (off & 3)) if roff is not None else None
+                if r is not None and r[0] == oo[off][0] and not named_apart(r[1]["name"], oo[off][1]["name"]):
+                    pairs.append((off, r, oo[off], 2))
+        for off, (t, rsym, radd), (_, osym, oadd), trust in pairs:
+            a = rres(rsym)
+            out.append(dict(function=fname, offset=off, type=t, symbol=osym, addend=oadd, trust=trust,
+                            target=None if a is None else (a + radd) & 0xFFFFFFFF))
+    return out
+
+
+AUTO_NAME = re.compile(r"^(fn|lbl|jumptable|gap|switch|func|data|bss|sdata|sbss|unplaced)_[0-9A-Fa-f_]+$|^@|^\\.|^$")
+
+
+def named_apart(ref_name: str, our_name: str) -> bool:
+    """Two real names (not dtk's or the compiler's automatic ones) that differ: a pair of trust 2 between them is
+    refused (e.g. _restgpr_22 in the original against our _restgpr_23)."""
+    return not AUTO_NAME.match(ref_name) and not AUTO_NAME.match(our_name) and ref_name != our_name
+
+
+def implied(pairs: list[dict], key) -> dict:
+    """{key(symbol): set of addresses the pairs imply for the symbol itself (target minus our addend)}, from the
+    pairs of trust 1 when there are any for that key, else from those of trust 2."""
+    out: dict = {}
+    for p in pairs:
+        k = key(p["symbol"])
+        if k is not None and p["target"] is not None:
+            out.setdefault(k, {}).setdefault(p["trust"], set()).add((p["target"] - p["addend"]) & 0xFFFFFFFF)
+    return {k: v for k, v in out.items()}
+
+
+def best_trust(by_trust: dict) -> set:
+    """The addresses of the most trusted level (1 before 2)."""
+    return by_trust[min(by_trust)]
+
+
+def generate_unit(cfg: dict, base: dict, out: str, split: bool = True) -> tuple[dict, list[str], list[str]]:
+    """The [[unit]] entry of `base` (name, source, includes, compiler, flags) with text, functions, externals and
+    sections derived from the objects alone (the entry's own values are never read). Returns (entry, notes, todos)."""
+    vids = list(cfg["versions"])
+    gcfg, ref_vid, trans = game_tables(cfg["_game"])
+    if ref_vid not in vids:
+        raise SystemExit(f"error: reference version {ref_vid} not in matching.toml")
+    other = next(iter(trans.values()), {})
+    ref_funcs = sorted((t.ref, t.ref_size) for t in other.values())
+    if not ref_funcs:
+        raise SystemExit("error: no transposition report: the reference function list is unknown")
+    gen_cfg = dict(cfg, toolchain=dict(cfg["toolchain"], out=out))
+    unit = {k: base[k] for k in ("name", "source", "includes", "compiler", "flags") if k in base}
+    unit.update(functions={}, text={})
+    notes, todos = [], []
+    dols = {v: (ROOT / version(cfg, v)["dol"]).read_bytes() for v in vids}
+    ours_ref = Elf(compile_unit(gen_cfg, unit, ref_vid, None, []).read_bytes())
+    placed, n, t = locate_unit(ours_ref, ref_funcs, dols[ref_vid])
+    notes += n
+    todos += t
+    if not placed:
+        return unit, notes, todos
+    first, last = min(placed.values()), max(placed.values())
+    end_ref = ref_funcs[last][0] + ref_funcs[last][1]
+    for name, j in sorted(placed.items(), key=lambda x: x[1]):
+        a = ref_funcs[j][0]
+        row = []
+        for v in vids:
+            if v == ref_vid:
+                row.append(a)
+                continue
+            tr = trans[v].get(a)
+            if tr is None or not tr.target:
+                todos.append(f"functions.{name}: no {v} address in the transposition report")
+                row = None
+                break
+            row.append(tr.target)
+        if row:
+            unit["functions"][name] = row
+    for v in vids:
+        start = ref_funcs[first][0]
+        if v != ref_vid:
+            ts, te = trans[v].get(start), trans[v].get(end_ref)
+            if not (ts and ts.target and te and te.target):
+                todos.append(f"text.{v}: the unit's bounds have no {v} counterpart in the transposition report")
+                continue
+            unit["text"][v] = [ts.target, te.target]
+        else:
+            unit["text"][v] = [start, end_ref]
+    if any(not ln.startswith("functions: the original at") for ln in todos) or len(unit["text"]) != len(vids):
+        todos.append("externals and sections: not derived (the functions or the bounds are incomplete)")
+        return unit, notes, todos
+    # An original inside the bounds that none of ours took (a TODO above) is still split as its own function, so
+    # that its neighbours keep their bounds; it is never written into the entry.
+    split_unit = dict(unit, functions=dict(unit["functions"]))
+    for j in range(first, last + 1):
+        if j not in placed.values():
+            a = ref_funcs[j][0]
+            row = [a if v == ref_vid else (trans[v].get(a).target if trans[v].get(a) else 0) for v in vids]
+            if not all(row):
+                todos.append("externals and sections: not derived (an original inside the bounds has no counterpart)")
+                return unit, notes, todos
+            split_unit["functions"][f"unplaced_{a:08X}"] = row
+    # Externals and sections, from the relocations paired with the reference objects of each version.
+    def derive(unit: dict, split_unit: dict) -> tuple[dict, dict, dict]:
+        """Splits with `split_unit`'s bounds and pairs the relocations of each version: (externals found,
+        section starts found, our objects), by version column."""
+        names = {}
+        found_ext: dict[str, list] = {}
+        found_sec: dict[str, list] = {}
+        objs = {}
+        for col, v in enumerate(vids):
+            if split and cmd_split(dict(gen_cfg, unit=[split_unit]), argparse.Namespace(version=v)) != 0:
+                raise SystemExit(f"error: dtk split failed for {v}")
+            ours = Elf(compile_unit(gen_cfg, unit, v, None, []).read_bytes())
+            ref = Elf((out_dir(gen_cfg, v) / "split" / "obj" / obj_name(unit)).read_bytes())
+            objs[v] = ours
+            names[v] = read_map(ROOT / version(cfg, v)["map"]) if version(cfg, v).get("map") else {}
+            pairs = pair_relocations(gen_cfg, unit, v, ours, ref)
+            text = ours.section_index(".text")
+            unit_funcs = set(unit["functions"])
+
+            def ext_key(sym, text=text, unit_funcs=unit_funcs, v=v):
+                if sym["shndx"] == 0 and sym["name"] and sym["name"] not in unit_funcs and sym["name"] not in names[v]:
+                    return sym["name"]
+                if sym["shndx"] == text and sym["type"] == 2 and sym["name"] not in unit_funcs:
+                    return sym["name"]  # a function our object defines that is not the unit's (weak, from another unit)
+                return None
+
+            def sec_key(sym, ours=ours):
+                if 0 < sym["shndx"] < len(ours.sections):
+                    sec = ours.sections[sym["shndx"]]
+                    if sec["type"] == 1 and sec["name"] not in (".text", ".comment"):
+                        return sec["name"], sym["value"]
+                return None
+            for name, by_trust in implied(pairs, ext_key).items():
+                found_ext.setdefault(name, [None] * len(vids))[col] = best_trust(by_trust)
+            # Names our unit functions reference that no pair reached: reported, never left out silently.
+            for off, (_, sym, _) in ours.relocs(text).items():
+                name = ext_key(sym)
+                if name is not None and any(o <= off < o + s for f, (o, s) in ours.functions().items() if f in unit_funcs):
+                    found_ext.setdefault(name, [None] * len(vids))
+            # A section's start: where the original has the first of our objects that a pair reaches (the lowest offset
+            # in our section), minus that offset; the original may order the rest otherwise (the diff then finds them
+            # by content).
+            first: dict[str, tuple[int, set]] = {}
+            for (sname, value), by_trust in implied(pairs, sec_key).items():
+                if sname not in first or value < first[sname][0]:
+                    first[sname] = (value, {(a - value) & 0xFFFFFFFF for a in best_trust(by_trust)})
+            for sname, (_, starts) in first.items():
+                found_sec.setdefault(sname, [None] * len(vids))[col] = starts
+        return found_ext, found_sec, objs
+
+    found_ext, found_sec, objs = derive(unit, split_unit)
+    # An original inside the bounds that one of our left-out functions is called at, in every version, is that
+    # function (the call pairs with the original's): it joins the unit, and the pairing runs again.
+    moved = False
+    for name, cols in list(found_ext.items()):
+        if name in ours_ref.functions() and all(c is not None and len(c) == 1 for c in cols):
+            row = [next(iter(c)) for c in cols]
+            hole = next((k for k, r in split_unit["functions"].items() if k.startswith("unplaced_") and r == row), None)
+            if hole:
+                del split_unit["functions"][hole]
+                unit["functions"][name] = split_unit["functions"][name] = row
+                todos[:] = [t_ for t_ in todos if f"0x{row[0]:08X}" not in t_]
+                notes.append(f"{name}: placed at 0x{row[0]:08X}, the original its callers call (no shape match)")
+                moved = True
+    if moved:
+        found_ext, found_sec, objs = derive(unit, split_unit)
+    # A function of ours left out (no original: inlined or stripped there) is no external, unless it is weak (an
+    # inline function the original kept from another unit, e.g. a destructor).
+    weak = {s["name"] for s in ours_ref.symbols if s["type"] == 2 and s.get("bind") == 2}
+    for name in [n for n in found_ext if n in ours_ref.functions() and n not in unit["functions"] and n not in weak]:
+        del found_ext[name]
+    externals = {}
+    for name, cols in sorted(found_ext.items()):
+        if all(c is not None and len(c) == 1 for c in cols):
+            row = [next(iter(c)) for c in cols]
+            ref_a = row[vids.index(ref_vid)]
+            clash = [v for i, v in enumerate(vids) if v != ref_vid and trans[v].get(ref_a)
+                     and trans[v][ref_a].target and trans[v][ref_a].target != row[i]]
+            if clash:
+                todos.append(f"externals.{name}: " + ", ".join(f"{v} 0x{a:08X}" for v, a in zip(vids, row)) +
+                             f" disagree with the transposition report ({', '.join(clash)})")
+                continue
+            externals[name] = row
+        else:
+            todos.append(f"externals.{name}: " + ", ".join(
+                f"{v} " + ("not paired" if c is None else "/".join(f"0x{a:08X}" for a in sorted(c)))
+                for v, c in zip(vids, cols)))
+    unit["externals"] = externals
+    # Data sections: one start per version; several candidates (the original laid the section out in another
+    # order) are tried with place_own_data, the one that finds every object, most of them at their place, wins.
+    sections = {}
+    for sname, cols in sorted(found_sec.items()):
+        if all(c is not None and len(c) == 1 for c in cols):
+            sections[sname] = [next(iter(c)) for c in cols]
+        else:
+            todos.append(f"sections.{sname}: " + ", ".join(
+                f"{v} " + ("not paired" if c is None else "/".join(f"0x{a:08X}" for a in sorted(c)))
+                for v, c in zip(vids, cols)))
+    for col, v in enumerate(vids):
+        trial = dict(unit, externals=externals, sections=sections)
+        st = place_own_data(cfg, trial, v, objs[v], dols[v])[1]
+        lost: dict[str, int] = {}
+        for k, x in st.items():
+            if not (x[3] == "matched" or x[3].startswith("moved")):
+                sname = objs[v].sections[k[0]]["name"]
+                lost[sname] = lost.get(sname, 0) + 1
+        for sname, count in sorted(lost.items()):
+            todos.append(f"section_ends.{sname}: {v}: {count} own object(s) not found from the start (a section_ends "
+                         f"value, a split of the range, or nothing: a human choice)")
+    sections = {s: r for s, r in sections.items() if None not in r}
+    unit["sections"] = sections
+    # Sections our object has data in but no code reference reaches: not placed, a TODO.
+    for v in vids[:1]:
+        for sec in objs[v].sections:
+            if sec["type"] == 1 and sec["size"] and sec["name"] not in (".text", ".comment") \
+                    and sec["name"] not in sections and not any(t.startswith(f"sections.{sec['name']}:") for t in todos):
+                todos.append(f"sections.{sec['name']}: no code reference reaches it; its start is not derived")
+    return unit, notes, todos
+
+
+def toml_unit(unit: dict, vids: list[str], todos: list[str]) -> str:
+    """The entry in matching.toml's style (inline tables, hexadecimal addresses), TODO lines as comments."""
+    def table(d: dict) -> str:
+        key = lambda k: k if re.fullmatch(r"[A-Za-z0-9_\-]+", k) else f'"{k}"'  # noqa: E731
+        return "{ " + ", ".join(f"{key(k)} = [" + ", ".join(f"0x{a:08X}" for a in v) + "]" for k, v in d.items()) + " }"
+    lines = ["[[unit]]", f'name = "{unit["name"]}"', f'source = "{unit["source"]}"',
+             "includes = [" + ", ".join(f'"{i}"' for i in unit.get("includes", [])) + "]",
+             f'compiler = "{unit["compiler"]}"', "flags = [" + ", ".join(f'"{f}"' for f in unit["flags"]) + "]"]
+    lines += [f"# TODO {t}" for t in todos]
+    for field in ("text", "functions", "externals", "sections"):
+        if unit.get(field):
+            lines.append(f"{field} = {table(unit[field])}")
+    return "\n".join(lines) + "\n"
+
+
+def compare_unit(gen: dict, have: dict, vids: list[str], todos: list[str] = ()) -> tuple[list[str], dict]:
+    """Field by field, value by value, per version: generated against the entry in matching.toml (comments are not
+    compared). Returns (lines, {field: {version: [identical, total]}})."""
+    lines, counts = [], {}
+    for field in ("text", "functions", "externals", "sections", "section_ends"):
+        g, h = gen.get(field, {}), have.get(field, {})
+        if field == "text":
+            g = {"bounds": [tuple(g[v]) if v in g else None for v in vids]}
+            h = {"bounds": [tuple(h[v]) if v in h else None for v in vids]}
+        col = lambda d, k, i: d[k][i] if k in d and d[k] is not None else None  # noqa: E731
+        c = counts.setdefault(field, {v: [0, 0] for v in vids})
+        for k in sorted(set(g) | set(h)):
+            for i, v in enumerate(vids):
+                a, b = col(g, k, i), col(h, k, i)
+                if b is not None:
+                    c[v][1] += 1
+                if a is not None and a == b:
+                    c[v][0] += 1
+                    continue
+                fmt = lambda x: "-" if x is None else (f"0x{x:08X}" if isinstance(x, int) else  # noqa: E731
+                                                     "[" + ", ".join(f"0x{y:08X}" for y in x) + "]")
+                todo = any(t_.startswith((f"{field}.{k}:", f"{field}:", f"{field} and")) for t_ in todos) or \
+                    (field == "section_ends" and any(t_.startswith(f"section_ends.{k}:") for t_ in todos))
+                what = ("missing (TODO)" if todo else "missing (not referenced by the unit's functions in our object)") if a is None else \
+                    ("extra" if b is None else "differs")
+                lines.append(f"{field}.{k} {v}: {what}: generated {fmt(a)}, matching.toml {fmt(b)}")
+    return lines, counts
+
+
+def cmd_unit(cfg: dict, args) -> int:
+    known = [u for u in cfg["unit"] if u["name"] == args.unit]
+    if known:
+        base = dict(known[0])
+    elif args.source:
+        base = dict(name=args.unit, source=args.source, includes=args.include or [], compiler=args.compiler or "GC/1.3.2",
+                    flags=args.flags or ["base"])
+    else:
+        raise SystemExit(f"error: no unit {args.unit!r} in matching.toml: give --source (and --flags, --compiler)")
+    vids = list(cfg["versions"])
+    gen, notes, todos = generate_unit(cfg, base, args.out)
+    text = toml_unit(gen, vids, todos)
+    rep = ROOT / args.out / f"unit-{Path(obj_name(base)).stem}.toml"
+    rep.parent.mkdir(parents=True, exist_ok=True)
+    rep.write_text(text, encoding="utf-8")
+    print(text if not args.compare else "", end="")
+    for n_ in notes:
+        print(f"note: {n_}")
+    if args.compare:
+        for t_ in todos:
+            print(f"TODO {t_}")
+    print(f"{len(todos)} TODO; entry written to {rep.relative_to(ROOT)}")
+    if not args.compare:
+        return 1 if todos else 0
+    if not known:
+        raise SystemExit("error: --compare needs the unit in matching.toml")
+    lines, counts = compare_unit(gen, known[0], vids, todos)
+    for ln in lines:
+        print(ln)
+    for field, c in counts.items():
+        print(f"{field}: " + ", ".join(f"{v} {s}/{t}" for v, (s, t) in c.items()))
+    same = all(s == t for c in counts.values() for s, t in c.values()) and not lines
+    print("identical" if same else "DIFFERENT")
+    return 0 if same else 1
+
+
+PRAGMA_LINE = re.compile(r"^\s*#\s*pragma\s+use_lmw_stmw\b.*$", re.MULTILINE)
+
+
+def pragma_variants(source: str) -> dict[str, str]:
+    """The source with `#pragma use_lmw_stmw off` (added at the top under __MWERKS__ when absent) and without any
+    use_lmw_stmw pragma (the flag set's own -use_lmw_stmw then applies)."""
+    without = PRAGMA_LINE.sub("", source)
+    if re.search(r"^\s*#\s*pragma\s+use_lmw_stmw\s+off\b", source, re.MULTILINE) and \
+            not re.search(r"^\s*#\s*pragma\s+use_lmw_stmw\s+on\b", source, re.MULTILINE):
+        with_ = source
+    else:
+        with_ = "#ifdef __MWERKS__\n#pragma use_lmw_stmw off\n#endif\n" + without
+    return {"with": with_, "without": without}
+
+
+def cmd_probe_pragma(cfg: dict, args) -> int:
+    """Task 4: matched functions of the unit with and without `#pragma use_lmw_stmw off`, in every version, through
+    `diff --source` on two copies of the source (same file name, so __FILE__ strings are unchanged)."""
+    rows = []
+    for u in units(cfg, args.unit):
+        src = ROOT / u["source"]
+        variants = pragma_variants(src.read_text(encoding="utf-8"))
+        got = {}
+        for label, body in variants.items():
+            copy = ROOT / args.out / "probe" / label / src.name
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_text(body, encoding="utf-8")
+            for v in args.versions or list(cfg["versions"]):
+                r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "diff", cfg["_game"], "--version", v,
+                                    "--unit", u["name"], "--source", str(copy)], capture_output=True, text=True)
+                m = re.search(rf"{v}: (\d+)/(\d+) functions matched", r.stdout)
+                if not m:
+                    sys.stderr.write(r.stdout + r.stderr)
+                    raise SystemExit(f"error: diff of {u['name']} ({label}, {v}) gave no result")
+                got[(label, v)] = (int(m.group(1)), int(m.group(2)))
+        vs = args.versions or list(cfg["versions"])
+        w = [got[("with", v)][0] for v in vs]
+        wo = [got[("without", v)][0] for v in vs]
+        if all(a > b for a, b in zip(w, wo)):
+            advice = "keep `#pragma use_lmw_stmw off`"
+        elif all(a < b for a, b in zip(w, wo)):
+            advice = "drop the pragma"
+        elif all(a == b for a, b in zip(w, wo)):
+            advice = "no effect (project rule decides)"
+        else:
+            advice = "versions disagree: human choice"
+        has = bool(re.search(r"^\s*#\s*pragma\s+use_lmw_stmw\s+off\b", src.read_text(encoding="utf-8"), re.MULTILINE))
+        rows.append((u["name"], ", ".join(f"{v} with {got[('with', v)][0]}/{got[('with', v)][1]} without "
+                                          f"{got[('without', v)][0]}/{got[('without', v)][1]}" for v in vs),
+                     advice, "pragma off in source" if has else "no pragma in source"))
+    for name, nums, advice, has in rows:
+        print(f"{name}: {nums}; {advice}; {has}")
+    return 0
+
+
 # --- self-test ---------------------------------------------------------------------------------------------------
 
 def cmd_selftest(_cfg, _args) -> int:
@@ -802,12 +1367,27 @@ def main() -> int:
         if name == "diff":
             p.add_argument("--show", help="side-by-side disassembly of a function ('all': every differing one)")
             p.add_argument("--record", action="store_true", help="write the rows into decomp/matching.tsv")
+    p = sub.add_parser("unit", help="derive a unit's [[unit]] entry (text, functions, externals, sections)")
+    p.add_argument("game")
+    p.add_argument("--unit", required=True, help="unit name (as in matching.toml, or a new one with --source)")
+    p.add_argument("--source", help="new unit: its source, relative to the repository root")
+    p.add_argument("--include", action="append", help="new unit: include folder (repeatable)")
+    p.add_argument("--compiler", help="new unit: compiler version folder (default GC/1.3.2)")
+    p.add_argument("--flags", action="append", help="new unit: flag group of [flags] (repeatable; default base)")
+    p.add_argument("--compare", action="store_true", help="compare, value by value, with the unit's entry")
+    p.add_argument("--out", default=GEN_OUT, help=f"output folder (default {GEN_OUT})")
+    p = sub.add_parser("probe-pragma", help="matched functions with and without #pragma use_lmw_stmw off")
+    p.add_argument("game")
+    p.add_argument("--unit", help="one unit (default: every unit)")
+    p.add_argument("--versions", action="append", help="version ID (repeatable; default: every version)")
+    p.add_argument("--out", default=GEN_OUT, help=f"output folder of the source copies (default {GEN_OUT})")
     sub.add_parser("selftest")
     args = ap.parse_args()
     if args.cmd == "selftest":
         return cmd_selftest(None, args)
     cfg = load(args.game)
-    return {"split": cmd_split, "compile": cmd_compile, "diff": cmd_diff}[args.cmd](cfg, args)
+    return {"split": cmd_split, "compile": cmd_compile, "diff": cmd_diff, "unit": cmd_unit,
+            "probe-pragma": cmd_probe_pragma}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":
