@@ -33,12 +33,12 @@ the uncoverable ones (below).
   G's callers backwards over the whole program (tools/decomp_functions.py ProgramIndex: the bl and the branches to
   its entry, DOL and RELs; native replacements are no callers, their guest body does not run), around kept(G): a
   caller chain ending at a function nothing calls (an entry point), or at a function whose callers are not all known
-  (address taken, a call from outside the known functions of the DOL). Found: G is "entered from outside"
-  [hypothesis until --check-label measures it]. None: every way into G passes through kept(G), so G is UNCOVERABLE:
-  not compared in the main executable, and no extra can expose it, since disabling a kept function breaks G's own
-  direct call to it. Measured case: two enabled functions calling each other directly, B called only by A, A called
-  from recompiled code: A compared on those calls, B never (0 compared calls, in every version). Such a target is
-  reported, not planned, and makes the exit code 1.
+  (address taken, a call from outside the known functions: those of the DOL and the enabled REL functions). Found:
+  G is "entered from outside" [hypothesis until --check-label measures it]. None: every way into G passes through
+  kept(G), so G is UNCOVERABLE: not compared in the main executable, and no extra can expose it, since disabling a
+  kept function breaks G's own direct call to it. Measured case: two enabled functions calling each other directly,
+  B called only by A, A called from recompiled code: A compared on those calls, B never (0 compared calls, in every
+  version). Such a target is reported, not planned, and makes the exit code 1.
 An extra executable k makes the targets S_k comparable by disabling D_k = union of their plan ancestors; it is valid
 iff no target of S_k is in D_k. Two targets conflict iff one is in the other's plan ancestors, so the fewest extras is a
 colouring of that conflict graph. `best_plan`: the layered plan (strongly connected components of the targets in
@@ -69,8 +69,10 @@ scenario calls it; a caller that the oracle cannot compare (not comparable) hide
 every compared caller is compared in the main executable already (--main-label removes those). A closure that is
 partial (a row enabled by --decomp-enable with an unknown indirect site) may hide more than computed: listed.
 outside_entry errs towards "entered from outside": an address the code builds another way than
-gcimage.code_references sees is no way in it knows, and a call site outside the DOL's known functions (REL code)
-counts as an entry.
+gcimage.code_references sees is no way in it knows, and a call site outside the known functions (REL code outside
+the enabled REL functions) counts as an entry. ProgramIndex places the REL sections its own way (tools/gcimage.py:
+packed from the module base), the graph at the addresses of the build (tools/build.py rel_layout: module base plus
+the section's file offset); version_graph translates between the two, code section by code section.
 
 Usage:
   py -3 tools/decomp_extras.py [--game G] [--versions ID,..] [--table FILE] [--indirect-calls FILE]
@@ -421,15 +423,31 @@ def version_graph(game: str, game_cfg: dict, version: str) -> dict:
         rel_base = game_cfg.get("recomp", {}).get("rel_base", gcimage.DEFAULT_REL_BASE)
         prog = gcimage.Program.load(dol, [m["path"] for m in layout], int(str(rel_base), 0))
         index = df.ProgramIndex(game_cfg, version, prog, rtti_scan.sda_bases(prog))
+        # gcimage places each REL section at its own address (the code section at the module base), the graph at
+        # rel_layout's (base + the section's file offset): (graph start, graph end, gcimage - graph) per code section.
+        shifts = [(a, a + len(blob), prog.modules[m["id"]].sections[i].addr - a)
+                  for m in layout for (i, a, _, ex, blob) in m["sections"] if ex and blob]
+
+        def to_index(a: int) -> int:
+            return next((a + d for lo, hi, d in shifts if lo <= a < hi), a)
+
+        def from_index(a: int) -> int:
+            return next((a - d for lo, hi, d in shifts if lo + d <= a < hi + d), a)
+
+        rel_bounds = [(a, a + f.size) for a, f in entries if f.module != "dol"]  # ProgramIndex knows the DOL's only
+
+        def function_of(at: int) -> int | None:
+            return next((lo for lo, hi in rel_bounds if lo <= at < hi), None) or index.function_of(at)
 
         def callers_of(n: int) -> tuple[set[int], str | None]:
-            if index.address_taken(n):
+            if index.address_taken(to_index(n)):
                 return set(), f"the address of {n:08X} is taken"
             out = set()
-            for site in index.calls.get(n, []) + index.tail_jumps(n):
-                c = index.function_of(site)
+            for site in index.calls.get(to_index(n), []) + index.tail_jumps(to_index(n)):
+                site = from_index(site)
+                c = function_of(site)
                 if c is None:
-                    return set(), f"{n:08X} is called from {site:08X}, outside the DOL's known functions"
+                    return set(), f"{n:08X} is called from {site:08X}, outside the known functions"
                 if c != n and c not in natives:  # a native's guest body does not run
                     out.add(c)
             return out, None
