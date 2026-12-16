@@ -9,8 +9,8 @@ Subcommands:
                                  compile the unit source with CodeWarrior (output: <out>/<ID>/obj/)
   diff     <game> --version ID [--unit NAME] [--source FILE] [--show FUNCTION] [--record]
                                  compare function by function; a % per function. A relocated field is masked, but
-                                 the relocation itself must match: same type, same target resolved to its address
-                                 in the version, same addend (a target that cannot be resolved is a difference).
+                                 the relocation itself must match: same type, same target address + addend (S + A,
+                                 what the linker writes; a target that cannot be resolved is a difference).
                                  The unit's own initialized data (jump tables, strings, vtables, type descriptors,
                                  exception tables) are compared with the DOL: at their place (section start from
                                  `sections` + their offset), else found by content in the original's section, when
@@ -22,6 +22,8 @@ Subcommands:
                                  original) are not compared; their exception table entries are left out; a reference
                                  to one resolves through `externals`.
                                  --source compiles another copy of the unit's source (counter-tests).
+                                 --check-recorded compares the rows of matching.tsv with this measure instead (exit 1
+                                 and a STALE line per row recorded otherwise).
                                  --record writes the result rows of this version into games/<game>/decomp/matching.tsv
   unit     <game> --unit NAME [--compare] [--source FILE --flags G --compiler C --include DIR]
                                  derive the unit's [[unit]] entry from the objects alone (lot mechanics, task 5):
@@ -145,8 +147,13 @@ def word_relocs(relocs: dict, start: int, size: int, resolve) -> dict[int, tuple
 
 
 def same_reloc(ra, rb) -> bool:
-    """Same type, same resolved target, same addend; an unresolved target on either side never matches."""
-    return ra[0] == rb[0] and ra[1] is not None and rb[1] is not None and ra[1] == rb[1] and ra[2] == rb[2]
+    """Same type and same resolved target + addend (S + A); an unresolved target on either side never matches.
+    The linker writes every PowerPC relocation from S + A (minus the place P, the same offset on both sides, for the
+    relative ones), so two relocations with the same sum give the same linked bytes even when the symbol and the
+    addend differ: dtk names a label in the middle of an object (lbl_X + 0) where the source says object + 4.
+    For R_PPC_EMB_SDA21 the base register also depends on the symbol's small data section; S + A is the accessed
+    address, inside that section on both sides, so the section is the same."""
+    return ra[0] == rb[0] and ra[1] is not None and rb[1] is not None and ra[1] + ra[2] == rb[1] + rb[2]
 
 
 def compare(ref: bytes, ref_rel: dict, ours: bytes, our_rel: dict) -> tuple[int, int, list[int]]:
@@ -557,7 +564,9 @@ def cmd_diff(cfg: dict, args) -> int:
     rows, worst = [], 0
     report, data_rows = [], []
     nrel = unresolved = 0
+    measured = []  # (symbol, version, address, status, compiler, flags) of each unit, as matching.tsv records them
     for u in units(cfg, args.unit):
+        first = len(rows)
         ref_path = out_dir(cfg, vid) / "split" / "obj" / obj_name(u)
         if not ref_path.is_file():
             raise SystemExit(f"error: no reference object {ref_path} (run split)")
@@ -604,6 +613,7 @@ def cmd_diff(cfg: dict, args) -> int:
                     b = oa[i] if i < len(oa) else ""
                     report.append(f"{mark} {off:04X}  {a:<32}{note(rr.get(off)):<36} | {b:<32}{note(orr.get(off))}")
         data_rows += check_data(cfg, u, vid, ours, data_status)
+        measured += [(n, vid, f"{a:08X}", st, compiler, flags) for n, a, _, _, st in rows[first:]]
         if args.record:
             record(cfg, vid, compiler, flags, rows)
     width = max(len(r[0]) for r in rows)
@@ -623,7 +633,39 @@ def cmd_diff(cfg: dict, args) -> int:
     rep = out_dir(cfg, vid) / "diff.txt"
     rep.write_text(text, encoding="utf-8")
     print(text if args.show else "\n".join(lines))
+    if getattr(args, "check_recorded", False):
+        return check_recorded(cfg, vid, measured, whole=not args.unit)
     return worst
+
+
+def check_recorded(cfg: dict, vid: str, measured: list, whole: bool) -> int:
+    """Compares the rows of decomp/matching.tsv of this version with a new measure (address, status, compiler, flag
+    groups): 0 when every measured function is recorded as measured, 1 otherwise (a STALE line each). With every unit
+    measured (whole), a recorded row of this version that no unit has any more is stale too."""
+    path = ROOT / "games" / cfg["_game"] / "decomp" / "matching.tsv"
+    recorded = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line and not line.startswith("#") and not line.startswith("symbol\t"):
+                cols = line.split("\t")
+                if len(cols) >= 6 and cols[1] == vid:
+                    recorded[cols[0]] = tuple(cols[:6])
+    stale = []
+    names = set()
+    for row in measured:
+        names.add(row[0])
+        got = recorded.get(row[0])
+        if got != row:
+            stale.append(f"STALE {vid} {row[0]}: recorded {' '.join(got[2:]) if got else '(no row)'}"
+                         f" -> measured {' '.join(row[2:])}")
+    if whole:
+        stale += [f"STALE {vid} {n}: recorded {' '.join(r[2:])} -> no unit has this function"
+                  for n, r in sorted(recorded.items()) if n not in names]
+    for line in stale:
+        print(line)
+    print(f"{vid}: matching.tsv {len(measured) - sum(1 for l in stale if 'no unit has' not in l)}/{len(measured)} "
+          f"rows as measured" + (f", {len(stale)} stale" if stale else ""))
+    return 1 if stale else 0
 
 
 def record(cfg: dict, vid: str, compiler: str, flags: str, rows: list) -> None:
@@ -1438,6 +1480,12 @@ def cmd_selftest(_cfg, _args) -> int:
         ("unresolved on both sides, same name", bl_a, call(None), bl_b, call(None), (0, [0])),
         ("same address under two names", bl_a, call(0x80259350, 4, "lbl_80259350"), bl_b,
          call(0x80259350, 4, "prev_ch"), (1, [])),
+        ("same S + A, other symbol and addend", lwz_a, {0: (R_PPC_EMB_SDA21, 0x8065B06C, 0, "lbl_8065B06C")},
+         lwz_b, {0: (R_PPC_EMB_SDA21, 0x8065B068, 4, "zero_input")}, (1, [])),
+        ("other S + A, same symbol", lwz_a, {0: (R_PPC_EMB_SDA21, 0x8065B068, 0, "zero_input")},
+         lwz_b, {0: (R_PPC_EMB_SDA21, 0x8065B068, 4, "zero_input")}, (0, [0])),
+        ("same S + A, other type", lwz_a, {0: (R_PPC_EMB_SDA21, 0x8065B06C, 0, "lbl_8065B06C")},
+         lwz_b, {0: (R_PPC_ADDR16_LO, 0x8065B068, 4, "zero_input")}, (0, [0])),
         ("other relocation type", bl_a, call(0x80001000), bl_a, {0: (R_PPC_REL14, 0x80001000, 0, "f")}, (0, [0])),
         ("reloc on one side only", bl_a, call(0x80001000), bl_a, {}, (0, [0])),
         ("opcode differs", li, {}, struct.pack(">I", 0x38000001), {}, (0, [0])),
@@ -1603,6 +1651,8 @@ def main() -> int:
         if name == "diff":
             p.add_argument("--show", help="side-by-side disassembly of a function ('all': every differing one)")
             p.add_argument("--record", action="store_true", help="write the rows into decomp/matching.tsv")
+            p.add_argument("--check-recorded", action="store_true",
+                           help="exit 1 when decomp/matching.tsv differs from this measure (a STALE line each)")
     p = sub.add_parser("unit", help="derive a unit's [[unit]] entry (text, functions, externals, sections)")
     p.add_argument("game")
     p.add_argument("--unit", required=True, help="unit name (as in matching.toml, or a new one with --source)")
