@@ -9,8 +9,8 @@ Subcommands:
                                  compile the unit source with CodeWarrior (output: <out>/<ID>/obj/)
   diff     <game> --version ID [--unit NAME] [--source FILE] [--show FUNCTION] [--record]
                                  compare function by function; a % per function. A relocated field is masked, but
-                                 the relocation itself must match: same type, same target resolved to its address
-                                 in the version, same addend (a target that cannot be resolved is a difference).
+                                 the relocation itself must match: same type, same target address + addend (S + A,
+                                 what the linker writes; a target that cannot be resolved is a difference).
                                  The unit's own initialized data (jump tables, strings, vtables, type descriptors,
                                  exception tables) are compared with the DOL: at their place (section start from
                                  `sections` + their offset), else found by content in the original's section, when
@@ -145,8 +145,13 @@ def word_relocs(relocs: dict, start: int, size: int, resolve) -> dict[int, tuple
 
 
 def same_reloc(ra, rb) -> bool:
-    """Same type, same resolved target, same addend; an unresolved target on either side never matches."""
-    return ra[0] == rb[0] and ra[1] is not None and rb[1] is not None and ra[1] == rb[1] and ra[2] == rb[2]
+    """Same type and same resolved target + addend (S + A); an unresolved target on either side never matches.
+    The linker writes every PowerPC relocation from S + A (minus the place P, the same offset on both sides, for the
+    relative ones), so two relocations with the same sum give the same linked bytes even when the symbol and the
+    addend differ: dtk names a label in the middle of an object (lbl_X + 0) where the source says object + 4.
+    For R_PPC_EMB_SDA21 the base register also depends on the symbol's small data section; S + A is the accessed
+    address, inside that section on both sides, so the section is the same."""
+    return ra[0] == rb[0] and ra[1] is not None and rb[1] is not None and ra[1] + ra[2] == rb[1] + rb[2]
 
 
 def compare(ref: bytes, ref_rel: dict, ours: bytes, our_rel: dict) -> tuple[int, int, list[int]]:
@@ -1438,6 +1443,12 @@ def cmd_selftest(_cfg, _args) -> int:
         ("unresolved on both sides, same name", bl_a, call(None), bl_b, call(None), (0, [0])),
         ("same address under two names", bl_a, call(0x80259350, 4, "lbl_80259350"), bl_b,
          call(0x80259350, 4, "prev_ch"), (1, [])),
+        ("same S + A, other symbol and addend", lwz_a, {0: (R_PPC_EMB_SDA21, 0x8065B06C, 0, "lbl_8065B06C")},
+         lwz_b, {0: (R_PPC_EMB_SDA21, 0x8065B068, 4, "zero_input")}, (1, [])),
+        ("other S + A, same symbol", lwz_a, {0: (R_PPC_EMB_SDA21, 0x8065B068, 0, "zero_input")},
+         lwz_b, {0: (R_PPC_EMB_SDA21, 0x8065B068, 4, "zero_input")}, (0, [0])),
+        ("same S + A, other type", lwz_a, {0: (R_PPC_EMB_SDA21, 0x8065B06C, 0, "lbl_8065B06C")},
+         lwz_b, {0: (R_PPC_ADDR16_LO, 0x8065B068, 4, "zero_input")}, (0, [0])),
         ("other relocation type", bl_a, call(0x80001000), bl_a, {0: (R_PPC_REL14, 0x80001000, 0, "f")}, (0, [0])),
         ("reloc on one side only", bl_a, call(0x80001000), bl_a, {}, (0, [0])),
         ("opcode differs", li, {}, struct.pack(">I", 0x38000001), {}, (0, [0])),
