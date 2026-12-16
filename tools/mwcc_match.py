@@ -324,6 +324,16 @@ def read_dtk_symbols(path: Path) -> dict[str, int]:
     return out
 
 
+def read_dtk_sizes(path: Path) -> dict[int, int]:
+    """address -> size of the objects and functions of a dtk symbols.txt (`... // type:object size:0x48`)."""
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"\S+ = [^:\s]+:0x([0-9A-Fa-f]{8});.*\bsize:0x([0-9A-Fa-f]+)", line)
+        if m:
+            out[int(m.group(1), 16)] = int(m.group(2), 16)
+    return out
+
+
 def read_map(path: Path) -> dict[str, int]:
     """name -> address from a symbol map (`ADDRESS SIZE NAME`, hexadecimal); a name given two addresses is dropped
     (unresolvable, so a difference, never a guess)."""
@@ -1163,10 +1173,13 @@ def cmd_probe_pragma(cfg: dict, args) -> int:
                 if not m:
                     sys.stderr.write(r.stdout + r.stderr)
                     raise SystemExit(f"error: diff of {u['name']} ({label}, {v}) gave no result")
-                got[(label, v)] = (int(m.group(1)), int(m.group(2)))
+                pcts = [100.0 if s == "matched" else float(s[:-1]) for s in
+                        re.findall(r"^\S+\s+[0-9A-F]{8}\s+[0-9A-F]+\s+[0-9A-F]+\s+(matched|[\d.]+%)$", r.stdout, re.M)]
+                got[(label, v)] = (int(m.group(1)), int(m.group(2)), sum(pcts) / len(pcts) if pcts else 0.0)
         vs = args.versions or list(cfg["versions"])
-        w = [got[("with", v)][0] for v in vs]
-        wo = [got[("without", v)][0] for v in vs]
+        # Matched functions first; on a tie, the mean % of equal words (a step towards matching counts too).
+        w = [got[("with", v)][0::2] for v in vs]
+        wo = [got[("without", v)][0::2] for v in vs]
         if all(a > b for a, b in zip(w, wo)):
             advice = "keep `#pragma use_lmw_stmw off`"
         elif all(a < b for a, b in zip(w, wo)):
@@ -1176,8 +1189,9 @@ def cmd_probe_pragma(cfg: dict, args) -> int:
         else:
             advice = "versions disagree: human choice"
         has = bool(re.search(r"^\s*#\s*pragma\s+use_lmw_stmw\s+off\b", src.read_text(encoding="utf-8"), re.MULTILINE))
-        rows.append((u["name"], ", ".join(f"{v} with {got[('with', v)][0]}/{got[('with', v)][1]} without "
-                                          f"{got[('without', v)][0]}/{got[('without', v)][1]}" for v in vs),
+        rows.append((u["name"], ", ".join(f"{v} with {got[('with', v)][0]}/{got[('with', v)][1]} "
+                                          f"(mean {got[('with', v)][2]:.1f} %) without {got[('without', v)][0]}/"
+                                          f"{got[('without', v)][1]} (mean {got[('without', v)][2]:.1f} %)" for v in vs),
                      advice, "pragma off in source" if has else "no pragma in source"))
     for name, nums, advice, has in rows:
         print(f"{name}: {nums}; {advice}; {has}")
