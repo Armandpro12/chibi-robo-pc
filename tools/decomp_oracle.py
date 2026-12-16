@@ -25,6 +25,9 @@ Commands (run from any checkout; scenarios through tools/ab.py of the main check
                                                                     (value grids, tools/decomp_grid.py)
   py -3 tools/decomp_oracle.py run --exe ... --label G --grid build/oracle-grid --scenarios new-game
   py -3 tools/decomp_oracle.py report --label L --grid-label G
+  py -3 tools/decomp_oracle.py cost --label L[,L2...] [--versions ...] [--dry-run]   (whole guest cost table)
+  py -3 tools/decomp_oracle.py cost --label L[,Lp] --merge NAME,... [--after ROW] [--dry-run]
+        (only these rows and their path-dependent lines, everything else kept byte for byte)
   py -3 tools/decomp_oracle.py hash                                 (hashes the results are tied to)
   py -3 tools/decomp_oracle.py labels [--grid DIR]                  (labels that fit the current hashes, newest first)
 
@@ -1424,6 +1427,10 @@ def cmd_cost(args) -> int:
     exclusive cost. Warns about table rows of disabled functions, unmeasured calls, and the drift of path-dependent
     functions: for each run (one oracle file, i.e. one scenario), its cycles minus its calls x the charged mean; beyond
     --drift-alert cycles (default DRIFT_ALERT, 50 k) in one run, the table may not fit that scenario."""
+    if args.merge:
+        return cmd_cost_merge(args)
+    if args.after or args.table:
+        raise SystemExit("--after and --table are for --merge only")
     game = game_name(args.game)
     game_cfg = tc.load_game(game)
     bench = Path(args.bench_root) if args.bench_root else main_checkout()
@@ -1523,6 +1530,184 @@ def cmd_cost(args) -> int:
     return 0
 
 
+def cost_note(name: str, version: str, m: dict) -> str:
+    """Line of the path-dependent list of the guest cost table (the same text cmd_cost writes)."""
+    return (f"#   {name} {version}: {m['min']}..{m['max']} cycles per call, mean {m['cycles'] / m['calls']:.4f} over "
+            f"{m['calls']} calls")
+
+
+NOTES_TITLE = "# Path-dependent originals (charge exact only on average):"
+NOTE_LINE = re.compile(r"^#   (\w+) (\w+): ")
+
+
+def merge_cost_rows(text: str, cells: dict[str, dict[str, str]], notes: dict[str, dict[str, str | None]],
+                    after: str | None) -> tuple[str, list[str]]:
+    """The guest cost table `text` with the rows of `cells` ({name: {version: cell}}) merged line by line: an existing
+    row keeps its place and gets the new cells of the versions given (its other cells kept); a new row goes after the
+    row `after` (in the order of `cells`), or at the end of the table, with '-' in the versions not given. The
+    path-dependent list follows: the line of a (name, version) given is replaced in place, removed when the cost became
+    exact (`notes` value None), or added: next to the function's other line if it has one, otherwise in one block in
+    the order of `cells`, after the lines of the anchor row (`after`, or the row before an existing row) when that row
+    has some, else at the end of the list. Header, other rows and other lines untouched. Returns (text, problems)."""
+    lines = text.split("\n")
+    end_nl = text.endswith("\n")
+    if end_nl:
+        lines = lines[:-1]
+    header_at = next((i for i, l in enumerate(lines) if l.startswith("name\t")), None)
+    if header_at is None:
+        return text, ["no 'name<TAB><version>...' header line"]
+    columns = lines[header_at].split("\t")[1:]
+    problems = [f"version {v} is not a column of the table ({', '.join(columns)})"
+                for row in cells.values() for v in row if v not in columns]
+    if problems:
+        return text, sorted(set(problems))
+    table_end = header_at + 1
+    while table_end < len(lines) and lines[table_end] and not lines[table_end].startswith("#"):
+        table_end += 1
+    rows = lines[header_at + 1:table_end]
+    tail = lines[table_end:]
+    names = [r.split("\t")[0] for r in rows]
+    if after is not None and after not in names:
+        return text, [f"--after {after}: no such row in the table"]
+    new_names = [n for n in cells if n not in names]
+    for name, row_cells in cells.items():
+        if name in names:
+            i = names.index(name)
+            old = rows[i].split("\t")
+            rows[i] = "\t".join([name] + [row_cells.get(v, old[1 + k]) for k, v in enumerate(columns)])
+    insert_at = names.index(after) + 1 if after is not None else len(rows)
+    for k, name in enumerate(new_names):
+        rows.insert(insert_at + k, "\t".join([name] + [cells[name].get(v, "-") for v in columns]))
+    names = [r.split("\t")[0] for r in rows]
+    # Path-dependent list.
+    if any(n for row in notes.values() for n in row.values()) and NOTES_TITLE not in tail:
+        tail.append(NOTES_TITLE)
+    def note_of(line: str) -> tuple[str, str] | None:
+        m = NOTE_LINE.match(line)
+        return (m.group(1), m.group(2)) if m else None
+    order = {v: k for k, v in enumerate(columns)}
+    block: list[str] = []
+    for name in cells:
+        given = notes.get(name, {})
+        have = [i for i, l in enumerate(tail) if (note_of(l) or ("", ""))[0] == name]
+        kept = {note_of(tail[i])[1]: tail[i] for i in have}
+        for v, line in given.items():
+            if line is None:
+                kept.pop(v, None)
+            else:
+                kept[v] = line
+        merged = [kept[v] for v in sorted(kept, key=lambda v: order.get(v, len(order)))]
+        if have:
+            at = have[0]
+            for i in reversed(have):
+                del tail[i]
+            tail[at:at] = merged
+        else:
+            block += merged
+    if block:
+        anchor = after if (after is not None and new_names and new_names[0] in cells) else None
+        first = next(iter(cells))
+        if anchor is None and first in names and names.index(first) > 0:
+            anchor = names[names.index(first) - 1]
+        at_anchor = [i for i, l in enumerate(tail) if (note_of(l) or ("", ""))[0] == anchor]
+        at = at_anchor[-1] + 1 if at_anchor else len(tail)
+        tail[at:at] = block
+    if tail == [NOTES_TITLE]:
+        tail = []
+    out = lines[:header_at + 1] + rows + tail
+    return "\n".join(out) + ("\n" if end_nl else ""), []
+
+
+def cmd_cost_merge(args) -> int:
+    """cost --merge: the cells of the functions named, measured on the labels given, merged line by line into the
+    tracked table (merge_cost_rows); every other line is kept byte for byte. A label may hold only some versions (one
+    label per version, e.g. L for GGTE01 and Lp for GGTP01): each version needs at least one oracle file. Refused (code
+    1, nothing written) when a function is not in the functions table, has no measured call in a version, or a summary
+    has no exclusive cost."""
+    import difflib
+    game = game_name(args.game)
+    game_cfg = tc.load_game(game)
+    bench = Path(args.bench_root) if args.bench_root else main_checkout()
+    versions = versions_of(game_cfg, args.versions)
+    labels = [x for x in args.label.split(",") if x]
+    wanted = [x for x in args.merge.split(",") if x]
+    path = Path(args.table).resolve() if args.table else df.guest_cost_path(game_cfg)
+    if not path:
+        raise SystemExit("game.toml: [decomp] guest_cost is required")
+    if args.include or args.allow_missing:
+        raise SystemExit("--merge takes neither --include nor --allow-missing: it writes only measured cells")
+    known = {f.name for f in df.read_table(game_cfg)}
+    unknown = [n for n in wanted if n not in known]
+    if unknown:
+        raise SystemExit(f"--merge: not in the functions table: {', '.join(unknown)}")
+    problems: list[str] = []
+    measured: dict[tuple[str, str], dict] = {}
+    for version in versions:
+        files: list[Path] = []
+        used = []
+        for label in labels:
+            found = sorted(oracle_dir(bench, game, label, version).rglob("oracle-*.jsonl"))
+            if found:
+                used.append(label)
+            files += found
+        if not files:
+            problems.append(f"{version}: no oracle file in {', '.join(labels)}")
+            continue
+        print(f"{version}: measured on {', '.join(used)} ({len(files)} oracle files)")
+        summaries = read_cost_summaries(files, problems)
+        for name in wanted:
+            measured[(name, version)] = cost_of(summaries.get(name, []))
+    cells: dict[str, dict[str, str]] = {n: {} for n in wanted}
+    notes: dict[str, dict[str, str | None]] = {n: {} for n in wanted}
+    for name in wanted:
+        for version in versions:
+            m = measured.get((name, version))
+            if m is None:
+                continue
+            if not m["calls"] and m["nested_calls"]:
+                m = dict(m, calls=m["nested_calls"], cycles=m["nested_cycles"])
+                print(f"WARNING {name} ({version}): measured only inside recorded callees ({m['calls']} calls)")
+            if not m["calls"]:
+                problems.append(f"{name} ({version}): no measured call on {', '.join(labels)}")
+                continue
+            if m["unmeasured"]:
+                print(f"WARNING {name} ({version}): {m['unmeasured']} game calls not measured")
+            cell = df.format_guest_cost(m["cycles"], m["calls"])
+            cells[name][version] = cell
+            path_dependent = m["min"] is not None and m["min"] != m["max"]
+            notes[name][version] = cost_note(name, version, m) if path_dependent else None
+            if path_dependent:
+                charged = df.guest_cost_256ths(cell)
+                for run, n, c in m["runs"]:
+                    d = (c * df.GUEST_COST_FRACTION - n * charged) / df.GUEST_COST_FRACTION
+                    flag = "ALERT" if abs(d) > args.drift_alert else "drift"
+                    print(f"{flag} {name} {version} {run}: {n} calls, mean {c / n:.4f}, {d:+.0f} cycles against the "
+                          f"charged {cell}")
+    for p in problems:
+        print(f"PROBLEM {p}")
+    if problems:
+        print("refused: nothing written")
+        return 1
+    old = path.read_bytes().decode("utf-8")
+    new, errors = merge_cost_rows(old, cells, notes, args.after)
+    for e in errors:
+        print(f"PROBLEM {e}")
+    if errors:
+        print("refused: nothing written")
+        return 1
+    for name in wanted:
+        print(f"{name}\t" + "\t".join(f"{v}={cells[name][v]}" for v in versions))
+    diff = list(difflib.unified_diff(old.splitlines(), new.splitlines(), str(path), str(path), lineterm="", n=0))
+    if args.dry_run:
+        print("\n".join(diff) if diff else "(no change)")
+    elif new != old:
+        path.write_bytes(new.encode("utf-8"))
+    print(f"{'would change' if args.dry_run else 'changed'} {path}: {sum(1 for d in diff if d[:1] in '+-' and d[:3] not in ('+++', '---'))} "
+          f"line(s) ({len(wanted)} function(s) merged)" if new != old else f"unchanged {path} ({len(wanted)} function(s) "
+          f"merged: every cell and line already as measured)")
+    return 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--game")
@@ -1591,6 +1776,13 @@ def main() -> int:
     c.add_argument("--allow-missing", action="store_true",
                    help="write the table even if an enabled function has no measured call ('-': nothing charged; "
                         "a production build then refuses it unless --allow-no-guest-cost)")
+    c.add_argument("--merge", metavar="NAME,...",
+                   help="merge only these functions into the tracked table, line by line (their rows and their "
+                        "path-dependent lines; everything else kept byte for byte); with --dry-run, print the diff")
+    c.add_argument("--after", metavar="NAME",
+                   help="with --merge: put the new rows after this row (default: at the end of the table)")
+    c.add_argument("--table", metavar="PATH", help="with --merge: merge into this file instead of the tracked table "
+                                                   "(tests)")
     c.add_argument("--drift-alert", type=int, default=DRIFT_ALERT, metavar="CYCLES",
                    help="alert when one run's cycles differ from its calls x the charged mean by more than this "
                         f"(default {DRIFT_ALERT})")
