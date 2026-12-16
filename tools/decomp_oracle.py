@@ -5,11 +5,12 @@ The oracle executable (tools/build.py --oracle --tag T) runs, on every call of a
 original and then the decompiled version from the same state, compares them (runtime/core/decomp/gc_oracle.cpp:
 result registers, registers the EABI preserves, bytes written; FPSCR not compared) and keeps the original's results,
 so the game behaves as the recompiled one. It also records which basic blocks of the original ran (a hook at every
-block start, oracle builds only) and runs the hand-written synthetic cases of games/<game>/decomp/oracle_cases/ (no
-game data) from a scratch area; a file there with a '# generated' line (tools/decomp_grid.py output) stops run,
-cases, hash, labels and report. With GCRT_DECOMP_ORACLE_OUT it writes oracle-<ID>-<pid>-<time>.jsonl: a header (with
-the hash of the sources the executable was built from), distinct starting states ("case": entry registers, the bytes
-the decompiled version read, the original's registers, writes and blocks), differences ("mismatch"), one "summary"
+block start, oracle builds only) and runs the hand-written synthetic cases of games/<game>/decomp/oracle_cases/ (no game
+data) from a scratch area; a generated case there (tools/decomp_grid.py output: a '# generated' line, or a case whose
+digest is in the manifest build/oracle-generated-digests.tsv of the main checkout, record_generated_cases) stops run,
+cases, hash, labels and report. With GCRT_DECOMP_ORACLE_OUT it writes oracle-<ID>-<pid>-<time>.jsonl: a header (with the
+hash of the sources the executable was built from), distinct starting states ("case": entry registers, the bytes the
+decompiled version read, the original's registers, writes and blocks), differences ("mismatch"), one "summary"
 per function, and an "end" line at a normal exit. These files hold game memory: they stay local
 (tests/<game>/oracle/<label>/<ID>/ of the main checkout), never in Git.
 
@@ -115,7 +116,9 @@ tools/decomp_progress.py --proof reads to tell a proof that no longer applies.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -203,17 +206,26 @@ def synthetic_hash(game_cfg: dict, folder: Path | None = None) -> str:
 
 def synthetic_files(game_cfg: dict, folder: Path | None = None) -> list[Path]:
     """The .txt files of the synthetic cases, sorted by name as a case-sensitive string (the order of the oracle
-    executable's std::sort, the same on Windows and POSIX). In the hand-written folder (decomp/oracle_cases), a file
-    marked as generated stops the tool (generated_case_line)."""
+    executable's std::sort, the same on Windows and POSIX). In the hand-written folder (decomp/oracle_cases), a
+    generated case stops the tool: a file with the generated mark (generated_case_line), or a case whose digest
+    (case_digests) is in the manifest of generated cases (generated_manifest; absent manifest: only the mark is
+    checked)."""
     hand_written = synthetic_dir(game_cfg)
     folder = folder or hand_written
     files = sorted(folder.glob("*.txt"), key=lambda p: p.name) if folder.is_dir() else []
     if folder.resolve() == hand_written.resolve():
-        refused = [f"{p.name} line {n}" for p in files if (n := generated_case_line(p))]
+        refused = [f"{p.name} line {n} ('{GENERATED_MARK}' line)" for p in files if (n := generated_case_line(p))]
+        manifest = generated_manifest()
+        recorded = read_generated_digests(manifest)
+        for p in files:
+            for digest, function, label, line in case_digests(p.read_text(encoding="utf-8", errors="replace")):
+                if digest in recorded:
+                    refused.append(f"{p.name} line {line} (case {function} {label}: same content as the generated "
+                                   f"case {recorded[digest]} of {manifest}, even without its '{GENERATED_MARK}' line)")
         if refused:
-            raise SystemExit(f"{hand_written}: generated case files among the hand-written synthetic cases "
-                             f"({', '.join(refused)}: '{GENERATED_MARK}' line): a generated case must never count as "
-                             f"a hand-written one (block coverage); move it out (generated cases run with --grid)")
+            raise SystemExit(f"{hand_written}: generated cases among the hand-written synthetic cases: "
+                             f"{'; '.join(refused)}. A generated case must never count as a hand-written one (block "
+                             f"coverage); move it out (generated cases run with --grid)")
     return files
 
 
@@ -233,6 +245,113 @@ def generated_case_line(path: Path) -> int:
         if text == GENERATED_MARK or text.startswith((GENERATED_MARK + " ", GENERATED_MARK + ":")):
             return n
     return 0
+
+
+# Second lock: a generated case copied without its mark. Its digest ignores what the oracle executable ignores
+# (runtime/core/decomp/gc_oracle.cpp load_synthetic_file: text from '#' to the end of the line, blank lines, the
+# amount and kind of whitespace between tokens, CR of CRLF) and what does not change the starting state: the case
+# label, letter case, and the spelling of a hexadecimal number (0x prefix, leading zeros; the executable reads values
+# with strtoull base 16). Line order is kept: the `call` lines are a sequence. Shortcut: a case rewritten with its
+# lines reordered has another digest; the mark and this digest guard against a copy, not against a disguise.
+GENERATED_DIGESTS = "oracle-generated-digests.tsv"
+_HEX_TOKEN = re.compile(r"(s[+-]|)(?:0x)?([0-9a-f]+)")
+
+
+def _canonical_token(token: str) -> str:
+    m = _HEX_TOKEN.fullmatch(token)
+    return f"{m.group(1)}{int(m.group(2), 16):x}" if m else token
+
+
+def case_digests(text: str) -> list[tuple[str, str, str, int]]:
+    """[(digest, function, label, line of its `case`)] of every `case ... end` block of a case file's text: SHA-1 of
+    its lines normalized as above (comments, blank lines and the label dropped, tokens lower-case and joined by one
+    space, hexadecimal numbers canonical), lines joined by LF. The files themselves are never rewritten."""
+    import hashlib
+    out: list[tuple[str, str, str, int]] = []
+    lines: list[str] | None = None
+    function = label = ""
+    first = 0
+    for n, raw in enumerate(text.splitlines(), 1):
+        tokens = raw.split("#", 1)[0].lower().split()
+        if not tokens:
+            continue
+        if tokens[0] == "case":
+            function = raw.split("#", 1)[0].split()[1] if len(tokens) > 1 else ""
+            label = raw.split("#", 1)[0].split()[2] if len(tokens) > 2 else ""
+            lines, first = ["case " + " ".join(tokens[1:2])], n
+            continue
+        if lines is None:
+            continue
+        lines.append(" ".join(_canonical_token(t) for t in tokens))
+        if tokens[0] == "end":
+            out.append((hashlib.sha1("\n".join(lines).encode()).hexdigest(), function, label, first))
+            lines = None
+    return out
+
+
+def generated_manifest() -> Path:
+    """The one manifest of generated cases, shared by every worktree: build/ of the main checkout (ignored by Git)."""
+    return main_checkout() / "build" / GENERATED_DIGESTS
+
+
+def read_generated_digests(manifest: Path) -> dict[str, str]:
+    """{digest: "<function> <label> (<file>)"} of the manifest; {} when it does not exist."""
+    out: dict[str, str] = {}
+    if manifest.is_file():
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            cells = line.split("\t")
+            if line and not line.startswith("#") and len(cells) >= 4:
+                out.setdefault(cells[0], f"{cells[1]} {cells[2]} ({cells[3]})")
+    return out
+
+
+@contextlib.contextmanager
+def _manifest_lock(manifest: Path):
+    """Exclusive lock on <manifest>.lock (a side file: readers never wait) for the read-then-append of a writer."""
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    with open(manifest.with_name(manifest.name + ".lock"), "a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)  # retries for about 10 s, then OSError
+                    break
+                except OSError:  # another writer holds it (the system releases it when that process ends)
+                    continue
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def record_generated_cases(paths: list[Path], manifest: Path | None = None) -> int:
+    """Adds the digest of every case of `paths` (generated case files) to the manifest (default generated_manifest()),
+    append only, each digest once, under a lock so that concurrent writers neither lose nor repeat a line. Returns the
+    number of digests added."""
+    manifest = manifest or generated_manifest()
+    with _manifest_lock(manifest):
+        known = read_generated_digests(manifest)
+        rows = []
+        for path in paths:
+            for digest, function, label, _ in case_digests(Path(path).read_text(encoding="utf-8", errors="replace")):
+                if digest not in known:
+                    known[digest] = ""
+                    rows.append(f"{digest}\t{function}\t{label}\t{Path(path).name}\n")
+        if rows:
+            new = not manifest.exists() or manifest.stat().st_size == 0
+            with manifest.open("a", encoding="utf-8", newline="\n") as f:
+                f.write(("# digest\tfunction\tlabel\tfile (tools/decomp_oracle.py record_generated_cases)\n"
+                         if new else "") + "".join(rows))
+    return len(rows)
 
 
 def synthetic_content_hash(game_cfg: dict) -> str:
