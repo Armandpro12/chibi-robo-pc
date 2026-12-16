@@ -522,6 +522,9 @@ third batch (`lobj.c`).
   hypotheses in `games/chibi-robo/symbols/supplement.tsv`, outside the maps.
 - A function counts as decompiled only once it is `verified`; one that already replaces its recompiled version but is
   not verified yet (`unverified`) is shown in a separate column.
+- **Oracle triage** (`tools/decomp_triage.py`, local, read-only): groups the oracle's stored differences of a label
+  into classes (function, sort of difference, location with its field name, shape) without concluding on a cause;
+  on the stored negative witnesses and the anomalies of batch 6 it finds the classes written by hand, in US and PAL.
 - **Class and exception-table scanners** (`tools/rtti_scan.py`, `tools/extab_scan.py`,
   [#42](https://github.com/Armandpro12/chibi-robo-pc/issues/42) points 3 and 4; see [Technical
   notes](guide/technical.md#optional-class-and-exception-table-scanners)): in both US and PAL, 241 vtables (203 in the
