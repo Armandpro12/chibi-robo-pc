@@ -270,55 +270,170 @@ def cmd_run(args) -> int:
             raise SystemExit(f"{out} already holds results: one label per run (results of several builds or runs "
                              f"would be added up); choose another --label")
         exes[version] = exe
-    code = 0
-    for version in versions:
-        exe = exes[version]
-        out = oracle_dir(bench, game, args.label, version)
-        synth = synthetic_dir(game_cfg)
-        if args.grid:
-            synth = Path(args.grid).resolve() / version
-            if not any(synth.glob("grid_*.txt")):
-                raise SystemExit(f"--grid: no generated case in {synth} (tools/decomp_oracle.py cases --grid)")
-        out.mkdir(parents=True, exist_ok=True)
-        own = {"GCRT_DECOMP_ORACLE_OUT": str(out)}
-        if not args.no_synthetic and synth.is_dir():
-            own["GCRT_DECOMP_ORACLE_SYNTHETIC"] = str(synth)
-        cmd = [sys.executable, str(bench / "tools" / "ab.py"), "--game", game, "--versions", version, "check",
-               "--exe", str(exe), "--scenarios", scenarios, "--label", args.label]
-        for key, value in own.items():
-            cmd += ["--env", f"{key}={value}"]
-        if "GCRT_DECOMP_ORACLE_SYNTHETIC" in own:
-            # The references ran no synthetic case: compared on purpose (images, audio, saves), the gap is reported.
-            cmd += ["--compare-arg=--allow-case-set-mismatch"]
-        for item in args.env:
-            cmd += ["--env", item]
-        print("+", " ".join(cmd), flush=True)
-        rc = subprocess.run(cmd, cwd=bench).returncode
-        print(f"== {version}: tools/ab.py check returned {rc} (bench verdict of the oracle executable)")
-        play = run_play(args, game, game_cfg, bench, version, exe, out, own) if args.play else {}
-        if any(play.values()):
-            rc = rc or max(play.values())
-        info = {"version": version, "exe": str(exe), "exe_sha1": sha1_file(exe), "scenarios": scenarios,
-                "bench_returncode": rc, "sources": df.oracle_sources_hash(game_cfg),
-                "dolrecomp": df.dolrecomp_state(),
-                "synthetic": None if args.no_synthetic or not synth.is_dir() else synthetic_hash(game_cfg, synth),
-                "grid": bool(args.grid),
-                # GCRT_* variables passed to tools/ab.py (inherited, then this tool's, then --env: ab.py merges them
-                # in this order over its own environment); tools/run.py adds its own (GCRT_USER_DIR, ...) below.
-                "gcrt_env": {k: v for k, v in {**env_inherited, **own, **env_cli}.items()
-                             if k.upper().startswith("GCRT_")},
-                "env_restricted": env_restricted, "allow_env": bool(args.allow_env),
-                # --play: progression scenarios run after the bench, {name: exit code of tools/run.py} (in rc).
-                "play": play}
-        (out / f"run-{version}.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
-        code = code or rc
+    if args.jobs <= 1:
+        code = 0
+        for version in versions:
+            rc = run_version(args, game, game_cfg, bench, version, exes[version], scenarios, env_inherited, env_cli,
+                             env_restricted)
+            code = code or rc
+    else:
+        code = run_parallel(args, game, game_cfg, bench, versions, exes, scenarios, env_inherited, env_cli,
+                            env_restricted)
     print(f"== Oracle files: {oracle_dir(bench, game, args.label, '<ID>')}; next: "
           f"py -3 tools/decomp_oracle.py report --label {args.label}")
     return code
 
 
+def run_version(args, game: str, game_cfg: dict, bench: Path, version: str, exe: Path, scenarios: str,
+                env_inherited: dict[str, str], env_cli: dict[str, str], env_restricted: list[str], jobs: int = 1,
+                log=None) -> int:
+    """`run` on one version: tools/ab.py check of the oracle executable (with --jobs `jobs` if > 1), --play, then
+    run-<ID>.json; returns the bench verdict. `log`: open text file for the output of tools/ab.py and tools/run.py
+    (run --jobs > 1, versions at the same time); None: the console."""
+    out = oracle_dir(bench, game, args.label, version)
+    synth = synthetic_dir(game_cfg)
+    if args.grid:
+        synth = Path(args.grid).resolve() / version
+        if not any(synth.glob("grid_*.txt")):
+            raise SystemExit(f"--grid: no generated case in {synth} (tools/decomp_oracle.py cases --grid)")
+    out.mkdir(parents=True, exist_ok=True)
+    own = {"GCRT_DECOMP_ORACLE_OUT": str(out)}
+    if not args.no_synthetic and synth.is_dir():
+        own["GCRT_DECOMP_ORACLE_SYNTHETIC"] = str(synth)
+    cmd = [sys.executable, str(bench / "tools" / "ab.py"), "--game", game, "--versions", version, "check",
+           "--exe", str(exe), "--scenarios", scenarios, "--label", args.label]
+    for key, value in own.items():
+        cmd += ["--env", f"{key}={value}"]
+    if "GCRT_DECOMP_ORACLE_SYNTHETIC" in own:
+        # The references ran no synthetic case: compared on purpose (images, audio, saves), the gap is reported.
+        cmd += ["--compare-arg=--allow-case-set-mismatch"]
+    for item in args.env:
+        cmd += ["--env", item]
+    if jobs > 1:
+        cmd += ["--jobs", str(jobs)]
+    if log is None:
+        print("+", " ".join(cmd), flush=True)
+        rc = subprocess.run(cmd, cwd=bench).returncode
+        print(f"== {version}: tools/ab.py check returned {rc} (bench verdict of the oracle executable)")
+    else:
+        print("+", " ".join(cmd), file=log, flush=True)
+        console(f"== {version}: tools/ab.py check started, output in {log.name}")
+        rc = call_logged(cmd, log, cwd=bench)
+        console(f"== {version}: tools/ab.py check returned {rc} (bench verdict of the oracle executable)")
+    play = run_play(args, game, game_cfg, bench, version, exe, out, own, log) if args.play else {}
+    if any(play.values()):
+        rc = rc or max(play.values())
+    info = {"version": version, "exe": str(exe), "exe_sha1": sha1_file(exe), "scenarios": scenarios,
+            "bench_returncode": rc, "sources": df.oracle_sources_hash(game_cfg),
+            "dolrecomp": df.dolrecomp_state(),
+            "synthetic": None if args.no_synthetic or not synth.is_dir() else synthetic_hash(game_cfg, synth),
+            "grid": bool(args.grid),
+            # GCRT_* variables passed to tools/ab.py (inherited, then this tool's, then --env: ab.py merges them
+            # in this order over its own environment); tools/run.py adds its own (GCRT_USER_DIR, ...) below.
+            "gcrt_env": {k: v for k, v in {**env_inherited, **own, **env_cli}.items()
+                         if k.upper().startswith("GCRT_")},
+            "env_restricted": env_restricted, "allow_env": bool(args.allow_env),
+            # --play: progression scenarios run after the bench, {name: exit code of tools/run.py} (in rc).
+            "play": play}
+    (out / f"run-{version}.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+    return rc
+
+
+def split_jobs(total: int, versions: list[str]) -> list[int]:
+    """run --jobs N over the versions: one slot per version running at the same time (at most N), the N launches
+    shared between them (the first ones get the remainder), so that at most N launches run together.
+    shortcut: a static split, no slot moves from a version that finished to one still running; enough for 2
+    versions x 3 independent scenarios, to revisit if a version gets many more scenarios than the other."""
+    slots = max(1, min(len(versions), total))
+    return [total // slots + (1 if i < total % slots else 0) for i in range(slots)]
+
+
+def run_parallel(args, game: str, game_cfg: dict, bench: Path, versions: list[str], exes: dict[str, Path],
+                 scenarios: str, env_inherited: dict[str, str], env_cli: dict[str, str],
+                 env_restricted: list[str]) -> int:
+    """run --jobs N > 1: the versions at the same time, each through tools/ab.py check --jobs k (split_jobs); the
+    output of each version goes to <oracle folder of the version>/ab-check-<ID>.log. Exit code: the first non-zero
+    verdict in the order of the versions, as in the sequential run. An interruption stops the benches by PID."""
+    import queue
+    import threading
+    shares = split_jobs(args.jobs, versions)
+    todo: queue.Queue = queue.Queue()
+    for version in versions:
+        todo.put(version)
+    codes: dict[str, int] = {}
+    errors: list[BaseException] = []
+    errors_lock = threading.Lock()
+
+    def slot(jobs: int) -> None:
+        while True:
+            try:
+                version = todo.get_nowait()
+            except queue.Empty:
+                return
+            log_path = oracle_dir(bench, game, args.label, version) / f"ab-check-{version}.log"
+            try:
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                with log_path.open("w", encoding="utf-8", errors="replace") as log:
+                    rc = run_version(args, game, game_cfg, bench, version, exes[version], scenarios, env_inherited,
+                                     env_cli, env_restricted, jobs, log)
+            except BaseException as exc:  # noqa: BLE001 - re-raised once the other versions have finished
+                with errors_lock:
+                    errors.append(exc)
+                rc = 1
+            codes[version] = rc
+
+    threads = [threading.Thread(target=slot, args=(jobs,), daemon=True) for jobs in shares]
+    for th in threads:
+        th.start()
+    try:
+        for th in threads:
+            while th.is_alive():
+                th.join(0.5)
+    except KeyboardInterrupt:
+        stop_children()
+        raise
+    if errors:
+        raise errors[0]
+    code = 0
+    for version in versions:
+        code = code or codes[version]
+    return code
+
+
+# Child processes started with a log (run --jobs > 1) and still running: stopped by PID, with their tree (tools/run.py
+# and the game), if the run is interrupted.
+_LIVE: set = set()
+
+
+def console(text: str) -> None:
+    """One line on the console in a single write, so that the lines of simultaneous versions never mix."""
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+
+
+def call_logged(cmd: list[str], log, **kw) -> int:
+    proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, **kw)
+    _LIVE.add(proc)
+    try:
+        return proc.wait()
+    finally:
+        _LIVE.discard(proc)
+
+
+def stop_children() -> None:
+    """Stops the child processes still running (call_logged), by PID with their tree (taskkill /T on Windows)."""
+    import os
+    for proc in list(_LIVE):
+        if proc.poll() is None:
+            console(f"== stopping PID {proc.pid}")
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            else:
+                proc.kill()
+
+
 def run_play(args, game: str, game_cfg: dict, bench: Path, version: str, exe: Path, out: Path,
-             own: dict[str, str]) -> dict[str, int]:
+             own: dict[str, str], log=None) -> dict[str, int]:
     """--play: progression scenarios games/<game>/scenarios/play/<ID>/<name>.scn, in the order given, through
     tools/run.py of the bench checkout (isolated user folder, no sound), writing their oracle files into the same
     folder as the bench's. A scenario with an `after <name>` line starts from the user folder of that scenario's run,
@@ -351,9 +466,15 @@ def run_play(args, game: str, game_cfg: dict, bench: Path, version: str, exe: Pa
                 raise SystemExit(f"--play {name}: needs the user folder of {after!r} ('after' line): list {after} "
                                  f"before it")
             cmd += ["--user-seed", str(done[after] / "user")]
-        print("+", " ".join(cmd), flush=True)
-        codes[name] = subprocess.run(cmd, cwd=bench, env=env).returncode
-        print(f"== {version}: play {name}: tools/run.py returned {codes[name]}")
+        print("+", " ".join(cmd), file=log, flush=True)
+        if log is None:
+            codes[name] = subprocess.run(cmd, cwd=bench, env=env).returncode
+        else:
+            codes[name] = call_logged(cmd, log, cwd=bench, env=env)
+        if log is None:
+            print(f"== {version}: play {name}: tools/run.py returned {codes[name]}")
+        else:
+            console(f"== {version}: play {name}: tools/run.py returned {codes[name]}")
         done[name] = run_out
     return codes
 
@@ -1729,6 +1850,10 @@ def main() -> int:
                    help="do not run the synthetic cases (the report then refuses the promotion)")
     r.add_argument("--grid", metavar="DIR", help="run the generated cases of DIR/<ID> (cases --grid) instead of the "
                                                  "hand-written ones: results for report --grid-label, never promoted")
+    r.add_argument("--jobs", type=int, default=1,
+                   help="at most N game launches at a time (default 1: versions and scenarios one after the other); "
+                        "> 1: the versions at the same time, a chained scenario after its preparation, the output of "
+                        "each version in <oracle folder>/ab-check-<ID>.log, each launch's in its <scenario>.log")
     k = sub.add_parser("report", help="per-function report and proposed status (--promote writes it)")
     k.add_argument("--label", required=True, help="one or more labels, comma-separated (results are added up)")
     k.add_argument("--closure", action="store_true",

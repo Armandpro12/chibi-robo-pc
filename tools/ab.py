@@ -17,9 +17,11 @@ Usage:
   py -3 tools/ab.py compact <folder>                losslessly recompresses the raw captures of a folder of runs
   py -3 tools/ab.py check [--tag tester | --exe PATH] [--scenarios a,b] [--label NAME]
                           [--hw-zero all|DI,SI,...] [--hw-except ...] [--ignore-watch ADDRESS,...] [--profile exact|realtime]
-                          [--ref-dir FOLDER] [--seed-from cand|ref]
+                          [--ref-dir FOLDER] [--seed-from cand|ref] [--jobs N]
                                                     runs the candidate on the scenarios and compares it with the reference
                                                     (reports in tests/<game>/<ID>/ab/<label>/), exit code 1 on a regression.
+                                                    --jobs N: at most N scenarios at a time, a chained one after its
+                                                    preparation, each logged into <label folder>/<scenario>.log
 References are native only: runs of an executable of this project (static boot, cycle clock, fixed RTC), so the
 reference and the candidate start the game at the same instant. The emulated reference of milestone 10 (the last
 build that still emulated the hardware, kept outside this repository's public history) is no longer rebuilt: its game
@@ -49,6 +51,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 for _stream in (sys.stdout, sys.stderr):
@@ -116,19 +119,54 @@ def expand(path: str | None, version: str, multi: bool, what: str) -> str | None
 
 
 def run_py(game: str, version: str, scenario_file: Path, exe: Path, out: Path, extra: list[str],
-           env_extra: dict[str, str] | None = None) -> int:
+           env_extra: dict[str, str] | None = None, log=None) -> int:
+    """`log`: open text file that receives the command line and the output of tools/run.py (check --jobs > 1, so
+    that simultaneous launches do not mix their output); None: the console, as before."""
     cmd = [sys.executable, str(TOOLS / "run.py"), game, "--version", version, "--scenario", str(scenario_file),
            "--exe", str(exe), "--out", str(out), *extra]
-    print("$", " ".join(f"{k}={v}" for k, v in (env_extra or {}).items()), " ".join(cmd))
-    return subprocess.run(cmd, env={**os.environ, **(env_extra or {})}).returncode
+    print("$", " ".join(f"{k}={v}" for k, v in (env_extra or {}).items()), " ".join(cmd), file=log, flush=log is not None)
+    if log is None:
+        return subprocess.run(cmd, env={**os.environ, **(env_extra or {})}).returncode
+    return run_logged(cmd, log, {**os.environ, **(env_extra or {})})
 
 
-def compare(ref_run: Path, cand_run: Path, out: Path, extra: list[str]) -> int:
+def compare(ref_run: Path, cand_run: Path, out: Path, extra: list[str], log=None) -> int:
     cmd = [sys.executable, str(TOOLS / "compare_ab.py"), str(ref_run), str(cand_run), "--out", str(out), "--json", *extra]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode not in (0, 1):
-        print(r.stdout[-2000:], r.stderr[-2000:])
+        print(r.stdout[-2000:], r.stderr[-2000:], file=log, flush=log is not None)
     return r.returncode
+
+
+# Child processes of check --jobs > 1 still running: stopped by PID (whole tree: tools/run.py and the game it
+# launched) if the bench is interrupted.
+_LIVE: set[subprocess.Popen] = set()
+_LIVE_LOCK = threading.Lock()
+
+
+def run_logged(cmd: list[str], log, env: dict[str, str]) -> int:
+    proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT)
+    with _LIVE_LOCK:
+        _LIVE.add(proc)
+    try:
+        return proc.wait()
+    finally:
+        with _LIVE_LOCK:
+            _LIVE.discard(proc)
+
+
+def stop_live() -> None:
+    """Stops the child processes still running, by PID with their tree (taskkill /T on Windows)."""
+    with _LIVE_LOCK:
+        procs = list(_LIVE)
+    for proc in procs:
+        if proc.poll() is not None:
+            continue
+        print(f"== stopping PID {proc.pid} ({' '.join(map(str, proc.args[:3]))} ...)", flush=True)
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        else:
+            proc.kill()
 
 
 # --------------------------------------------------------------------------------------------------
@@ -413,6 +451,124 @@ def pick_reference(game: str, version: str, name: str, ref_dir_arg: str | None) 
     return meta.get("kind") or d.name, d / name
 
 
+def check_scenario(args, ctx: dict, sf: Path, sc: scn.Scenario, cand_dirs: dict[str, Path], log=None) -> tuple:
+    """One scenario of `check`: (row of the summary or None if skipped, 1 if it fails the bench else 0). Fills
+    cand_dirs[sc.name] with its run folder once it ran. `log`: open text file for its messages and its launch
+    (--jobs > 1); None: the console."""
+    game, version, exe, base = ctx["game"], ctx["version"], ctx["exe"], ctx["base"]
+    env_extra, cmp_extra, ref_dir_arg, needed_as_seed = (ctx["env_extra"], ctx["cmp_extra"], ctx["ref_dir_arg"],
+                                                         ctx["needed_as_seed"])
+
+    def say(text: str) -> None:
+        print(text, file=log, flush=log is not None)
+
+    ref = pick_reference(game, version, sc.name, ref_dir_arg)
+    if ref is None and sc.name not in needed_as_seed:
+        say(f"== {sc.name}: no recorded reference, skipped")
+        return None, 0
+    label_kind, ref_run = ref if ref else ("-", None)
+    recorded: dict = {}
+    if ref_run is not None:
+        meta_file = ref_run.parent / "reference.json"
+        recorded = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+        old = recorded.get("scenarios", {}).get(sc.name, {}).get("sha1")
+        if old and old != sc.sha1:
+            say(f"WARNING: {sc.name}: scenario modified since the {label_kind} reference was recorded "
+                f"({old[:8]} -> {sc.sha1[:8]}): stale reference")
+    seed = None
+    if sc.after:
+        if args.seed_from == "ref":
+            seed = ref_run.parent / sc.after / "user" if ref_run is not None else None
+        else:
+            seed = cand_dirs[sc.after] / "user" if sc.after in cand_dirs else None
+        if seed is None or not seed.is_dir():
+            return (sc.name, label_kind, "LAUNCH FAILED", f'preparation "{sc.after}" missing ({seed})', ""), 1
+    out = base / sc.name
+    if out.exists():
+        shutil.rmtree(out)
+    rc = run_py(game, version, sf, exe, out, [*args.run_arg, *(["--user-seed", str(seed)] if seed else [])], env_extra,
+                log)
+    if rc != 0 and not (out / "run.json").exists():
+        return (sc.name, label_kind, "LAUNCH FAILED", "", ""), 1
+    cand_dirs[sc.name] = out
+    if ref_run is None:
+        return (sc.name, "-", "preparation", "run to serve as a starting point (no reference)", ""), 0
+    crc = compare(ref_run, out, out, cmp_extra, log)
+    if crc not in (0, 1) or not (out / "ab-report.json").exists():
+        # compare_ab.py refused the pair (e.g. different oracle synthetic cases, issue #72): no report.
+        return (sc.name, label_kind, "REFUSED", f"compare_ab.py exit code {crc}, no report (message above)", ""), 1
+    st = stats_of(out / "ab-report.json")
+    verdict = "REGRESSION" if crc else "ok"
+    saves_txt = ""
+    if st["saves"]:
+        saves_txt = ", saves " + ("identical" if all(s == "OK" for s in st["saves"]) else "/".join(sorted(set(st["saves"]))))
+    return (sc.name, label_kind, verdict,
+            f"min SSIM {st['min_ssim']}, identical {st['identical_checkpoints']}/{st['checkpoints']}, "
+            f"audio {'bit-exact' if st['audio_bit_exact'] else 'corr. ' + str(st['audio_env_corr_db'])}{saves_txt}",
+            "; ".join(st["failures"])), 1 if crc else 0
+
+
+def check_parallel(args, ctx: dict, plan: list[tuple[Path, scn.Scenario]], cand_dirs: dict[str, Path]) -> list[tuple]:
+    """check --jobs N > 1: the scenarios of `plan` with at most N launches at a time. A chained scenario ("after",
+    --seed-from cand) starts only once the scenario it starts from has finished; the others start in the order of the
+    plan as soon as a slot is free. Each one writes its messages and the output of its launch into
+    <label folder>/<scenario>.log (only a start and an end line on the console). Results come back in the order of
+    the plan, as the sequential bench gives them. A failed launch does not stop the others (as in the sequential
+    bench); an interruption stops the running ones by PID."""
+    import concurrent.futures as cf
+    waits = {sc.name: sc.after for _, sc in plan
+             if args.seed_from == "cand" and sc.after and sc.after in {s.name for _, s in plan}}
+    results: dict[str, tuple] = {}
+    lock = threading.Lock()
+
+    def one(sf: Path, sc: scn.Scenario) -> tuple:
+        log_path = ctx["base"] / f"{sc.name}.log"
+        with lock:
+            sys.stdout.write(f"== {ctx['version']}: start {sc.name} (log {log_path})\n")
+            sys.stdout.flush()
+        with log_path.open("w", encoding="utf-8", errors="replace") as log:
+            res = check_scenario(args, ctx, sf, sc, cand_dirs, log)
+        with lock:
+            verdict = res[0][2] if res[0] is not None else "skipped"
+            sys.stdout.write(f"== {ctx['version']}: end {sc.name}: {verdict}\n")
+            sys.stdout.flush()
+        return res
+
+    pending = list(plan)
+    running: dict[cf.Future, str] = {}
+    error: BaseException | None = None
+    with cf.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        try:
+            while pending or running:
+                if error is None:  # after an error, start nothing new and let the running ones finish
+                    for item in list(pending):
+                        if len(running) >= args.jobs:
+                            break
+                        name = item[1].name
+                        if name in waits and waits[name] not in results:
+                            continue
+                        pending.remove(item)
+                        running[pool.submit(one, *item)] = name
+                elif not running:
+                    break
+                if not running:  # nothing can start: a dependency that is not in the plan (cannot happen)
+                    raise SystemExit(f"check --jobs: cannot schedule {', '.join(s.name for _, s in pending)}")
+                done, _ = cf.wait(running, return_when=cf.FIRST_COMPLETED)
+                for fut in done:
+                    name = running.pop(fut)
+                    try:
+                        results[name] = fut.result()
+                    except BaseException as exc:  # noqa: BLE001 - re-raised once the others have finished
+                        error = error or exc
+                        results[name] = (None, 1)
+        except KeyboardInterrupt:
+            stop_live()
+            raise
+    if error is not None:
+        raise error
+    return [results[sc.name] for _, sc in plan if sc.name in results]
+
+
 def cmd_check(args) -> int:
     game, version = args.game, args.version
     ref_dir_arg = expand(args.ref_dir, version, args.multi, "--ref-dir")
@@ -446,58 +602,19 @@ def cmd_check(args) -> int:
     plan = plan_scenarios(game, version, args.scenarios, with_deps=(args.seed_from == "cand"))
     needed_as_seed = {s.after for _, s in plan if s.after} if args.seed_from == "cand" else set()
     cand_dirs: dict[str, Path] = {}
-    for sf, sc in plan:
-        ref = pick_reference(game, version, sc.name, ref_dir_arg)
-        if ref is None and sc.name not in needed_as_seed:
-            print(f"== {sc.name}: no recorded reference, skipped")
-            continue
-        label_kind, ref_run = ref if ref else ("-", None)
-        recorded: dict = {}
-        if ref_run is not None:
-            meta_file = ref_run.parent / "reference.json"
-            recorded = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
-            old = recorded.get("scenarios", {}).get(sc.name, {}).get("sha1")
-            if old and old != sc.sha1:
-                print(f"WARNING: {sc.name}: scenario modified since the {label_kind} reference was recorded "
-                      f"({old[:8]} -> {sc.sha1[:8]}): stale reference")
-        seed = None
-        if sc.after:
-            if args.seed_from == "ref":
-                seed = ref_run.parent / sc.after / "user" if ref_run is not None else None
-            else:
-                seed = cand_dirs[sc.after] / "user" if sc.after in cand_dirs else None
-            if seed is None or not seed.is_dir():
-                rows.append((sc.name, label_kind, "LAUNCH FAILED", f'preparation "{sc.after}" missing ({seed})', ""))
-                worst = 1
-                continue
-        out = base / sc.name
-        if out.exists():
-            shutil.rmtree(out)
-        rc = run_py(game, version, sf, exe, out, [*args.run_arg, *(["--user-seed", str(seed)] if seed else [])], env_extra)
-        if rc != 0 and not (out / "run.json").exists():
-            rows.append((sc.name, label_kind, "LAUNCH FAILED", "", ""))
-            worst = 1
-            continue
-        cand_dirs[sc.name] = out
-        if ref_run is None:
-            rows.append((sc.name, "-", "preparation", "run to serve as a starting point (no reference)", ""))
-            continue
-        crc = compare(ref_run, out, out, cmp_extra)
-        if crc not in (0, 1) or not (out / "ab-report.json").exists():
-            # compare_ab.py refused the pair (e.g. different oracle synthetic cases, issue #72): no report.
-            rows.append((sc.name, label_kind, "REFUSED", f"compare_ab.py exit code {crc}, no report (message above)", ""))
-            worst = 1
-            continue
-        st = stats_of(out / "ab-report.json")
-        verdict = "REGRESSION" if crc else "ok"
-        worst = max(worst, 1 if crc else 0)
-        saves_txt = ""
-        if st["saves"]:
-            saves_txt = ", saves " + ("identical" if all(s == "OK" for s in st["saves"]) else "/".join(sorted(set(st["saves"]))))
-        rows.append((sc.name, label_kind, verdict,
-                     f"min SSIM {st['min_ssim']}, identical {st['identical_checkpoints']}/{st['checkpoints']}, "
-                     f"audio {'bit-exact' if st['audio_bit_exact'] else 'corr. ' + str(st['audio_env_corr_db'])}{saves_txt}",
-                     "; ".join(st["failures"])))
+    ctx = {"game": game, "version": version, "exe": exe, "base": base, "env_extra": env_extra, "cmp_extra": cmp_extra,
+           "ref_dir_arg": ref_dir_arg, "needed_as_seed": needed_as_seed}
+    if args.jobs <= 1:
+        for sf, sc in plan:
+            row, bad = check_scenario(args, ctx, sf, sc, cand_dirs)
+            if row is not None:
+                rows.append(row)
+            worst = max(worst, bad)
+    else:
+        for row, bad in check_parallel(args, ctx, plan, cand_dirs):
+            if row is not None:
+                rows.append(row)
+            worst = max(worst, bad)
     lines = [f"# A/B: {label} ({version})", "", f"- candidate: `{exe}` (sha1 {sha1(exe)[:12]})",
              f"- references: `{refs}`",
              "", "| scenario | reference | verdict | summary | failures |", "|---|---|---|---|---|"]
@@ -649,6 +766,9 @@ def main() -> int:
                    help="environment variable of the candidate (e.g. GCRT_TRACE=dvd), repeatable")
     c.add_argument("--run-arg", action="append", default=[], help="option passed to tools/run.py (repeatable)")
     c.add_argument("--compare-arg", action="append", default=[], help="option passed to tools/compare_ab.py (repeatable)")
+    c.add_argument("--jobs", type=int, default=1,
+                   help="at most N scenarios at a time (default 1: one after the other); a chained scenario waits for "
+                        "the one it starts from; each launch logs into <label folder>/<scenario>.log")
     args = p.parse_args()
     args.game = args.game or default_game()
     if not (tc.ROOT / "games" / args.game / "game.toml").exists():

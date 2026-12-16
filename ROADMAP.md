@@ -199,6 +199,8 @@ third batch (`lobj.c`).
   edge or path coverage), not a proof on states that were never compared. Results from a run that did not finish,
   from a failing bench run, from other sources than the current ones, or from an oracle whose settings are not the
   defaults are refused, as are accidental copies of a run (forged evidence is out of scope: results are not signed).
+  `tools/decomp_oracle.py run --jobs N` (and `tools/ab.py check --jobs N`) runs the versions and scenarios at the same
+  time, with the same results and one log per launch; the default `--jobs 1` is unchanged.
 - **Mutants** (`tools/decomp_oracle.py mutate`, `tools/decomp_mutants.py`; experimental, blocks nothing, never in
   a build): small deliberate errors in the decompiled sources (a branch, a bound, a constant, a store, a type, a
   store moved above a load) are replayed offline on the captured cases, under `build/`, to measure whether the
