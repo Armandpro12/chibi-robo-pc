@@ -25,6 +25,8 @@ Subcommands:
                                  --check-recorded compares the rows of matching.tsv with this measure instead (exit 1
                                  and a STALE line per row recorded otherwise).
                                  --record writes the result rows of this version into games/<game>/decomp/matching.tsv
+                                 in place, each unit with its own flag groups (new functions at the end; a record whose
+                                 measure did not change leaves the file byte for byte identical).
   unit     <game> --unit NAME [--compare] [--source FILE --flags G --compiler C --include DIR]
                                  derive the unit's [[unit]] entry from the objects alone (lot mechanics, task 5):
                                  functions placed on the reference version's function list by their bodies
@@ -615,7 +617,7 @@ def cmd_diff(cfg: dict, args) -> int:
         data_rows += check_data(cfg, u, vid, ours, data_status)
         measured += [(n, vid, f"{a:08X}", st, compiler, flags) for n, a, _, _, st in rows[first:]]
         if args.record:
-            record(cfg, vid, compiler, flags, rows)
+            record(cfg, vid, compiler, flags, rows[first:])
     width = max(len(r[0]) for r in rows)
     lines = [f"{'function':<{width}}  address   ref   ours  result"]
     lines += [f"{n:<{width}}  {a:08X}  {rs:>4X}  {os_:>4X}  {s}" for n, a, rs, os_, s in rows]
@@ -669,24 +671,27 @@ def check_recorded(cfg: dict, vid: str, measured: list, whole: bool) -> int:
 
 
 def record(cfg: dict, vid: str, compiler: str, flags: str, rows: list) -> None:
-    """Rewrites this version's rows of the compared functions in decomp/matching.tsv (the rows of other versions and
-    of other units kept), with LF line ends."""
+    """Writes this version's rows of one unit's functions (`rows`, measured with this unit's compiler and flag groups)
+    into decomp/matching.tsv, in place: a recorded row is rewritten where it stands, a function with no row yet is
+    added at the end, every other line (header, other versions, other units) is kept byte for byte. A record whose
+    measure did not change leaves the file identical. LF line ends."""
     path = ROOT / "games" / cfg["_game"] / "decomp" / "matching.tsv"
     header = ["# Byte-matching status of decompiled functions with the original compiler (tools/mwcc_match.py diff",
               "# --record), local check only: never a merge condition (the oracle is). Read by tools/decomp_progress.py.",
               "# Columns: symbol, version, address, status (matched or the % of equal words), compiler, flag groups.",
               "symbol\tversion\taddress\tstatus\tcompiler\tflags"]
-    kept, names = [], {n for n, *_ in rows}
-    if path.is_file():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line and not line.startswith("#") and not line.startswith("symbol\t"):
-                cols = line.split("\t")
-                if cols[1] != vid or cols[0] not in names:
-                    kept.append(line)
-    new = [f"{n}\t{vid}\t{a:08X}\t{s}\t{compiler}\t{flags}" for n, a, _, _, s in rows]
-    body = sorted(kept + new, key=lambda l: (l.split("\t")[2], l.split("\t")[1]))
-    path.write_bytes(("\n".join(header + body) + "\n").encode("utf-8"))
-    print(f"recorded {len(new)} rows of {vid} in {path.relative_to(ROOT)}")
+    new = {n: f"{n}\t{vid}\t{a:08X}\t{s}\t{compiler}\t{flags}" for n, a, _, _, s in rows}
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else list(header)
+    done = set()
+    for i, line in enumerate(lines):
+        if line and not line.startswith("#") and not line.startswith("symbol\t"):
+            cols = line.split("\t")
+            if len(cols) > 1 and cols[1] == vid and cols[0] in new and cols[0] not in done:
+                lines[i] = new[cols[0]]
+                done.add(cols[0])
+    lines += [new[n] for n, *_ in rows if n not in done]
+    path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    print(f"recorded {len(new)} rows of {vid} in {path.relative_to(ROOT)} ({len(new) - len(done)} new)")
 
 
 # --- lot mechanics: unit entry, pragma probes, paired relocations ---------------------------------------------------
