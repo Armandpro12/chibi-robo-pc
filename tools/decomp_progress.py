@@ -6,6 +6,7 @@ Usage:
                                         [--routes] [--closure] [--function NAME|ADDRESS[,...]] [--top N]
                                         [--cov ID:NAME:PATH ...] [--cov-hooks ID:PATH ...]
                                         [--parity] [--proof [--require-fresh]] [--proof-file PATH]
+                                        [--roadmap] [--check-roadmap [PATH]]
 
   --list              also print every function left to decompile, and every automatic name found in the
                       decompiled code (file:line)
@@ -42,6 +43,11 @@ Usage:
                       block the close of a batch or a release (notes/decisions.md, 2026-11-02). Always computed on every
                       version of game.toml, like --require-complete
   --proof-file        digest file to read instead
+  --roadmap           print the numbers ROADMAP.md quotes (verified functions and bytes, percentages as this tool
+                      prints them, i.e. rounded down; DOL share; strict twins; matching matched/checked and
+                      matched/matchable, per unit of matching.toml), in its words, ready to paste. Every version is
+                      read: a number that differs between versions is a problem (exit 1)
+  --check-roadmap     exit 1 if a number of ROADMAP.md (or PATH) differs from --roadmap's; each phrase found is listed
 
 Exit codes: 0 report printed; 1 --require-complete, --require-readable or --require-fresh not met; 2 usage or configuration error, or an input of --routes
 or --closure missing (an absent input is never read as "nothing was reached").
@@ -1558,6 +1564,137 @@ def selected_functions(work: list[Fn], names: list[str]) -> list[Fn]:
     return out
 
 
+# --- ROADMAP figures (--roadmap, --check-roadmap) -------------------------------------------------------------------
+
+def unit_matching(cfg: dict, versions: list[str]) -> list[tuple[str, dict[str, tuple[int, int]]]]:
+    """[(unit file name, {version: (matched, checked rows)})] in the order of the units of games/<game>/matching.toml:
+    the rows of decomp/matching.tsv whose address is one of the unit's functions in that version."""
+    import tomllib
+    toml_path = cfg["game"]["_dir"] / "matching.toml"
+    tsv = cfg["table"].parent / "matching.tsv"
+    if not toml_path.is_file() or not tsv.is_file():
+        return []
+    mt = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+    order = list(mt.get("versions", {}))  # column order of the address pairs
+    status: dict[tuple[str, int], str] = {}
+    for line in tsv.read_text(encoding="utf-8").splitlines():
+        cols = line.split("\t")
+        if len(cols) >= 4 and not line.startswith(("#", "symbol\t")):
+            status[(cols[1], int(cols[2], 16))] = cols[3]
+    out = []
+    for unit in mt.get("unit", []):
+        per = {}
+        for v in versions:
+            if v not in order:
+                continue
+            k = order.index(v)
+            states = [status.get((v, pair[k])) for pair in unit.get("functions", {}).values()]
+            per[v] = (sum(1 for s in states if s == "matched"), sum(1 for s in states if s is not None))
+        out.append((Path(unit["name"]).name, per))
+    return out
+
+
+def same_in_all(values: dict[str, object]):
+    """The value if every version has the same one, else None."""
+    vals = list(values.values())
+    return vals[0] if vals and all(v == vals[0] for v in vals) else None
+
+
+def roadmap_figures(out: dict, cfg: dict, versions: list[str]) -> tuple[list[str], dict, list[str]]:
+    """The numbers ROADMAP.md quotes, in its words: (phrases to paste, {key: number text}, problems). A number that
+    differs between the versions is a problem (the ROADMAP says "on both US and PAL"): printed per version instead."""
+    problems: list[str] = []
+    num: dict[str, str] = {}
+
+    def pick(key: str, per: dict[str, object], fmt) -> None:
+        v = same_in_all(per)
+        if v is None:
+            problems.append(f"{key} differs between versions: " + ", ".join(f"{k} {fmt(x)}" for k, x in per.items()))
+            num[key] = " / ".join(f"{fmt(x)} ({k})" for k, x in per.items())
+        else:
+            num[key] = fmt(v)
+
+    tot = {v: out["versions"][v]["total"] for v in versions}
+    dol = {v: out["versions"][v]["modules"].get("dol", {}) for v in versions}
+    fmt_n = lambda x: f"{x:,}"            # noqa: E731
+    fmt_p = lambda x: f"{x:.2f}"          # noqa: E731  (the tool's percent: rounded down, pct())
+    pick("verified", {v: t["functions_done"] for v, t in tot.items()}, fmt_n)
+    pick("verified_bytes", {v: t["bytes_done"] for v, t in tot.items()}, fmt_n)
+    pick("functions", {v: t["functions"] for v, t in tot.items()}, fmt_n)
+    pick("percent_functions", {v: t["percent_functions"] for v, t in tot.items()}, fmt_p)
+    pick("percent_bytes", {v: t["percent_bytes"] for v, t in tot.items()}, fmt_p)
+    pick("dol_verified", {v: d.get("functions_done", 0) for v, d in dol.items()}, fmt_n)
+    pick("dol_functions", {v: d.get("functions", 0) for v, d in dol.items()}, fmt_n)
+    pick("dol_percent", {v: d.get("percent_functions") or 0.0 for v, d in dol.items()}, fmt_p)
+    tw = out.get("twins", {}).get("versions", {})
+    if tw:
+        pick("strict_twins", {v: tw[v]["total"].get("N1c", 0) for v in versions if v in tw}, fmt_n)
+    oc = out.get("original_compiler", {}).get("versions", {})
+    if oc:
+        pick("matched", {v: oc[v]["matched"] for v in versions if v in oc}, fmt_n)
+        pick("checked", {v: oc[v]["rows"] for v in versions if v in oc}, fmt_n)
+        pick("matchable", {v: oc[v]["matchable"] for v in versions if v in oc}, fmt_n)
+    units = []
+    for name, per in unit_matching(cfg, versions):
+        v = same_in_all(per)
+        if v is None:
+            problems.append(f"{name} matching differs between versions: {per}")
+            continue
+        if v[1]:
+            num[f"unit {name}"] = f"{v[0]} of {v[1]}"
+            units.append(f"`{name}` {v[0]} of {v[1]}")
+    phrases = [
+        f"Progress: {num['verified']} functions decompiled and verified by the oracle, on both US and PAL "
+        f"(\"verified\" as defined below), {num['verified_bytes']} bytes of code ({num['percent_functions']} % of the "
+        f"{num['functions']} functions).",
+        f"{num['verified']} verified ({num['percent_functions']} %; {num['verified_bytes']} bytes, "
+        f"{num['percent_bytes']} %; DOL {num['dol_verified']} of {num['dol_functions']}, {num['dol_percent']} %, as "
+        f"the tool prints them), on both US and PAL"
+        + (f", of which {num['strict_twins']} are strict twins of another function" if "strict_twins" in num else ""),
+    ]
+    if "matched" in num:
+        phrases += [f"{num['matched']} of {num['checked']} give the original machine code in US and PAL",
+                    f"{num['matched']} of {num['matchable']} matchable functions match the original compiler's output "
+                    f"in US and in PAL ({', '.join(units)})"]
+    return phrases, num, problems
+
+
+# Phrases of ROADMAP.md read by --check-roadmap: (name, pattern, keys of the groups). Whitespace may span lines.
+ROADMAP_PATTERNS = [
+    ("progress line", r"Progress:\s+([\d,]+)\s+functions\s+decompiled\s+and\s+verified[^)]*\)\s*,\s+([\d,]+)\s+bytes"
+                      r"\s+of\s+code\s+\(([\d.]+)\s+%\s+of\s+the\s+([\d,]+)\s+functions\)",
+     ("verified", "verified_bytes", "percent_functions", "functions")),
+    ("verified detail", r"([\d,]+)\s+verified\s+\(([\d.]+)\s+%;\s+([\d,]+)\s+bytes,\s+([\d.]+)\s+%;\s+DOL\s+([\d,]+)\s+"
+                        r"of\s+([\d,]+),\s+([\d.]+)\s+%",
+     ("verified", "percent_functions", "verified_bytes", "percent_bytes", "dol_verified", "dol_functions",
+      "dol_percent")),
+    ("strict twins", r"of\s+which\s+([\d,]+)\s+are\s+strict\s+twins", ("strict_twins",)),
+    ("matchable", r"([\d,]+)\s+of\s+([\d,]+)\s+matchable\s+functions\s+match", ("matched", "matchable")),
+    ("checked", r"([\d,]+)\s+of\s+([\d,]+)\s+give\s+the\s+original\s+machine\s+code", ("matched", "checked")),
+]
+
+
+def check_roadmap(text: str, num: dict) -> tuple[list[str], list[str]]:
+    """(ok lines, stale lines) for every phrase of ROADMAP_PATTERNS and every "`unit.c` N of M" found in `text`."""
+    good, stale = [], []
+    for name, pattern, keys in ROADMAP_PATTERNS:
+        for m in re.finditer(pattern, text):
+            line = text.count("\n", 0, m.start()) + 1
+            diffs = [f"{k} {m.group(i + 1)} -> {num[k]}" for i, k in enumerate(keys)
+                     if k in num and m.group(i + 1) != num[k]]
+            (stale if diffs else good).append(f"ROADMAP.md:{line}: {name}: " + ("; ".join(diffs) if diffs else
+                                                                                  " ".join(m.group(0).split())))
+    for m in re.finditer(r"`([\w.+-]+\.(?:c|cpp))`\s+(\d+)\s+of\s+(\d+)", text):
+        key = f"unit {m.group(1)}"
+        if key not in num:
+            continue
+        line = text.count("\n", 0, m.start()) + 1
+        got = f"{m.group(2)} of {m.group(3)}"
+        (good if got == num[key] else stale).append(
+            f"ROADMAP.md:{line}: {m.group(1)}: " + (got if got == num[key] else f"{got} -> {num[key]}"))
+    return good, stale
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("game")
@@ -1583,6 +1720,12 @@ def main() -> int:
     ap.add_argument("--proof", action="store_true", help="verified rows: fresh, stale or unknown proof")
     ap.add_argument("--require-fresh", action="store_true", help="with --proof: exit 1 on a stale-unit row")
     ap.add_argument("--proof-file", type=Path, help="local digest file to read instead of [decomp] proof_digests")
+    ap.add_argument("--roadmap", action="store_true",
+                    help="print the numbers ROADMAP.md quotes, in its words (verified, percentages, matching), ready "
+                         "to paste")
+    ap.add_argument("--check-roadmap", nargs="?", const="ROADMAP.md", metavar="PATH",
+                    help="exit 1 if a number quoted by ROADMAP.md (or PATH, relative to the checkout) differs from "
+                         "the current one; lists each phrase found")
     ns = ap.parse_args()
     if ns.require_fresh and not ns.proof:
         ap.error("--require-fresh goes with --proof")
@@ -1673,6 +1816,24 @@ def main() -> int:
         except SystemExit as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+    if ns.roadmap or ns.check_roadmap:
+        phrases, num, problems = roadmap_figures(out, cfg, all_ids)
+        for p in problems:
+            print(f"PROBLEM {p}")
+        if ns.roadmap:
+            print("\n".join(phrases))
+        if ns.check_roadmap:
+            path = Path(ns.check_roadmap)
+            path = path if path.is_absolute() else tc.ROOT / path
+            good, stale = check_roadmap(path.read_text(encoding="utf-8"), num)
+            for line in good:
+                print(f"ok    {line}")
+            for line in stale:
+                print(f"STALE {line}")
+            print(f"--check-roadmap: {len(good)} phrase(s) up to date, {len(stale)} stale")
+            if stale or problems or not good:
+                return 1
+        return 1 if problems else 0
     if ns.json:
         print(json.dumps(out, indent=1))
     elif ns.routes or ns.closure or ns.parity or ns.proof:
