@@ -6,7 +6,8 @@ original and then the decompiled version from the same state, compares them (run
 result registers, registers the EABI preserves, bytes written; FPSCR not compared) and keeps the original's results,
 so the game behaves as the recompiled one. It also records which basic blocks of the original ran (a hook at every
 block start, oracle builds only) and runs the hand-written synthetic cases of games/<game>/decomp/oracle_cases/ (no
-game data) from a scratch area. With GCRT_DECOMP_ORACLE_OUT it writes oracle-<ID>-<pid>-<time>.jsonl: a header (with
+game data) from a scratch area; a file there with a '# generated' line (tools/decomp_grid.py output) stops run, hash,
+labels and report. With GCRT_DECOMP_ORACLE_OUT it writes oracle-<ID>-<pid>-<time>.jsonl: a header (with
 the hash of the sources the executable was built from), distinct starting states ("case": entry registers, the bytes
 the decompiled version read, the original's registers, writes and blocks), differences ("mismatch"), one "summary"
 per function, and an "end" line at a normal exit. These files hold game memory: they stay local
@@ -202,9 +203,35 @@ def synthetic_hash(game_cfg: dict, folder: Path | None = None) -> str:
 
 def synthetic_files(game_cfg: dict, folder: Path | None = None) -> list[Path]:
     """The .txt files of the synthetic cases, sorted by name as a case-sensitive string (the order of the oracle
-    executable's std::sort, the same on Windows and POSIX)."""
-    folder = folder or synthetic_dir(game_cfg)
-    return sorted(folder.glob("*.txt"), key=lambda p: p.name) if folder.is_dir() else []
+    executable's std::sort, the same on Windows and POSIX). In the hand-written folder (decomp/oracle_cases), a file
+    marked as generated stops the tool (generated_case_line)."""
+    hand_written = synthetic_dir(game_cfg)
+    folder = folder or hand_written
+    files = sorted(folder.glob("*.txt"), key=lambda p: p.name) if folder.is_dir() else []
+    if folder.resolve() == hand_written.resolve():
+        refused = [f"{p.name} line {n}" for p in files if (n := generated_case_line(p))]
+        if refused:
+            raise SystemExit(f"{hand_written}: generated case files among the hand-written synthetic cases "
+                             f"({', '.join(refused)}: '{GENERATED_MARK}' line): a generated case must never count as "
+                             f"a hand-written one (block coverage); move it out (generated cases run with --grid)")
+    return files
+
+
+# First line of every case file tools/decomp_grid.py writes. The oracle executable reads any '#' line as a comment, so
+# this tool is the one that refuses such a file among the hand-written cases: every launch (`run`), hash (`hash`,
+# `labels`) and verdict (`report`, through the current synthetic hashes) lists them through synthetic_files.
+GENERATED_MARK = "# generated"
+
+
+def generated_case_line(path: Path) -> int:
+    """1-based number of the first line of `path` that is the generated mark (alone or followed by a space or ':',
+    any case, anywhere in the file, so that a generated block pasted into a hand-written file is caught too); 0 if
+    none."""
+    for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        text = line.strip().lower()
+        if text == GENERATED_MARK or text.startswith((GENERATED_MARK + " ", GENERATED_MARK + ":")):
+            return n
+    return 0
 
 
 def synthetic_content_hash(game_cfg: dict) -> str:
@@ -260,6 +287,7 @@ def cmd_run(args) -> int:
     bench = Path(args.bench_root).resolve() if args.bench_root else main_checkout()
     versions = versions_of(game_cfg, args.versions)
     scenarios = args.scenarios or default_scenarios(game_cfg)
+    synthetic_files(game_cfg)  # refuses a generated case among the hand-written ones before any launch
     exes = {}
     for version in versions:
         exe = Path(args.exe.replace("{version}", version)).resolve()
