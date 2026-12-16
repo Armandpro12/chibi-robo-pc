@@ -10,8 +10,10 @@ Checks, in this order (cheapest first):
   readable     tools/decomp_progress.py --require-readable: no automatic name, no readability alert
   globals      tools/decomp_globals.py check, each version: every row of the globals table placed, none refused
   matching     tools/mwcc_match.py diff --check-recorded, each version: decomp/matching.tsv equals a new measure with
-               the original compiler (local only). Skipped, and said so, when the game has no matching.toml, the
-               compiler folder is missing or a version has no reference objects (mwcc_match.py split)
+               the original compiler (local only); then tools/mwcc_match.py stripped, each version: the reconstructed
+               stripped functions (marks, absence from the original, the unit's data at their place). Skipped, and
+               said so, when the game has no matching.toml, the compiler folder is missing or a version has no
+               reference objects (mwcc_match.py split)
   proof        tools/decomp_progress.py --proof --require-fresh --json, with the ABSOLUTE digest file of the bench
                checkout ([decomp] proof_digests under --bench-root, which holds tests/): every verified row fresh in
                each version. Refuses stale-unit (as --require-fresh does) AND stale-shared and unknown (which
@@ -151,6 +153,12 @@ def main() -> int:
                 code, out = run(name, [py, "tools/mwcc_match.py", "diff", game, "--version", v, "--check-recorded"])
                 stale = [l for l in out.splitlines() if l.startswith("STALE")]
                 parts.append(last_line(out, "rows as measured") + (f" ({stale[0]}...)" if stale else ""))
+                verdict = "FAIL" if code else verdict
+                # The reconstructed stripped functions (human decision of 2026-12-16): marks, absence, data in place.
+                code, out = run(name, [py, "tools/mwcc_match.py", "stripped", game, "--version", v])
+                refused = [l for l in out.splitlines() if l.startswith("REFUSED")]
+                parts.append(f"{v} " + (f"stripped: {len(refused)} refused ({refused[0]}...)" if refused else
+                                        last_line(out, "stripped:")))
                 verdict = "FAIL" if code else verdict
             if why and verdict != "FAIL":
                 verdict = "SKIP"  # a version left out is said, even when the others pass
