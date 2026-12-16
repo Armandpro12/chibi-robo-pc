@@ -22,6 +22,8 @@ Subcommands:
                                  original) are not compared; their exception table entries are left out; a reference
                                  to one resolves through `externals`.
                                  --source compiles another copy of the unit's source (counter-tests).
+                                 --check-recorded compares the rows of matching.tsv with this measure instead (exit 1
+                                 and a STALE line per row recorded otherwise).
                                  --record writes the result rows of this version into games/<game>/decomp/matching.tsv
   unit     <game> --unit NAME [--compare] [--source FILE --flags G --compiler C --include DIR]
                                  derive the unit's [[unit]] entry from the objects alone (lot mechanics, task 5):
@@ -562,7 +564,9 @@ def cmd_diff(cfg: dict, args) -> int:
     rows, worst = [], 0
     report, data_rows = [], []
     nrel = unresolved = 0
+    measured = []  # (symbol, version, address, status, compiler, flags) of each unit, as matching.tsv records them
     for u in units(cfg, args.unit):
+        first = len(rows)
         ref_path = out_dir(cfg, vid) / "split" / "obj" / obj_name(u)
         if not ref_path.is_file():
             raise SystemExit(f"error: no reference object {ref_path} (run split)")
@@ -609,6 +613,7 @@ def cmd_diff(cfg: dict, args) -> int:
                     b = oa[i] if i < len(oa) else ""
                     report.append(f"{mark} {off:04X}  {a:<32}{note(rr.get(off)):<36} | {b:<32}{note(orr.get(off))}")
         data_rows += check_data(cfg, u, vid, ours, data_status)
+        measured += [(n, vid, f"{a:08X}", st, compiler, flags) for n, a, _, _, st in rows[first:]]
         if args.record:
             record(cfg, vid, compiler, flags, rows)
     width = max(len(r[0]) for r in rows)
@@ -628,7 +633,39 @@ def cmd_diff(cfg: dict, args) -> int:
     rep = out_dir(cfg, vid) / "diff.txt"
     rep.write_text(text, encoding="utf-8")
     print(text if args.show else "\n".join(lines))
+    if getattr(args, "check_recorded", False):
+        return check_recorded(cfg, vid, measured, whole=not args.unit)
     return worst
+
+
+def check_recorded(cfg: dict, vid: str, measured: list, whole: bool) -> int:
+    """Compares the rows of decomp/matching.tsv of this version with a new measure (address, status, compiler, flag
+    groups): 0 when every measured function is recorded as measured, 1 otherwise (a STALE line each). With every unit
+    measured (whole), a recorded row of this version that no unit has any more is stale too."""
+    path = ROOT / "games" / cfg["_game"] / "decomp" / "matching.tsv"
+    recorded = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line and not line.startswith("#") and not line.startswith("symbol\t"):
+                cols = line.split("\t")
+                if len(cols) >= 6 and cols[1] == vid:
+                    recorded[cols[0]] = tuple(cols[:6])
+    stale = []
+    names = set()
+    for row in measured:
+        names.add(row[0])
+        got = recorded.get(row[0])
+        if got != row:
+            stale.append(f"STALE {vid} {row[0]}: recorded {' '.join(got[2:]) if got else '(no row)'}"
+                         f" -> measured {' '.join(row[2:])}")
+    if whole:
+        stale += [f"STALE {vid} {n}: recorded {' '.join(r[2:])} -> no unit has this function"
+                  for n, r in sorted(recorded.items()) if n not in names]
+    for line in stale:
+        print(line)
+    print(f"{vid}: matching.tsv {len(measured) - sum(1 for l in stale if 'no unit has' not in l)}/{len(measured)} "
+          f"rows as measured" + (f", {len(stale)} stale" if stale else ""))
+    return 1 if stale else 0
 
 
 def record(cfg: dict, vid: str, compiler: str, flags: str, rows: list) -> None:
@@ -1614,6 +1651,8 @@ def main() -> int:
         if name == "diff":
             p.add_argument("--show", help="side-by-side disassembly of a function ('all': every differing one)")
             p.add_argument("--record", action="store_true", help="write the rows into decomp/matching.tsv")
+            p.add_argument("--check-recorded", action="store_true",
+                           help="exit 1 when decomp/matching.tsv differs from this measure (a STALE line each)")
     p = sub.add_parser("unit", help="derive a unit's [[unit]] entry (text, functions, externals, sections)")
     p.add_argument("game")
     p.add_argument("--unit", required=True, help="unit name (as in matching.toml, or a new one with --source)")

@@ -9,6 +9,9 @@ Usage:
 Checks, in this order (cheapest first):
   readable     tools/decomp_progress.py --require-readable: no automatic name, no readability alert
   globals      tools/decomp_globals.py check, each version: every row of the globals table placed, none refused
+  matching     tools/mwcc_match.py diff --check-recorded, each version: decomp/matching.tsv equals a new measure with
+               the original compiler (local only). Skipped, and said so, when the game has no matching.toml, the
+               compiler folder is missing or a version has no reference objects (mwcc_match.py split)
   proof        tools/decomp_progress.py --proof --require-fresh --json, with the ABSOLUTE digest file of the bench
                checkout ([decomp] proof_digests under --bench-root, which holds tests/): every verified row fresh in
                each version. Refuses stale-unit (as --require-fresh does) AND stale-shared and unknown (which
@@ -40,7 +43,7 @@ import decomp_oracle as do  # noqa: E402
 import decomp_proof as dp  # noqa: E402
 import toolchain as tc  # noqa: E402
 
-CHECKS = ["readable", "globals", "proof", "closure", "group-heads", "selftest"]
+CHECKS = ["readable", "globals", "matching", "proof", "closure", "group-heads", "selftest"]
 
 
 def proof_verdict(text: str, versions: list[str]) -> tuple[bool, str]:
@@ -60,6 +63,22 @@ def proof_verdict(text: str, versions: list[str]) -> tuple[bool, str]:
         parts.append(f"{v} {c.get('verified', 0)} verified: {c.get(dp.FRESH, 0)} fresh"
                      + "".join(f", {n} {k}" for k, n in bad.items()))
     return good, "; ".join(parts)
+
+
+def matching_inputs(game: str, versions: list[str]) -> tuple[list[str], str]:
+    """(versions the matching check can run, reason for the others): it needs the game's matching.toml, the original
+    compiler folder (local only, never downloaded) and the reference objects dtk split out of each version's DOL."""
+    import os
+    import mwcc_match as mm
+    if not (tc.ROOT / "games" / game / "matching.toml").is_file():
+        return [], f"no games/{game}/matching.toml"
+    cfg = mm.load(game)
+    comp = Path(os.environ.get("GC_MWCC_COMPILERS") or tc.ROOT / cfg["toolchain"]["compilers"])
+    if not comp.is_dir():
+        return [], f"no original compiler folder {comp.relative_to(tc.ROOT) if comp.is_relative_to(tc.ROOT) else comp}"
+    have = [v for v in versions if (mm.out_dir(cfg, v) / "split" / "obj").is_dir()]
+    missing = [v for v in versions if v not in have]
+    return have, (f"no reference objects for {', '.join(missing)} (tools/mwcc_match.py split)" if missing else "")
 
 
 def last_line(text: str, *needles: str) -> str:
@@ -123,6 +142,17 @@ def main() -> int:
                 parts.append(last_line(out, "placed", "refused"))
                 verdict = "FAIL" if code else verdict
             summary = "; ".join(parts)
+        elif name == "matching":
+            have, why = matching_inputs(game, versions)
+            if why:
+                verdict, summary = "SKIP", why
+            parts = []
+            for v in have:
+                code, out = run(name, [py, "tools/mwcc_match.py", "diff", game, "--version", v, "--check-recorded"])
+                stale = [l for l in out.splitlines() if l.startswith("STALE")]
+                parts.append(last_line(out, "rows as measured") + (f" ({stale[0]}...)" if stale else ""))
+                verdict = "FAIL" if code else verdict
+            summary = "; ".join(parts + ([why] if why else []))
         elif name == "proof":
             if not digests or not digests.is_file():
                 verdict, summary = "FAIL", f"no digest file {digests} (the proofs cannot be read: not fresh)"
