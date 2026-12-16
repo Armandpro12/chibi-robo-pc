@@ -152,6 +152,8 @@ def main() -> int:
                 stale = [l for l in out.splitlines() if l.startswith("STALE")]
                 parts.append(last_line(out, "rows as measured") + (f" ({stale[0]}...)" if stale else ""))
                 verdict = "FAIL" if code else verdict
+            if why and verdict != "FAIL":
+                verdict = "SKIP"  # a version left out is said, even when the others pass
             summary = "; ".join(parts + ([why] if why else []))
         elif name == "proof":
             if not digests or not digests.is_file():
