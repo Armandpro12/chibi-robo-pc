@@ -6,8 +6,8 @@ original and then the decompiled version from the same state, compares them (run
 result registers, registers the EABI preserves, bytes written; FPSCR not compared) and keeps the original's results,
 so the game behaves as the recompiled one. It also records which basic blocks of the original ran (a hook at every
 block start, oracle builds only) and runs the hand-written synthetic cases of games/<game>/decomp/oracle_cases/ (no
-game data) from a scratch area; a file there with a '# generated' line (tools/decomp_grid.py output) stops run, hash,
-labels and report. With GCRT_DECOMP_ORACLE_OUT it writes oracle-<ID>-<pid>-<time>.jsonl: a header (with
+game data) from a scratch area; a file there with a '# generated' line (tools/decomp_grid.py output) stops run,
+cases, hash, labels and report. With GCRT_DECOMP_ORACLE_OUT it writes oracle-<ID>-<pid>-<time>.jsonl: a header (with
 the hash of the sources the executable was built from), distinct starting states ("case": entry registers, the bytes
 the decompiled version read, the original's registers, writes and blocks), differences ("mismatch"), one "summary"
 per function, and an "end" line at a normal exit. These files hold game memory: they stay local
@@ -218,8 +218,9 @@ def synthetic_files(game_cfg: dict, folder: Path | None = None) -> list[Path]:
 
 
 # First line of every case file tools/decomp_grid.py writes. The oracle executable reads any '#' line as a comment, so
-# this tool is the one that refuses such a file among the hand-written cases: every launch (`run`), hash (`hash`,
-# `labels`) and verdict (`report`, through the current synthetic hashes) lists them through synthetic_files.
+# this tool is the one that refuses such a file among the hand-written cases: every launch (`run`), grid (`cases`,
+# whose templates they are), hash (`hash`, `labels`) and verdict (`report`, through the current synthetic hashes)
+# lists them through synthetic_files.
 GENERATED_MARK = "# generated"
 
 
@@ -1502,6 +1503,7 @@ def cmd_mutate(args) -> int:
 
 def cmd_cases(args) -> int:
     import decomp_grid
+    synthetic_files(tc.load_game(game_name(args.game)))  # the grids are built on the hand-written cases (templates)
     return decomp_grid.cases_command(args, sys.modules[__name__])
 
 
