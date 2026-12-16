@@ -21,7 +21,8 @@ Subcommands:
                                  the unit's (weak inline functions such as destructors, kept from another unit in the
                                  original) are not compared; their exception table entries are left out; a reference
                                  to one resolves through `externals`.
-                                 --source compiles another copy of the unit's source (counter-tests).
+                                 --source compiles another copy of the unit's source (counter-tests);
+                                 --config reads another copy of matching.toml.
                                  --check-recorded compares the rows of matching.tsv with this measure instead (exit 1
                                  and a STALE line per row recorded otherwise).
                                  --record writes the result rows of this version into games/<game>/decomp/matching.tsv
@@ -45,6 +46,18 @@ Subcommands:
                                  the original code's references); id, name, status and evidence are left TODO.
                                  Uses tools/decomp_globals.py read-only. --compare-commit: against the rows a merge
                                  commit added or changed
+  stripped <game> [--unit U] [--version ID] [--source FILE] [--config TOML]
+                                 the reconstructed stripped functions (human decision of 2026-12-16: functions the
+                                 original linker removed, whose strings stay in the unit's data, rebuilt for the
+                                 original compiler only). For each unit with `stripped = ["Name", ...]`, in every
+                                 version, a REFUSED line (exit 1) when: a name is not defined in a block only the
+                                 original compiler sees (#ifdef __MWERKS__, #if GC_ORIGINAL_COMPILER...) right below
+                                 a comment holding RECONSTRUCTED_STRIPPED, or such a comment is not right above the
+                                 definition of a listed name; a name exists in the original (reference object,
+                                 symbol map, unit functions, functions table); an own data object of the unit is not
+                                 `matched` at its place (diff's data rows: moved, not found, not placed). diff never
+                                 counts these functions (they are not the unit's). --source and --config: copies of
+                                 the source and of matching.toml (tests). No unit with `stripped`: nothing compiled
   selftest                       checks the ELF reader and the comparison on built-in cases
 
 The compiled objects, the split objects and the DOL never leave the output folder (all ignored by Git).
@@ -185,8 +198,8 @@ def compare(ref: bytes, ref_rel: dict, ours: bytes, our_rel: dict) -> tuple[int,
 
 # --- configuration -----------------------------------------------------------------------------------------------
 
-def load(game: str) -> dict:
-    path = ROOT / "games" / game / "matching.toml"
+def load(game: str, path: str | None = None) -> dict:
+    path = Path(path).resolve() if path else ROOT / "games" / game / "matching.toml"
     if not path.is_file():
         raise SystemExit(f"error: {path} not found")
     cfg = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -692,6 +705,329 @@ def record(cfg: dict, vid: str, compiler: str, flags: str, rows: list) -> None:
     lines += [new[n] for n, *_ in rows if n not in done]
     path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     print(f"recorded {len(new)} rows of {vid} in {path.relative_to(ROOT)} ({len(new) - len(done)} new)")
+
+
+# --- reconstructed stripped functions -------------------------------------------------------------------------------
+# Human decision of 2026-12-16: a function the original linker removed, whose strings are still in the unit's data,
+# may be rebuilt for the original compiler only, its body limited to what its strings impose, so that the unit's data
+# are laid out as the original's. Two marks check each other: a comment holding STRIPPED_KEYWORD right above the
+# definition, inside a block only the original compiler sees, and the unit's `stripped = ["Name", ...]` list.
+
+STRIPPED_KEYWORD = "RECONSTRUCTED_STRIPPED"
+# Macros whose value depends on the compiler: name -> ((defined, true) under the original compiler, same under clang).
+# GC_ORIGINAL_COMPILER is the two-mode prelude's switch (runtime/core/decomp/gcsrc.h: 1 under __MWERKS__, else 0).
+COMPILER_MACROS = {"__MWERKS__": ((True, True), (False, False)), "__clang__": ((False, False), (True, True)),
+                   "GC_ORIGINAL_COMPILER": ((True, True), (True, False))}
+
+
+def pp_value(cond: str, which: int) -> bool | None:
+    """Truth of a preprocessor condition under one compiler (0 the original, 1 clang), three-valued: defined(X),
+    defined X, X, integers, !, &&, || and parentheses over the macros of COMPILER_MACROS. Any other macro is unknown
+    (None), and so is a comparison (VERSION == 0); a condition with any other operator is unknown as a whole."""
+    toks = re.findall(r"&&|\|\||[=!<>]=|[A-Za-z_]\w*|\d+|\S", cond.split("//")[0].split("/*")[0])
+    pos = 0
+
+    def take() -> str:
+        nonlocal pos
+        if pos >= len(toks):
+            raise ValueError(cond)
+        pos += 1
+        return toks[pos - 1]
+
+    def atom() -> bool | None:
+        v = operand()
+        if pos < len(toks) and toks[pos] in ("==", "!=", "<=", ">=", "<", ">"):
+            take()
+            operand()
+            return None  # a comparison of values: unknown
+        return v
+
+    def operand() -> bool | None:
+        t = take()
+        if t == "!":
+            v = atom()
+            return None if v is None else not v
+        if t == "(":
+            v = disj()
+            if take() != ")":
+                raise ValueError(cond)
+            return v
+        if t == "defined":
+            paren = pos < len(toks) and toks[pos] == "("
+            if paren:
+                take()
+            name = take()
+            if paren and take() != ")":
+                raise ValueError(cond)
+            return COMPILER_MACROS[name][which][0] if name in COMPILER_MACROS else None
+        if t.isdigit():
+            return int(t) != 0
+        if re.fullmatch(r"[A-Za-z_]\w*", t):
+            return COMPILER_MACROS[t][which][1] if t in COMPILER_MACROS else None
+        raise ValueError(cond)
+
+    def both(op: str, sub) -> bool | None:
+        v = sub()
+        while pos < len(toks) and toks[pos] == op:
+            take()
+            w = sub()
+            if op == "&&":
+                v = False if v is False or w is False else (True if v and w else None)
+            else:
+                v = True if v is True or w is True else (False if v is False and w is False else None)
+        return v
+
+    def conj() -> bool | None:
+        return both("&&", atom)
+
+    def disj() -> bool | None:
+        return both("||", conj)
+
+    try:
+        v = disj()
+        return v if pos == len(toks) else None
+    except ValueError:
+        return None
+
+
+def pp_guard(stack: list[dict]) -> str:
+    """Who compiles a line under this #if stack: "original" (the original compiler only), "clang" (clang may),
+    "dead" (neither). A branch is off for a compiler when its condition is false there, or an earlier branch of its
+    chain is true there."""
+    off = [any(f["own"][c] is False or any(e[c] is True for e in f["earlier"]) for f in stack) for c in (0, 1)]
+    return "dead" if off[0] and off[1] else ("original" if off[1] else "clang")
+
+
+def stripped_scan(text: str) -> tuple[list[dict], list[dict]]:
+    """File-level function definitions and keyword comments of a C/C++ source, with an #if/#ifdef/#ifndef/#elif/
+    #else/#endif stack: ([{name, line, guard, marker}], [{line, error}]). A keyword comment belongs to the next
+    file-level declaration; it must be a function definition (otherwise, or inside a body, it is an orphan). Comments,
+    strings and character literals are skipped; extern "C" and namespace blocks are transparent."""
+    defs, orphans, stack = [], [], []
+    i, n, line, depth = 0, len(text), 1, 0
+    transparent: list[int] = []  # depths of the extern "C" / namespace blocks
+    stmt, stmt_line, pending, line_start = [], 0, None, True
+
+    def keyword(at: int) -> None:
+        nonlocal pending
+        if depth > len(transparent):
+            orphans.append({"line": at, "error": "inside a function body"})
+            return
+        if pending:
+            orphans.append({"line": pending["line"], "error": "followed by another keyword comment, not a definition"})
+        pending = {"line": at, "guard": pp_guard(stack)}
+
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line, line_start, i = line + 1, True, i + 1
+            continue
+        if line_start and c == "#":
+            j = i
+            while True:  # the directive, with its backslash continuations
+                k = text.find("\n", j)
+                k = n if k < 0 else k
+                if text[j:k].rstrip().endswith("\\"):
+                    j = k + 1
+                    continue
+                break
+            opened = text.rfind("/*", i, k)
+            if opened >= 0 and text.find("*/", opened, k) < 0:  # a comment that goes on after the directive's line
+                k = text.find("*/", opened)
+                k = n if k < 0 else k + 2
+            directive = text[i + 1:k].replace("\\\n", " ").strip()
+            m = re.match(r"(\w+)\s*(.*)", directive, re.S)
+            word, rest = (m.group(1), m.group(2).strip()) if m else ("", "")
+            values = lambda cond: tuple(pp_value(cond, w) for w in (0, 1))  # noqa: E731
+            if word in ("if", "ifdef", "ifndef"):
+                cond = rest if word == "if" else (f"defined({rest.split()[0]})" if rest else "")
+                stack.append({"own": values(cond if word != "ifndef" else f"!{cond}"), "earlier": []})
+            elif word in ("elif", "else") and stack:
+                stack[-1]["earlier"].append(stack[-1]["own"])
+                stack[-1]["own"] = values(rest) if word == "elif" else (True, True)
+            elif word == "endif" and stack:
+                stack.pop()
+            line += text.count("\n", i, k)
+            i = k
+            continue
+        if not c.isspace():
+            line_start = False
+        if text.startswith("/*", i):
+            k = text.find("*/", i + 2)
+            k = n if k < 0 else k + 2
+            if STRIPPED_KEYWORD in text[i:k]:
+                keyword(line)
+            line += text.count("\n", i, k)
+            i = k
+            continue
+        if text.startswith("//", i):
+            k = text.find("\n", i)
+            k = n if k < 0 else k
+            if STRIPPED_KEYWORD in text[i:k]:
+                keyword(line)
+            i = k
+            continue
+        if c in "\"'":
+            k = i + 1
+            while k < n and text[k] != c and text[k] != "\n":
+                k += 2 if text[k] == "\\" else 1
+            i = k + 1
+            if depth == len(transparent):
+                stmt.append(" ")
+            continue
+        file_level = depth == len(transparent)
+        if c == "{":
+            if file_level:
+                s = "".join(stmt).strip()
+                name = None
+                if s.endswith(")") and "=" not in s:
+                    level, k = 0, len(s) - 1
+                    while k >= 0:  # the parameter list: the parenthesis that closes at the end
+                        level += {")": 1, "(": -1}.get(s[k], 0)
+                        if level == 0:
+                            break
+                        k -= 1
+                    m = re.search(r"([A-Za-z_~][\w:~]*)\s*$", s[:max(k, 0)])
+                    name = m.group(1) if m and k > 0 else None
+                if re.match(r'(extern\s*"C(\+\+)?"|namespace\b)', s):
+                    transparent.append(depth + 1)
+                elif name:
+                    defs.append({"name": name, "line": stmt_line, "guard": pp_guard(stack), "marker": pending})
+                    pending = None
+                elif pending:
+                    orphans.append({"line": pending["line"], "error": "not followed by a function definition"})
+                    pending = None
+                stmt = []
+            depth += 1
+        elif c == "}":
+            if transparent and transparent[-1] == depth:
+                transparent.pop()
+            depth = max(depth - 1, 0)
+            stmt = []
+        elif file_level:
+            if c == ";":
+                if pending and "".join(stmt).strip():
+                    orphans.append({"line": pending["line"], "error": "not followed by a function definition"})
+                    pending = None
+                stmt = []
+            else:
+                if not stmt and not c.isspace():
+                    stmt_line = line
+                if stmt or not c.isspace():
+                    stmt.append(c)
+        i += 1
+    if pending:
+        orphans.append({"line": pending["line"], "error": "not followed by a function definition"})
+    return defs, orphans
+
+
+def stripped_source_problems(text: str, names: list[str]) -> list[str]:
+    """Check 1: every name of `stripped` is defined in a block only the original compiler sees, right below a keyword
+    comment; every keyword comment of the source is right above the definition of a name of `stripped`."""
+    defs, orphans = stripped_scan(text)
+    out = [f"line {o['line']}: {STRIPPED_KEYWORD} comment {o['error']}" for o in orphans]
+    for d in defs:
+        m = d["marker"]
+        if m and d["name"] not in names:
+            out.append(f"line {m['line']}: {STRIPPED_KEYWORD} comment above {d['name']}, which is not in the unit's "
+                       f"stripped list")
+        if m and m["guard"] != "original":
+            out.append(f"line {m['line']}: {STRIPPED_KEYWORD} comment outside a block only the original compiler "
+                       f"sees (#ifdef __MWERKS__ or #if GC_ORIGINAL_COMPILER)")
+    for name in names:
+        found = [d for d in defs if d["name"] == name]
+        if not found:
+            out.append(f"{name}: not defined in the source")
+        for d in found:
+            if d["guard"] != "original":
+                out.append(f"{name} (line {d['line']}): defined outside a block only the original compiler sees ("
+                           + ("no compiler sees it)" if d["guard"] == "dead" else "clang would compile it)"))
+            if d["marker"] is None:
+                out.append(f"{name} (line {d['line']}): not preceded by a {STRIPPED_KEYWORD} comment")
+    return out
+
+
+def table_function_names(game: str) -> set[str]:
+    """Names of the game's decompiled functions table (games/<game>/game.toml, [decomp] functions)."""
+    gpath = ROOT / "games" / game / "game.toml"
+    rel = tomllib.loads(gpath.read_text(encoding="utf-8")).get("decomp", {}).get("functions") if gpath.is_file() else None
+    path = ROOT / "games" / game / (rel or "decomp/functions.tsv")
+    if not path.is_file():
+        return set()
+    return {l.split("\t")[0] for l in path.read_text(encoding="utf-8").splitlines() if l and not l.startswith("#")}
+
+
+def stripped_absence_problems(cfg: dict, unit: dict, vid: str, names: list[str], ref: Elf, table: set[str]) -> list[str]:
+    """Check 2: a removed function exists nowhere in the original: not a function of the reference object, not a
+    name of the version's symbol map (every line, even a name given two addresses), not a function of the unit, not a
+    row of the functions table.
+    shortcut: names are compared as written in the source; a C++ unit's original names are mangled
+    (Name__5ClassFv), so a C++ reconstruction needs its mangled name in `stripped`, or this check extended, first."""
+    ver = version(cfg, vid)
+    mp = set()
+    if ver.get("map"):
+        mp = {p[2] for p in (l.split() for l in (ROOT / ver["map"]).read_text(encoding="utf-8").splitlines()
+                             if not l.startswith("#")) if len(p) >= 3}
+    ref_funcs = set(ref.functions())
+    out = []
+    for name in names:
+        where = [w for w, there in (("a function of the reference object", name in ref_funcs),
+                                    (f"in the symbol map {ver.get('map')}", name in mp),
+                                    ("a function of the unit (matching.toml)", name in unit["functions"]),
+                                    ("a row of the functions table", name in table)) if there]
+        if where:
+            out.append(f"{name}: exists in the original ({'; '.join(where)}), so it was not removed by the linker")
+    return out
+
+
+def cmd_stripped(cfg: dict, args) -> int:
+    """The reconstructed stripped functions of every unit that declares them, in every version (or --version):
+    check 1 (source marks, stripped_source_problems), check 2 (absent from the original, stripped_absence_problems)
+    and check 3 (decision point 4: the unit's own data all at their place, check_data rows all `matched`, which proves
+    the rebuilt strings are the original's, where the original has them). One REFUSED line per failure, exit 1."""
+    if args.source and not args.unit:
+        raise SystemExit("error: --source needs --unit")
+    vids = [args.version] if args.version else list(cfg["versions"])
+    for v in vids:
+        version(cfg, v)
+    todo = [u for u in units(cfg, args.unit) if "stripped" in u]
+    if not todo:
+        print("stripped: no unit declares stripped functions (nothing to check)")
+        return 0
+    table = table_function_names(cfg["_game"])
+    refused = total = 0
+    for u in todo:
+        names = u["stripped"]
+        if not isinstance(names, list) or not all(isinstance(x, str) and x for x in names) or not names:
+            print(f"REFUSED {u['name']}: stripped must be a non-empty list of function names")
+            refused += 1
+            continue
+        total += len(names)
+        src = Path(args.source).resolve() if args.source else ROOT / u["source"]
+        source_problems = stripped_source_problems(src.read_text(encoding="utf-8", errors="replace"), names)
+        for p in source_problems:
+            print(f"REFUSED {u['name']}: {p}")
+        refused += len(source_problems)
+        for vid in vids:
+            ref_path = out_dir(cfg, vid) / "split" / "obj" / obj_name(u)
+            if not ref_path.is_file():
+                raise SystemExit(f"error: no reference object {ref_path} (run split)")
+            probs = stripped_absence_problems(cfg, u, vid, names, Elf(ref_path.read_bytes()), table)
+            ours = Elf(compile_unit(cfg, u, vid, None, [], args.source).read_bytes())
+            _, status = place_own_data(cfg, u, vid, ours, (ROOT / version(cfg, vid)["dol"]).read_bytes())
+            rows = check_data(cfg, u, vid, ours, status)
+            if not rows:
+                probs.append("no own data object: nothing ties the reconstruction to the original's strings")
+            probs += [f"data {n} at {a:08X} ({sz:X} bytes): {s}" for n, a, sz, s in rows if s != "matched"]
+            for p in probs:
+                print(f"REFUSED {u['name']} {vid}: {p}")
+            refused += len(probs)
+            if not probs and not source_problems:
+                print(f"PASS {u['name']} {vid}: {len(names)} reconstructed stripped ({', '.join(names)}); "
+                      f"{len(rows)}/{len(rows)} own data objects matched at their place")
+    print(f"stripped: {len(todo)} unit(s), {total} reconstructed stripped function(s), versions {', '.join(vids)}: "
+          + (f"{refused} refusal(s)" if refused else "passed"))
+    return 1 if refused else 0
 
 
 # --- lot mechanics: unit entry, pragma probes, paired relocations ---------------------------------------------------
@@ -1658,6 +1994,7 @@ def main() -> int:
             p.add_argument("--record", action="store_true", help="write the rows into decomp/matching.tsv")
             p.add_argument("--check-recorded", action="store_true",
                            help="exit 1 when decomp/matching.tsv differs from this measure (a STALE line each)")
+            p.add_argument("--config", help="read this copy of matching.toml instead of the game's (tests)")
     p = sub.add_parser("unit", help="derive a unit's [[unit]] entry (text, functions, externals, sections)")
     p.add_argument("game")
     p.add_argument("--unit", required=True, help="unit name (as in matching.toml, or a new one with --source)")
@@ -1676,13 +2013,21 @@ def main() -> int:
     p.add_argument("game")
     p.add_argument("--unit", required=True, help="unit name of matching.toml")
     p.add_argument("--compare-commit", help="compare with the rows this merge commit added or changed")
+    p = sub.add_parser("stripped", help="check the reconstructed stripped functions (source marks, absence from the "
+                                         "original, the unit's own data at their place)")
+    p.add_argument("game")
+    p.add_argument("--unit", help="one unit (default: every unit that declares stripped)")
+    p.add_argument("--version", help="one version ID (default: every version)")
+    p.add_argument("--source", help="check and compile this copy of the unit's source instead (tests; needs --unit)")
+    p.add_argument("--config", help="read this copy of matching.toml instead of the game's (tests)")
     sub.add_parser("selftest")
     args = ap.parse_args()
     if args.cmd == "selftest":
         return cmd_selftest(None, args)
-    cfg = load(args.game)
+    cfg = load(args.game, getattr(args, "config", None))
     return {"split": cmd_split, "compile": cmd_compile, "diff": cmd_diff, "unit": cmd_unit,
-            "probe-pragma": cmd_probe_pragma, "globals-rows": cmd_globals_rows}[args.cmd](cfg, args)
+            "probe-pragma": cmd_probe_pragma, "globals-rows": cmd_globals_rows,
+            "stripped": cmd_stripped}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":

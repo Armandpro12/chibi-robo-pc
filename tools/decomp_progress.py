@@ -45,7 +45,8 @@ Usage:
   --proof-file        digest file to read instead
   --roadmap           print the numbers ROADMAP.md quotes (verified functions and bytes, percentages as this tool
                       prints them, i.e. rounded down; DOL share; strict twins; matching matched/checked and
-                      matched/matchable, per unit of matching.toml), in its words, ready to paste. Every version is
+                      matched/matchable, per unit of matching.toml; reconstructed stripped functions), in its
+                      words, ready to paste. Every version is
                       read: a number that differs between versions is a problem (exit 1)
   --check-roadmap     exit 1 if a number of ROADMAP.md (or PATH) differs from --roadmap's; each phrase found is listed
 
@@ -902,7 +903,27 @@ def report(cfg: dict, fns: list[Fn] | None, versions: list[str], modules: set[st
             complete = complete and all(vid in f.done and f.addr.get(vid) is not None for f in work)
     out["complete"] = complete
     out["original_compiler"] = matching_stats(cfg, fns, versions)
+    out["reconstructed_stripped"] = stripped_units(cfg["game"]["_dir"] / "matching.toml")
     return out
+
+
+def stripped_units(path: Path) -> list[tuple[str, list[str]]]:
+    """[(unit file name, names)] of the units of matching.toml that declare `stripped`: functions the original linker
+    removed, rebuilt for the original compiler only so that the unit's data match (human decision of 2026-12-16;
+    tools/mwcc_match.py stripped checks them). Read without compiling; counted apart, never as decompiled, matched,
+    checked or matchable (they have no row in the functions table nor in matching.tsv)."""
+    import tomllib
+    if not path.is_file():
+        return []
+    units = tomllib.loads(path.read_text(encoding="utf-8")).get("unit", [])
+    return [(Path(u["name"]).name, list(u["stripped"])) for u in units if u.get("stripped")]
+
+
+def stripped_line(units: list[tuple[str, list[str]]]) -> str:
+    """'reconstructed stripped: N (unit: names; ...)', the line decomp_progress prints apart."""
+    n = sum(len(names) for _, names in units)
+    return f"reconstructed stripped: {n}" + (" (" + "; ".join(f"{u}: {', '.join(names)}" for u, names in units) + ")"
+                                             if units else "")
 
 
 BLOCKED_REASONS = ("extern-data", "readability", "hand-asm")
@@ -1046,6 +1067,9 @@ def print_text(out: dict, want_list: bool) -> None:
                       f"{mc['blocked_path']})")
                 if v["blocked_but_matched"]:
                     print(f"  {vid}: listed as blocked but matched: {', '.join(v['blocked_but_matched'])}")
+    if mc.get("present") or out.get("reconstructed_stripped"):
+        print(f"  {stripped_line(out.get('reconstructed_stripped', []))} (removed by the original linker, rebuilt for "
+              f"the original compiler only; counted apart, not as decompiled, matched or matchable)")
     tw = out.get("twins", {}).get("versions", {})
     if tw:
         print("\nVerified functions that are twins of another function (tools/decomp_twins.py; counted above, "
@@ -1634,6 +1658,7 @@ def roadmap_figures(out: dict, cfg: dict, versions: list[str]) -> tuple[list[str
         pick("matched", {v: oc[v]["matched"] for v in versions if v in oc}, fmt_n)
         pick("checked", {v: oc[v]["rows"] for v in versions if v in oc}, fmt_n)
         pick("matchable", {v: oc[v]["matchable"] for v in versions if v in oc}, fmt_n)
+    num["stripped"] = fmt_n(sum(len(names) for _, names in out.get("reconstructed_stripped", [])))
     units = []
     for name, per in unit_matching(cfg, versions):
         v = same_in_all(per)
@@ -1656,6 +1681,8 @@ def roadmap_figures(out: dict, cfg: dict, versions: list[str]) -> tuple[list[str
         phrases += [f"{num['matched']} of {num['checked']} give the original machine code in US and PAL",
                     f"{num['matched']} of {num['matchable']} matchable functions match the original compiler's output "
                     f"in US and in PAL ({', '.join(units)})"]
+    phrases.append(f"{num['stripped']} reconstructed stripped functions (removed by the original linker, rebuilt for "
+                   f"the original compiler only so that a unit's data match; counted apart)")
     return phrases, num, problems
 
 
@@ -1671,6 +1698,7 @@ ROADMAP_PATTERNS = [
     ("strict twins", r"of\s+which\s+([\d,]+)\s+are\s+strict\s+twins", ("strict_twins",)),
     ("matchable", r"([\d,]+)\s+of\s+([\d,]+)\s+matchable\s+functions\s+match", ("matched", "matchable")),
     ("checked", r"([\d,]+)\s+of\s+([\d,]+)\s+give\s+the\s+original\s+machine\s+code", ("matched", "checked")),
+    ("stripped", r"([\d,]+)\s+reconstructed\s+stripped\s+functions", ("stripped",)),
 ]
 
 
