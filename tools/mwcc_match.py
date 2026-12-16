@@ -35,6 +35,12 @@ Subcommands:
   probe-pragma <game> [--unit NAME] [--versions ID]
                                  task 4: functions matched with and without `#pragma use_lmw_stmw off` (two copies
                                  of the source, same file name, through diff --source), in every version
+  globals-rows <game> --unit NAME [--compare-commit SHA]
+                                 task 7: candidate rows of the game's globals table for the globals the unit's
+                                 functions reference (addresses in every version, size, section, kind, used_by from
+                                 the original code's references); id, name, status and evidence are left TODO.
+                                 Uses tools/decomp_globals.py read-only. --compare-commit: against the rows a merge
+                                 commit added or changed
   selftest                       checks the ELF reader and the comparison on built-in cases
 
 The compiled objects, the split objects and the DOL never leave the output folder (all ignored by Git).
@@ -1198,6 +1204,222 @@ def cmd_probe_pragma(cfg: dict, args) -> int:
     return 0
 
 
+def globals_tools():
+    """tools/decomp_globals.py, imported read-only (its DOL layout, code scanner and functions table): it is a root of
+    the oracle's source fingerprint, so this tool extends it from outside instead of editing it."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import decomp_globals as dg  # noqa: E402
+    return dg
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# globals-rows (lot mechanics, task 7)
+# ---------------------------------------------------------------------------------------------------------------
+
+# Metrowerks register save and restore helpers: called by the code the compiler writes, never named by decompiled
+# code, so they need no row.
+RUNTIME_HELPER = re.compile(r"^_(save|rest)[gf]pr_\d+$")
+MECHANICAL = ("us_addr", "pal_addr", "size", "section", "kind", "used_by")  # judgment: id, name, status, evidence
+
+
+def unit_rows(game_cfg: dict, game: str, unit_name: str, todos: list[str]) -> list[dict]:
+    """Candidate rows for the globals the unit's functions reference: every relocation target of our compiled unit
+    (tools/mwcc_match.py: the unit's matching.toml entry, externals and own data placed in the DOL) other than the
+    unit's own functions, with its address in every version, size, section, kind and the unit functions whose
+    ORIGINAL code references it (the scanner of rule 4). Names, status and evidence are a human's: left as TODO."""
+    dg = globals_tools()
+    cfg = load(game)
+    unit = next((u for u in cfg["unit"] if u["name"] == unit_name), None)
+    if unit is None:
+        raise SystemExit(f"globals-rows: no unit {unit_name!r} in matching.toml (write its entry first: mwcc_match.py unit)")
+    vids = list(cfg["versions"])
+    columns = dg.version_columns(game_cfg)
+    fns = dg.Functions(game_cfg)
+    ref = fns.ref
+    by_addr = {f.addresses.get(ref): f.name for f in fns.table.values() if f.module == "dol"}
+    gen_cfg = dict(cfg, toolchain=dict(cfg["toolchain"], out=GEN_OUT))
+    lays = {v: dg.layout(game_cfg, dg._disc_root(game_cfg, v) / game_cfg["code"]["dol"]) for v in vids}
+    targets: dict[tuple, dict] = {}
+    for v in vids:
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            if cmd_split(dict(gen_cfg, unit=[unit]), argparse.Namespace(version=v)) != 0:
+                raise SystemExit(f"globals-rows: dtk split failed for {v}")
+        ours = Elf(compile_unit(gen_cfg, unit, v, None, []).read_bytes())
+        dol = (ROOT / version(cfg, v)["dol"]).read_bytes()
+        placed, _ = place_own_data(cfg, unit, v, ours, dol)
+        resolve = our_resolver(cfg, unit, v, ours, placed)
+        text = ours.section_index(".text")
+        spans = [(o, o + s) for n, (o, s) in ours.functions().items() if n in unit["functions"]]
+        objects = [s for s in ours.symbols if s["type"] == 1 and s["size"] and 0 < s["shndx"] < len(ours.sections)]
+        sizes = read_dtk_sizes(out_dir(gen_cfg, v) / "config" / "symbols.txt")
+        for off, (t, sym, add) in sorted(ours.relocs(text).items()):
+            if not any(a <= off < b for a, b in spans) or RUNTIME_HELPER.match(sym["name"]) or \
+                    (sym["shndx"] == text and sym["name"] in unit["functions"] and t == R_PPC_REL24):
+                continue  # a call inside the unit, or a register save/restore helper the compiler calls itself
+            if sym["shndx"] not in (0, text) and (sym["type"] == 3 or not sym["size"]):
+                # A section symbol + addend: the own object that holds that offset.
+                obj = next((o for o in objects if o["shndx"] == sym["shndx"] and o["value"] <= sym["value"] + add
+                            < o["value"] + o["size"]), None)
+                if obj is None:
+                    continue
+                key, size, addr = ("own", obj["name"], obj["shndx"], obj["value"]), obj["size"], resolve(obj)
+            else:
+                key = ("sym", sym["name"])
+                addr = resolve(sym)
+                size = 4 if t == R_PPC_REL24 else (sym["size"] if sym["shndx"] not in (0, text) else None)
+            row = targets.setdefault(key, dict(name=key[1], addr={}, size=size, branch=False, sizes={},
+                                               own=key[0] == "own" or sym["shndx"] not in (0, text)))
+            row["addr"].setdefault(v, set()).add(addr)
+            row["branch"] |= t == R_PPC_REL24
+            if size is None and addr is not None and addr in sizes:
+                row["sizes"][v] = sizes[addr]
+    rows = []
+    unit_ranges = [(n, a[vids.index(ref)]) for n, a in unit["functions"].items()]
+    for key, r in targets.items():
+        addrs = {}
+        for v in vids:
+            got = r["addr"].get(v, set())
+            if len(got) != 1 or None in got:
+                todos.append(f"{r['name']}: {v} address " + ("not resolved" if not got or None in got else
+                                                              "ambiguous " + "/".join(f"{a:08X}" for a in got)))
+                break
+            addrs[v] = next(iter(got))
+        else:
+            sec = {v: lays[v].section_of(addrs[v]) for v in vids}
+            if len(set(sec.values())) != 1 or None in sec.values():
+                todos.append(f"{r['name']}: sections differ or outside the DOL ({sec})")
+                continue
+            section = sec[ref]
+            code = section in (".text", ".init")
+            # Size: 4 for code (a row of kind function or callback); our own object's size; for another unit's
+            # object, the extent of the original's loads and stores into it when every reference is one (an address
+            # only taken shows no size: TODO, with dtk's label size as a hint).
+            size = 4 if code else (r["size"] if r["own"] else None)
+            if size is None:
+                span = r["sizes"].get(ref) or 4
+                hits = [h for f_, a_ in unit_ranges
+                        for h in dg.references(lays[ref], *fn_range(fns, by_addr, a_, ref)) if addrs[ref] <= h.address < addrs[ref] + span]
+                if hits and all(h.width for h in hits):
+                    size = max(h.address + h.width for h in hits) - addrs[ref]
+                else:
+                    todos.append(f"{r['name']}: size not shown by the code (address taken; dtk label size "
+                                 f"{'0x%X' % r['sizes'][ref] if ref in r['sizes'] else 'none'})")
+                    continue
+            kind = ("function" if r["branch"] else "callback") if code else \
+                ("const" if section in (".sdata2", ".rodata") else "data")
+            used = []
+            for fname, faddr in sorted(unit_ranges, key=lambda x: x[1]):
+                rng = fns.range(by_addr.get(faddr, f"{faddr:08X}"), ref)
+                if isinstance(rng, str):
+                    todos.append(f"{r['name']}: used_by: {rng}")
+                    continue
+                hits = dg.branch_references(lays[ref], *rng) if kind == "function" else dg.references(lays[ref], *rng)
+                if any(addrs[ref] <= h.address < addrs[ref] + size for h in hits):
+                    used.append(by_addr.get(faddr, f"{faddr:08X}"))
+            rows.append(dict(name=r["name"], us_addr=f"{addrs[vids[0]]:08X}", pal_addr=f"{addrs[vids[1]]:08X}"
+                             if len(vids) > 1 else "-", size=f"{size:X}", section=section, kind=kind,
+                             used_by=",".join(used) or "-", addresses=addrs))
+    return sorted(rows, key=lambda x: (x["section"], x["us_addr"]))
+
+
+def fn_range(fns, by_addr: dict, addr: int, version: str) -> tuple[int, int]:
+    rng = fns.range(by_addr.get(addr, f"{addr:08X}"), version)
+    if isinstance(rng, str):
+        raise SystemExit(f"globals-rows: {rng}")
+    return rng
+
+
+def table_rows(text: str) -> dict[str, dict]:
+    """Rows of a globals table text by us_addr+id (column names of its header)."""
+    header, out = None, {}
+    for raw in text.splitlines():
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        cells = raw.split("\t")
+        if header is None:
+            header = cells
+            continue
+        r = dict(zip(header, cells))
+        out[r["id"] + "@" + r["us_addr"]] = r
+    return out
+
+
+def compare_commit(rows: list[dict], commit: str, unit_functions: set[str], table: Path) -> list[str]:
+    """The generated rows against the rows a merge commit added or changed in the table (its first parent before),
+    those whose used_by gained a function of the unit: mechanical fields value by value; used_by compared on the
+    unit's functions only (a set)."""
+    import subprocess
+    path = table.resolve().relative_to(ROOT).as_posix()
+    show = lambda rev: subprocess.run(["git", "show", f"{rev}:{path}"], capture_output=True, text=True,  # noqa: E731
+                                      cwd=ROOT, check=True).stdout
+    before, after = table_rows(show(f"{commit}^1")), table_rows(show(commit))
+    gen = {r["us_addr"]: r for r in rows}
+    out, counts = [], {f: [0, 0] for f in MECHANICAL}
+    seen = set()
+    for key, r in after.items():
+        old = before.get(key)
+        if old is not None and old == r:
+            continue
+        mine = {u for u in r["used_by"].split(",") if u in unit_functions}
+        gained = mine - ({u for u in old["used_by"].split(",")} if old else set())
+        if not gained and not (old is None and r["us_addr"] in gen):
+            continue
+        g = gen.get(r["us_addr"])
+        seen.add(r["us_addr"])
+        if g is None:
+            out.append(f"not generated: {r['id']} {r['us_addr']} ({'new' if old is None else 'changed'} row)")
+            for f in MECHANICAL:
+                counts[f][1] += 1
+            continue
+        for f in MECHANICAL:
+            counts[f][1] += 1
+            if f == "used_by":
+                a = {u for u in g["used_by"].split(",") if u != "-"}
+                b = mine if old is None else gained | (mine & a)
+                same = (a == mine) if old is None else gained <= a
+            else:
+                same = g[f].upper().lstrip("0") == r[f].upper().lstrip("0")
+            if same:
+                counts[f][0] += 1
+            else:
+                out.append(f"{r['id']} {r['us_addr']}: {f}: generated {g[f]}, table {r[f]}")
+    extra = [g for a, g in gen.items() if a not in seen and not any(x["us_addr"] == a for x in after.values())]
+    for g in extra:
+        out.append(f"extra (generated, no row in the table): {g['name']} {g['us_addr']} {g['kind']} {g['used_by']}")
+    out.append(f"extra rows: {len(extra)}")
+    out.append("identical: " + ", ".join(f"{f} {s}/{t}" for f, (s, t) in counts.items()))
+    return out
+
+
+def cmd_globals_rows(cfg: dict, args) -> int:
+    """Task 7: candidate rows of the globals table for one unit (judgment columns left TODO); --compare-commit
+    compares them with the rows a merge commit added or changed."""
+    dg = globals_tools()
+    import toolchain as tc  # noqa: E402
+    game_cfg = tc.load_game(args.game)
+    todos: list[str] = []
+    rows = unit_rows(game_cfg, args.game, args.unit, todos)
+    cols = ["id", "name", *dg.version_columns(game_cfg).values(), "size", "section", "kind", "used_by", "status",
+            "evidence"]
+    print("\t".join(cols))
+    for r in rows:
+        print("\t".join(["TODO", f"TODO ({r['name']})", r["us_addr"], r["pal_addr"], r["size"], r["section"],
+                         r["kind"], r["used_by"], "TODO", "TODO"]))
+    for t_ in todos:
+        print(f"# TODO {t_}")
+    if args.compare_commit:
+        fns = dg.Functions(game_cfg)
+        unit = next(u for u in cfg["unit"] if u["name"] == args.unit)
+        ref_col = list(cfg["versions"]).index(fns.ref)
+        names = {f.name for f in fns.table.values()
+                 if f.addresses.get(fns.ref) in {a[ref_col] for a in unit["functions"].values()}}
+        for line in compare_commit(rows, args.compare_commit, names, dg.table_path(game_cfg)):
+            print(f"# {line}")
+    return 1 if todos else 0
+
+
 # --- self-test ---------------------------------------------------------------------------------------------------
 
 def cmd_selftest(_cfg, _args) -> int:
@@ -1395,13 +1617,17 @@ def main() -> int:
     p.add_argument("--unit", help="one unit (default: every unit)")
     p.add_argument("--versions", action="append", help="version ID (repeatable; default: every version)")
     p.add_argument("--out", default=GEN_OUT, help=f"output folder of the source copies (default {GEN_OUT})")
+    p = sub.add_parser("globals-rows", help="candidate rows of the globals table for a unit (task 7)")
+    p.add_argument("game")
+    p.add_argument("--unit", required=True, help="unit name of matching.toml")
+    p.add_argument("--compare-commit", help="compare with the rows this merge commit added or changed")
     sub.add_parser("selftest")
     args = ap.parse_args()
     if args.cmd == "selftest":
         return cmd_selftest(None, args)
     cfg = load(args.game)
     return {"split": cmd_split, "compile": cmd_compile, "diff": cmd_diff, "unit": cmd_unit,
-            "probe-pragma": cmd_probe_pragma}[args.cmd](cfg, args)
+            "probe-pragma": cmd_probe_pragma, "globals-rows": cmd_globals_rows}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":
