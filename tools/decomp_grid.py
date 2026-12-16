@@ -2478,7 +2478,7 @@ def gates_command(argv: list[str] | None = None) -> int:
                                     int(str(game_cfg.get("recomp", {}).get("rel_base", gcimage.DEFAULT_REL_BASE)), 0))
         folder = out / version
         folder.mkdir(parents=True, exist_ok=True)
-        for old in folder.glob("gate_*.txt"):
+        for old in folder.glob("grid_gate_*.txt"):
             old.unlink()
         rows = []
         per_version[version] = {}
@@ -2496,7 +2496,7 @@ def gates_command(argv: list[str] | None = None) -> int:
                 body = (f"{GENERATED_HEADER}\n# by tools/decomp_grid.py gates (labels {','.join(labels)}): states toward the "
                         f"blocks of {f.name} no compared call ran. Never tracked, never promotes.\n"
                         + "\n".join(text) + "\n")
-                (folder / f"gate_{f.name}.txt").write_text(body, encoding="utf-8", newline="\n")
+                (folder / f"grid_gate_{f.name}.txt").write_text(body, encoding="utf-8", newline="\n")
                 per_version[version][f.name] = body
         table = "function\tstatus\tbranch\ttarget\tinput\tassumed\tpaths\tresult\n" + "\n".join(rows) + "\n"
         (out / f"gates-{version}.tsv").write_text(table, encoding="utf-8", newline="\n")
