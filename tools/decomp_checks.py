@@ -1,0 +1,173 @@
+"""Light checks of a decompilation batch (stage 2), in every version: the controls a batch reruns by hand before its
+tester, chained, one verdict line each. Never builds, never runs the oracle, the A/B bench or the game.
+
+Usage:
+  py -3 tools/decomp_checks.py [--game chibi-robo] [--versions GGTE01,GGTP01] [--bench-root CHECKOUT]
+                               [--only NAME,...] [--skip NAME,...] [--keep-going] [--log-dir DIR]
+                               [--proof-file PATH]
+
+Checks, in this order (cheapest first):
+  readable     tools/decomp_progress.py --require-readable: no automatic name, no readability alert
+  globals      tools/decomp_globals.py check, each version: every row of the globals table placed, none refused
+  proof        tools/decomp_progress.py --proof --require-fresh --json, with the ABSOLUTE digest file of the bench
+               checkout ([decomp] proof_digests under --bench-root, which holds tests/): every verified row fresh in
+               each version. Refuses stale-unit (as --require-fresh does) AND stale-shared and unknown (which
+               --require-fresh only prints: they block the close of a batch, notes/decisions.md 2026-11-02)
+  closure      tests/decomp/test_call_closure.py of the bench checkout (code and discs of both versions)
+  group-heads  tests/decomp/check_group_heads.py of the bench checkout, each version: 0 disagreement between the
+               oracle's cost group heads and the generated code. Needs generated/<game>/<ID>/recomp (the output of
+               tools/build.py): skipped, and said so, when this checkout has none (no build is ever started here)
+  selftest     tests/decomp/run_oracle_selftest.py of the bench checkout: the oracle's comparator and report on
+               synthetic cases (no game data; one clang build of the offline replay)
+
+The tests/ scripts are untracked: they are read from --bench-root (default: the main checkout, also from a worktree)
+and run with --root set to this checkout. Each check's whole output goes to --log-dir (default
+build/decomp-checks/<time>/<name>.txt); the screen gets one line per check.
+
+Exit codes: 0 every check run passed (skipped ones are listed); 1 a check failed (the first one, unless --keep-going);
+2 usage error."""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import decomp_oracle as do  # noqa: E402
+import decomp_proof as dp  # noqa: E402
+import toolchain as tc  # noqa: E402
+
+CHECKS = ["readable", "globals", "proof", "closure", "group-heads", "selftest"]
+
+
+def proof_verdict(text: str, versions: list[str]) -> tuple[bool, str]:
+    """(passed, summary) of decomp_progress.py --proof --json: every verified row fresh in every version; stale-unit,
+    stale-shared and unknown all refuse."""
+    try:
+        counts = json.loads(text)["proof"]["versions"]
+    except (ValueError, KeyError):
+        return False, "no proof report in the output"
+    parts, good = [], True
+    for v in versions:
+        c = counts.get(v)
+        if c is None:
+            return False, f"{v}: not in the proof report"
+        bad = {k: c.get(k, 0) for k in (dp.STALE_UNIT, dp.STALE_SHARED, dp.UNKNOWN) if c.get(k, 0)}
+        good &= not bad and c.get(dp.FRESH, 0) == c.get("verified", 0)
+        parts.append(f"{v} {c.get('verified', 0)} verified: {c.get(dp.FRESH, 0)} fresh"
+                     + "".join(f", {n} {k}" for k, n in bad.items()))
+    return good, "; ".join(parts)
+
+
+def last_line(text: str, *needles: str) -> str:
+    """Last line of `text` holding one of `needles` (else its last non-empty line)."""
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    for line in reversed(lines):
+        if any(n in line for n in needles):
+            return line
+    return lines[-1] if lines else "(no output)"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--game")
+    ap.add_argument("--versions", help="comma-separated version IDs (default: every version of game.toml)")
+    ap.add_argument("--bench-root", help="checkout holding tests/ (default: the main checkout)")
+    ap.add_argument("--only", help=f"comma-separated checks to run ({', '.join(CHECKS)})")
+    ap.add_argument("--skip", help="comma-separated checks not to run")
+    ap.add_argument("--keep-going", action="store_true", help="run every check even after a failure")
+    ap.add_argument("--proof-file", help="digest file to read instead of the bench checkout's (tests)")
+    ap.add_argument("--log-dir", help="folder of the full outputs (default build/decomp-checks/<time>)")
+    ns = ap.parse_args()
+    game = do.game_name(ns.game)
+    game_cfg = tc.load_game(game)
+    versions = do.versions_of(game_cfg, ns.versions)
+    bench = Path(ns.bench_root).resolve() if ns.bench_root else do.main_checkout()
+    chosen = ns.only.split(",") if ns.only else list(CHECKS)
+    chosen = [c for c in chosen if c not in (ns.skip.split(",") if ns.skip else [])]
+    unknown = [c for c in chosen if c not in CHECKS]
+    if unknown:
+        print(f"error: unknown check(s) {', '.join(unknown)} (known: {', '.join(CHECKS)})", file=sys.stderr)
+        return 2
+    logs = Path(ns.log_dir).resolve() if ns.log_dir else tc.ROOT / "build" / "decomp-checks" / time.strftime(
+        "%Y%m%d-%H%M%S")
+    logs.mkdir(parents=True, exist_ok=True)
+    root = str(tc.ROOT)
+    py = sys.executable
+    tests = bench / "tests" / "decomp"
+    digests = Path(ns.proof_file).resolve() if ns.proof_file else dp.proof_path(game_cfg, bench)
+
+    def run(name: str, cmd: list[str], cwd: str = root) -> tuple[int, str]:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        out = r.stdout + ("\n--- stderr ---\n" + r.stderr if r.stderr else "")
+        with (logs / f"{name}.txt").open("a", encoding="utf-8") as f:
+            f.write(f"$ {' '.join(cmd)}\n{out}\nexit {r.returncode}\n\n")
+        return r.returncode, out
+
+    results: list[tuple[str, str]] = []
+    failed = False
+    for name in chosen:
+        start = time.monotonic()
+        verdict, summary = "PASS", ""
+        if name == "readable":
+            code, out = run(name, [py, "tools/decomp_progress.py", game, "--require-readable"])
+            verdict = "PASS" if code == 0 else "FAIL"
+            summary = last_line(out, "auto names", "readability") if code else "0 automatic name, 0 readability alert"
+        elif name == "globals":
+            parts = []
+            for v in versions:
+                code, out = run(name, [py, "tools/decomp_globals.py", "--version", v, game, "check"])
+                parts.append(last_line(out, "placed", "refused"))
+                verdict = "FAIL" if code else verdict
+            summary = "; ".join(parts)
+        elif name == "proof":
+            if not digests or not digests.is_file():
+                verdict, summary = "FAIL", f"no digest file {digests} (the proofs cannot be read: not fresh)"
+            else:
+                code, out = run(name, [py, "tools/decomp_progress.py", game, "--proof", "--require-fresh",
+                                       "--proof-file", str(digests), "--json"])
+                good, summary = proof_verdict(out.split("\n--- stderr ---\n")[0], versions)
+                verdict = "PASS" if good and code == 0 else "FAIL"
+        elif name == "closure":
+            code, out = run(name, [py, str(tests / "test_call_closure.py"), "--root", root, "--data", str(bench)],
+                            cwd=str(bench))
+            verdict = "PASS" if code == 0 else "FAIL"
+            summary = last_line(out, "PASS", "FAIL", "/")
+        elif name == "group-heads":
+            have = [v for v in versions if (tc.ROOT / "generated" / game / v / "recomp").is_dir()]
+            missing = [v for v in versions if v not in have]
+            if missing:
+                verdict = "SKIP"
+                summary = (f"no generated/{game}/<ID>/recomp for {', '.join(missing)} in this checkout (output of "
+                           f"tools/build.py, never started here)")
+            if have:
+                code, out = run(name, [py, str(tests / "check_group_heads.py"), "--root", root, "--versions",
+                                       ",".join(have)], cwd=str(bench))
+                verdict = "FAIL" if code else ("SKIP" if missing else "PASS")
+                per = [l.split(" -> ")[0].strip() for l in out.splitlines() if "call-site disagreements" in l]
+                summary = ("; ".join(per) or last_line(out, "PASS", "FAIL")) + (
+                    f"; {summary}" if missing else "")
+        elif name == "selftest":
+            code, out = run(name, [py, str(tests / "run_oracle_selftest.py"), "--root", root], cwd=str(bench))
+            verdict = "PASS" if code == 0 else "FAIL"
+            summary = last_line(out, "PASS", "FAIL", "/")
+        seconds = time.monotonic() - start
+        print(f"{verdict:4} {name:11} {summary}  [{seconds:.0f} s]", flush=True)
+        results.append((name, verdict))
+        if verdict == "FAIL":
+            failed = True
+            if not ns.keep_going:
+                break
+    skipped = [n for n, v in results if v == "SKIP"]
+    print(f"{'FAILED' if failed else 'passed'}: {sum(v == 'PASS' for _, v in results)} passed, "
+          f"{sum(v == 'FAIL' for _, v in results)} failed, {len(skipped)} skipped"
+          f"{' (' + ', '.join(skipped) + ')' if skipped else ''}, {len(chosen) - len(results)} not run; "
+          f"versions {', '.join(versions)}; full outputs in {logs}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
