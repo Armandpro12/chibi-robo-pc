@@ -531,6 +531,9 @@ third batch (`lobj.c`).
   the fewest extra oracle executables that expose every decompiled function hidden by a decompiled caller, writes one
   functions table per extra (`--write-tables`), and checks stored results (`--check-label`). Not hashed by the oracle;
   the over-approximation of virtual calls and the hiding rule are `[hypothesis]` until an extra measures them.
+  A hidden function whose every way in passes through a function it calls directly (a cycle kept enabled) is
+  reported as `UNCOVERABLE` (exit code 1): no extra executable can expose it, and the main executable does not compare
+  it.
 - **Class and exception-table scanners** (`tools/rtti_scan.py`, `tools/extab_scan.py`,
   [#42](https://github.com/Armandpro12/chibi-robo-pc/issues/42) points 3 and 4; see [Technical
   notes](guide/technical.md#optional-class-and-exception-table-scanners)): in both US and PAL, 241 vtables (203 in the
