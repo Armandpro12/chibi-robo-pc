@@ -21,12 +21,24 @@ executable is made of; decomp_graph leaves every jump table and declared indirec
   is not its own ancestor: its outermost call is compared.
 
 Plan. Targets: every enabled function whose plan ancestors (below) are not empty, or the --targets given among them,
-minus, with --main-label, those the main executable already compared (also called outside a compared caller).
-  plan_ancestors(G) = ancestors(G) minus the functions G's original calls directly. Those are in a cycle with G, and
-  G's decompiled version calls them with GC_CALL, which needs them registered (gc_abi.h: a call to a function
-  disabled in the build shows in the caller's comparison as a call to address 0): they stay enabled, and the call of
-  G that enters the cycle from outside is the compared one. An ancestor that G reaches only through other code or
-  through a pointer (often a virtual call the closure follows to every class: an over-approximation) is disabled.
+minus, with --main-label, those the main executable already compared (also called outside a compared caller), minus
+the uncoverable ones (below).
+  plan_ancestors(G) = ancestors(G) minus kept(G), the functions G's original calls directly. Those are in a cycle with
+  G, and G's decompiled version calls them with GC_CALL, which needs them registered (gc_abi.h: a call to a function
+  disabled in the build shows in the caller's comparison as a call to address 0): they stay enabled. An ancestor that
+  G reaches only through other code or through a pointer (often a virtual call the closure follows to every class: an
+  over-approximation) is disabled.
+  With kept(G) enabled, G is compared only on a call that enters it while no kept function runs (a compared caller
+  runs G's original, gc_oracle.cpp above): through a way in that avoids kept(G). outside_entry looks for one, walking
+  G's callers backwards over the whole program (tools/decomp_functions.py ProgramIndex: the bl and the branches to
+  its entry, DOL and RELs; native replacements are no callers, their guest body does not run), around kept(G): a
+  caller chain ending at a function nothing calls (an entry point), or at a function whose callers are not all known
+  (address taken, a call from outside the known functions of the DOL). Found: G is "entered from outside"
+  [hypothesis until --check-label measures it]. None: every way into G passes through kept(G), so G is UNCOVERABLE:
+  not compared in the main executable, and no extra can expose it, since disabling a kept function breaks G's own
+  direct call to it. Measured case: two enabled functions calling each other directly, B called only by A, A called
+  from recompiled code: A compared on those calls, B never (0 compared calls, in every version). Such a target is
+  reported, not planned, and makes the exit code 1.
 An extra executable k makes the targets S_k comparable by disabling D_k = union of their plan ancestors; it is valid
 iff no target of S_k is in D_k. Two targets conflict iff one is in the other's plan ancestors, so the fewest extras is a
 colouring of that conflict graph. `best_plan`: the layered plan (strongly connected components of the targets in
@@ -47,22 +59,26 @@ build.py has no option to disable a row: an extra is built from a copy of the ta
 printed, never run.
 
 Check (--check-label L1,L2,...): from the stored results of a batch (tests/<game>/oracle/<label>/<ID>/, read with
-tools/decomp_oracle.py read_results), for each target: the labels whose executable exposed it (registered, and none of
-its ancestors registered: what each executable disabled is read from the functions it registers), the compared calls
-(game and synthetic cases) in each, and whether it was compared at least once. Exit code 1 if a target never was.
+tools/decomp_oracle.py read_results), for each hidden function (uncoverable ones included): the labels whose executable
+exposed it (registered, and none of its plan ancestors registered, nor, for an uncoverable one, its kept functions:
+what each executable disabled is read from the functions it registers), the compared calls (game and synthetic cases)
+in each, and whether it was compared at least once. Exit code 1 if a target never was.
 
 Limits [hypothesis until an extra measures it]: hiding is dynamic; a target exposed statically is compared only if a
 scenario calls it; a caller that the oracle cannot compare (not comparable) hides nothing, and a target reached outside
 every compared caller is compared in the main executable already (--main-label removes those). A closure that is
 partial (a row enabled by --decomp-enable with an unknown indirect site) may hide more than computed: listed.
+outside_entry errs towards "entered from outside": an address the code builds another way than
+gcimage.code_references sees is no way in it knows, and a call site outside the DOL's known functions (REL code)
+counts as an entry.
 
 Usage:
   py -3 tools/decomp_extras.py [--game G] [--versions ID,..] [--table FILE] [--indirect-calls FILE]
         [--decomp-enable NAME,..] [--targets NAME,..] [--main-label L] [--bench-root DIR] [--tag T]
         [--write-tables DIR] [--json FILE]
   py -3 tools/decomp_extras.py --check-label L1,L2,.. [same options]
-Exit code: 0 plan made / every target compared; 1 a target never compared (--check-label) or a plan check failed;
-2 refused. Read-only, except --write-tables and --json (files in the given place).
+Exit code: 0 plan made / every target compared; 1 a target never compared (--check-label), an uncoverable target, or a
+plan check failed; 2 refused. Read-only, except --write-tables and --json (files in the given place).
 """
 from __future__ import annotations
 
@@ -90,14 +106,56 @@ def ancestors(reach: dict[str, set[str]]) -> dict[str, set[str]]:
 
 
 def plan_ancestors(reach: dict[str, set[str]], direct: dict[str, set[str]]) -> dict[str, set[str]]:
-    """{G: the ancestors an extra disables to expose G}: every ancestor except those G calls directly. G's original
-    calls those in a cycle with G (G -> X -> ... -> G), and its decompiled version calls them with GC_CALL, which
-    needs them registered (gc_abi.h: a call to a disabled function shows as a call to address 0): they stay enabled,
-    and G's call that enters the cycle from outside is the one compared [hypothesis: --check-label measures it]. An
-    ancestor G reaches only through other code or a call through a pointer (often a virtual call the closure follows
-    to every class) is disabled: G reaches its guest address either way."""
+    """{G: the ancestors an extra disables to expose G}: every ancestor except kept(G), those G calls directly. G's
+    original calls those in a cycle with G (G -> X -> ... -> G), and its decompiled version calls them with GC_CALL,
+    which needs them registered (gc_abi.h: a call to a disabled function shows as a call to address 0): they stay
+    enabled, and G is compared only if a way into it avoids them (outside_entry, classify). An ancestor G reaches only
+    through other code or a call through a pointer (often a virtual call the closure follows to every class) is
+    disabled: G reaches its guest address either way."""
     anc = ancestors(reach)
     return {g: a - direct.get(g, set()) for g, a in anc.items()}
+
+
+def kept(reach: dict[str, set[str]], direct: dict[str, set[str]]) -> dict[str, set[str]]:
+    """{G: kept(G)} for every G that has some: the ancestors of G that G's original calls directly (a cycle)."""
+    anc = ancestors(reach)
+    return {g: a & direct.get(g, set()) for g, a in anc.items() if a & direct.get(g, set())}
+
+
+def outside_entry(target, keep: set, callers_of) -> tuple[list, str] | None:
+    """A way into `target` that avoids every function of `keep`, or None when every way passes through `keep`.
+    `callers_of(n)` gives (the functions that call n or branch to its entry, None) or (anything, the reason n's
+    callers are not all known). Walks callers backwards from `target` (breadth first, by sorted name), around `keep`;
+    returns ([n, ..., target], why n is a way in): n's callers are not all known, or nothing calls n (an entry point,
+    or never called). Generic nodes (names in tests, addresses in the game's graph)."""
+    via = {target: None}
+    todo = [target]
+    while todo:
+        n = todo.pop(0)
+        found, unknown = callers_of(n)
+        if unknown or not found:
+            chain = [n]
+            while via[chain[-1]] is not None:
+                chain.append(via[chain[-1]])
+            return chain, unknown or "nothing calls it (an entry point, or never called)"
+        for c in sorted(found):
+            if c not in keep and c not in via:
+                via[c] = n
+                todo.append(c)
+    return None
+
+
+def classify(reach: dict[str, set[str]], direct: dict[str, set[str]], outside: dict[str, str | None]) -> dict:
+    """What the plan and the check use, from the graph and outside_entry's verdicts (`outside`: {G with kept: the way
+    in found, or None}): hidden (names with an ancestor), plan (plan ancestors), uncoverable ({G: kept(G)}, every way
+    into G through kept(G)), expose ({G: the enabled functions none of which may be registered for G to be compared:
+    its plan ancestors, and also kept(G) if G is uncoverable})."""
+    anc = ancestors(reach)
+    plan_anc = plan_ancestors(reach, direct)
+    keep = kept(reach, direct)
+    unc = {g: k for g, k in keep.items() if g in outside and outside[g] is None}
+    return {"hidden": {n for n, a in anc.items() if a}, "plan": plan_anc, "uncoverable": unc,
+            "expose": {g: (anc[g] if g in unc else plan_anc[g]) for g in anc}}
 
 
 def _components(nodes: list[str], edges: dict[str, set[str]]) -> list[list[str]]:
@@ -353,7 +411,34 @@ def version_graph(game: str, game_cfg: dict, version: str) -> dict:
         direct[f.name] = {name_at[x] for x in scan(a).callees if x in name_at and x != a}
         if unknown:
             partial[f.name] = unknown
-    return {"reach": reach, "direct": direct, "partial": partial, "address": {f.name: a for a, f in entries}}
+    address = {f.name: a for a, f in entries}
+    # Ways into the functions that keep a direct callee enabled (a cycle): whole-program callers, only when needed.
+    outside: dict[str, str | None] = {}
+    keep = kept(reach, direct)
+    if keep:
+        import gcimage  # noqa: E402
+        import rtti_scan  # noqa: E402
+        rel_base = game_cfg.get("recomp", {}).get("rel_base", gcimage.DEFAULT_REL_BASE)
+        prog = gcimage.Program.load(dol, [m["path"] for m in layout], int(str(rel_base), 0))
+        index = df.ProgramIndex(game_cfg, version, prog, rtti_scan.sda_bases(prog))
+
+        def callers_of(n: int) -> tuple[set[int], str | None]:
+            if index.address_taken(n):
+                return set(), f"the address of {n:08X} is taken"
+            out = set()
+            for site in index.calls.get(n, []) + index.tail_jumps(n):
+                c = index.function_of(site)
+                if c is None:
+                    return set(), f"{n:08X} is called from {site:08X}, outside the DOL's known functions"
+                if c != n and c not in natives:  # a native's guest body does not run
+                    out.add(c)
+            return out, None
+
+        for g, k in sorted(keep.items()):
+            found = outside_entry(address[g], {address[x] for x in k}, callers_of)
+            outside[g] = None if found is None else " <- ".join(
+                f"{name_at.get(x, '')}{'@' if x in name_at else ''}{x:08X}" for x in reversed(found[0])) + f": {found[1]}"
+    return {"reach": reach, "direct": direct, "partial": partial, "address": address, "outside": outside}
 
 
 # --- tables, sources, commands -------------------------------------------------------------------------------------------
@@ -452,23 +537,28 @@ def main() -> int:
     report: dict = {"game": game, "table": str(df.config(game_cfg)[0]), "enabled": len(enabled), "versions": {}}
     status = 0
     anc_all: dict[str, set[str]] = {n: set() for n in enabled}
+    expose_all: dict[str, set[str]] = {n: set() for n in enabled}
     direct_all: dict[str, set[str]] = {n: set() for n in enabled}
     targets_all: set[str] = set()
+    classes = {v: classify(graphs[v]["reach"], graphs[v]["direct"], graphs[v]["outside"]) for v in versions}
     for v in versions:
         g = graphs[v]
-        hidden = {n for n, a in ancestors(g["reach"]).items() if a}
-        anc = plan_ancestors(g["reach"], g["direct"])
-        cycle_only = sorted(n for n in hidden if not anc[n])
-        targets = {n for n in hidden if anc[n] and (not wanted or n in wanted)}
+        cl = classes[v]
+        hidden, anc, unc = cl["hidden"], cl["plan"], cl["uncoverable"]
+        cycle_only = sorted(n for n in hidden if not anc[n] and n not in unc)
+        targets = {n for n in hidden if anc[n] and n not in unc and (not wanted or n in wanted)}
+        uncoverable = {n for n in unc if not wanted or n in wanted}
         compared_main: dict[str, int] = {}
         if args.main_label:
             agg, _ = do.read_results(bench, game, [args.main_label], v, kinds=kinds)
             compared_main = {n: a["compared"] + a["synthetic_compared"] for n, a in agg.items()}
             targets = {t for t in targets if not compared_main.get(t)}
+            uncoverable = {t for t in uncoverable if not compared_main.get(t)}
         groups, lower = best_plan(targets, anc)
         problems = check_plan(groups, targets, anc, g["direct"], enabled)
         for n in enabled:
             anc_all[n] |= anc.get(n, set())
+            expose_all[n] |= cl["expose"].get(n, set())
             direct_all[n] |= g["direct"].get(n, set())
         targets_all |= targets
         report["versions"][v] = {
@@ -477,8 +567,10 @@ def main() -> int:
             "partial_closures": g["partial"], "problems": problems,
             "wanted_not_hidden": sorted(wanted - hidden) if wanted else [],
             "ancestors": {t: sorted(anc[t]) for t in sorted(targets)},
+            "entered_from_outside": {n: w for n, w in sorted(g["outside"].items()) if w is not None},
+            "uncoverable": {t: {"kept": sorted(unc[t]), "ancestors": sorted(cl["expose"][t])} for t in sorted(uncoverable)},
             "main_compared": {t: compared_main.get(t, 0) for t in sorted(hidden)} if args.main_label else None}
-        if problems:
+        if problems or uncoverable:
             status = 1
     # One table per extra serves every version (one status column): the plan of the union of the versions' ancestors.
     groups, _ = best_plan(targets_all, anc_all)
@@ -496,7 +588,7 @@ def main() -> int:
         off = disabled_for(group, anc_all)
         left = enabled - off
         also = sorted(n for n in enabled - set(group) - off
-                      if anc_all[n] and not (anc_all[n] & left))
+                      if anc_all[n] and not (expose_all[n] & left))
         extra = {"tag": f"{args.tag}x{k}", "targets": group, "disable": sorted(off), "also_exposed": also,
                  "enabled": len(left), "excluded_sources": sorted(set(excluded_sources(game_cfg, left)) - main_out),
                  "decomp_enable": [n for n in enable if n not in off]}
@@ -512,8 +604,7 @@ def main() -> int:
         labels = [x for x in args.check_label.split(",") if x]
         report["check"] = {}
         for v in versions:
-            hidden = {n for n, a in ancestors(graphs[v]["reach"]).items() if a}
-            anc = plan_ancestors(graphs[v]["reach"], graphs[v]["direct"])
+            hidden, anc, unc = classes[v]["hidden"], classes[v]["expose"], classes[v]["uncoverable"]
             targets = (hidden & wanted) if wanted else hidden
             per_label: dict[str, dict] = {}
             for label in labels:
@@ -532,7 +623,7 @@ def main() -> int:
                 cmp_ = {lb: d["compared"].get(t, 0) for lb, d in per_label.items()
                         if not d.get("absent") and d["compared"].get(t, 0)}
                 state = "compared" if cmp_ else ("exposed_not_reached" if exp else "never_exposed")
-                rows_out[t] = {"state": state, "exposed_in": exp, "compared_in": cmp_,
+                rows_out[t] = {"state": state, "exposed_in": exp, "compared_in": cmp_, "uncoverable": t in unc,
                                "hidden_in": [lb for lb, d in per_label.items() if not d.get("absent")
                                              and t in d["registered"] and lb not in exp],
                                "ancestors": sorted(anc[t])}
@@ -554,12 +645,18 @@ def main() -> int:
 def print_report(r: dict, args) -> None:
     print(f"{r['game']}: {r['enabled']} enabled functions ({r['table']})")
     for v, d in r["versions"].items():
-        print(f"  {v}: {len(d['hidden'])} hidden by a decompiled caller, {len(d['targets'])} targets -> "
+        print(f"  {v}: {len(d['hidden'])} hidden by a decompiled caller, {len(d['uncoverable'])} uncoverable, "
+              f"{len(d['targets'])} targets -> "
               f"{len(d['extras'])} extra executable(s); largest set of targets in mutual conflict {d['lower_bound']}"
               f"{' (optimal)' if d['optimal'] else ' (NOT proven optimal)'}")
         if d["cycle_only"]:
-            print(f"    hidden only by functions they call directly (a cycle; compared when entered from outside it, "
-                  f"not planned): {', '.join(d['cycle_only'])}")
+            print(f"    hidden only by functions they call directly (a cycle; not planned, compared on the way in that "
+                  f"avoids them [hypothesis until --check-label]): {', '.join(d['cycle_only'])}")
+        for n in d["cycle_only"]:
+            print(f"      {n}: way in {d['entered_from_outside'].get(n, '-')}")
+        for t, x in d["uncoverable"].items():
+            print(f"    UNCOVERABLE {t}: every way in passes through {', '.join(x['kept'])}, which it calls directly "
+                  f"(kept enabled): never compared, and no extra can expose it")
         if d["partial_closures"]:
             print(f"    partial closures (may hide more): {', '.join(sorted(d['partial_closures']))}")
         if d["wanted_not_hidden"]:
@@ -600,9 +697,12 @@ def print_report(r: dict, args) -> None:
                   f"{', '.join(d['exposes']) or 'no target'}{' (read problems: %d)' % d['read_problems'] if d['read_problems'] else ''}")
         missing = {t: x for t, x in c["targets"].items() if x["state"] != "compared"}
         print(f"  targets: {len(c['targets'])}, compared at least once: {len(c['targets']) - len(missing)}")
+        if missing:
+            print(f"  never compared: {', '.join(t + (' (UNCOVERABLE)' if x['uncoverable'] else '') for t, x in missing.items())}")
         for t, x in c["targets"].items():
             where = ", ".join(f"{lb} {n}" for lb, n in x["compared_in"].items()) or "-"
-            print(f"    {x['state']:20s} {t}: compared in {where}; exposed in {', '.join(x['exposed_in']) or '-'}")
+            print(f"    {x['state']:20s} {t}: compared in {where}; exposed in {', '.join(x['exposed_in']) or '-'}"
+                  f"{' (UNCOVERABLE)' if x['uncoverable'] else ''}")
 
 
 if __name__ == "__main__":
