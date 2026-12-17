@@ -2069,9 +2069,10 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
     ORIGINAL code references it (the scanner of rule 4). Names, status and evidence are a human's: left as TODO.
     A target is only given when the original confirms its address in every version (issue #85: an address read from
     the symbol map or `externals` can be wrong): the original code of the unit's functions references
-    [address, address + size) (decomp_globals.references; branch_references for kind function), or a word of the
-    unit's own data where our object has an address relocation holds it, or it is an own data object whose bytes
-    prove its place (unique_in_original); otherwise a TODO, never a row. A REL unit: rel_unit_rows."""
+    the S + A of each relocation of our code to it (decomp_globals.references; branch_references for a branch), or
+    a word of the unit's own data where our object has an address relocation holds it (unmatched), or it is an own
+    data object whose bytes prove its place (unique_in_original); otherwise a TODO, never a row.
+    A REL unit: rel_unit_rows."""
     dg = globals_tools()
     unit = next((u for u in cfg["unit"] if u["name"] == unit_name), None)
     if unit is None:
@@ -2124,17 +2125,20 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
                 if obj is None:
                     continue
                 key, size, addr = ("own", obj["name"], obj["shndx"], obj["value"]), obj["size"], resolve(obj)
+                sa = None if addr is None else addr + sym["value"] + add - obj["value"]
                 by_bytes = (obj["shndx"], obj["value"]) in placed and unique_in_original(
                     dol, placed[(obj["shndx"], obj["value"])], own_data_bytes(ours, obj["shndx"], obj, resolve))
             else:
                 key = ("sym", sym["name"])
                 addr = resolve(sym)
                 size = 4 if t == R_PPC_REL24 else (sym["size"] if sym["shndx"] not in (0, text) else None)
+                sa = None if addr is None else addr + add
                 by_bytes = sym["type"] == 1 and (sym["shndx"], sym["value"]) in placed and unique_in_original(
                     dol, placed[(sym["shndx"], sym["value"])], own_data_bytes(ours, sym["shndx"], sym, resolve))
             row = targets.setdefault(key, dict(name=key[1], addr={}, size=size, branch=False, sizes={}, by_bytes={},
-                                               own=key[0] == "own" or sym["shndx"] not in (0, text)))
+                                               sa={}, own=key[0] == "own" or sym["shndx"] not in (0, text)))
             row["addr"].setdefault(v, set()).add(addr)
+            row["sa"].setdefault(v, set()).add((t == R_PPC_REL24, sa))
             row["by_bytes"][v] = by_bytes
             row["branch"] |= t == R_PPC_REL24
             if size is None and addr is not None and addr in sizes:
@@ -2183,12 +2187,13 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
                 hits = dg.branch_references(lays[ref], *rng) if kind == "function" else dg.references(lays[ref], *rng)
                 if any(addrs[ref] <= h.address < addrs[ref] + size for h in hits):
                     used.append(by_addr.get(faddr, f"{faddr:08X}"))
-            unconfirmed = [v for v in vids if not r["by_bytes"].get(v) and not confirmed(
-                dg, fns, by_addr, lays[v], v, unit_ranges, addrs[v], size, kind, words[v], scans)]
-            if unconfirmed:
+            missing = {v: [] if r["by_bytes"].get(v) else
+                       unmatched(dg, fns, by_addr, lays[v], v, unit_ranges, r["sa"][v], words[v], scans) for v in vids}
+            if any(missing.values()):
                 todos.append(f"{r['name']}: not referenced by the original ("
-                             + ", ".join(f"{v} {addrs[v]:08X}+0x{size:X}" for v in unconfirmed)
-                             + ": no reference of the unit's original code or relocated data word in it)")
+                             + ", ".join(f"{v} {addrs[v]:08X}+0x{size:X}" for v in vids if missing[v])
+                             + ": no reference of the unit's original code or relocated data word to "
+                             + ", ".join(f"{v} {a:08X}" for v in vids for a in missing[v]) + ")")
                 continue
             rows.append(dict(name=r["name"], us_addr=f"{addrs[vids[0]]:08X}", pal_addr=f"{addrs[vids[1]]:08X}"
                              if len(vids) > 1 else "-", size=f"{size:X}", section=section, kind=kind,
@@ -2392,22 +2397,36 @@ def unique_in_original(dol: bytes, addr: int, want: bytes | None) -> bool:
     return first == addr - a and data.find(want, first + 1) == -1
 
 
-def confirmed(dg, fns, by_addr: dict, lay, version: str, unit_ranges: list, addr: int, size: int, kind: str,
-              words: set[int], scans: dict) -> bool:
-    """Whether the original of a DOL unit confirms a target [addr, addr + size) in `version` (unit_rows, #85): a
-    reference of the original code of one of the unit's functions (decomp_globals.references; branch_references
-    for kind function), or a relocated word of the unit's own data. `scans` caches the scans by (version, function).
-    A function whose range is unknown is skipped (unit_rows already gives its TODO through used_by)."""
-    if any(addr <= w < addr + size for w in words):
+def relocated_access(dg, lay, start: int, ref) -> bool:
+    """Whether a reference of decomp_globals.references is an access the linker relocated (an r13/r2 access, or a
+    D-form whose immediate is the low half of the target on a lis base), not one through a base register an update
+    form moved (lwzu then lwz 4(r): a field of the object reached, not its relocated address).
+    shortcut: an updated base that is 64 KiB aligned passes as relocated; rare, upgrade if a witness shows one."""
+    if ref.how != "abs":
         return True
-    for _, faddr in unit_ranges:
-        if (version, faddr) not in scans:
+    word = dg._words(lay.text, start + ref.offset, 4)[0]
+    return (ref.address - dg._sext16(word & 0xFFFF)) & 0xFFFF == 0
+
+
+def unmatched(dg, fns, by_addr: dict, lay, version: str, unit_ranges: list, sas: set, words: set[int],
+              scans: dict) -> list[int]:
+    """The S + A of our code's relocations to a target (`sas`: (is a branch, S + A)) that the original of a DOL unit
+    does not have in `version` (unit_rows, #85): each must be the exact address of a reference of the original code
+    of one of the unit's functions that the linker relocated (relocated_access; for a branch, a target of
+    branch_references) or a
+    relocated word of the unit's own data. A reference that only falls inside the object proves no address (a
+    neighbour's access). `scans` caches the scans by version. A function whose range is unknown is skipped (unit_rows
+    already gives its TODO through used_by)."""
+    if version not in scans:
+        refs, branches = set(), set()
+        for _, faddr in unit_ranges:
             rng = fns.range(by_addr.get(faddr, f"{faddr:08X}"), version)
-            scans[(version, faddr)] = ([], []) if isinstance(rng, str) else \
-                (dg.references(lay, *rng), dg.branch_references(lay, *rng))
-        if any(addr <= h.address < addr + size for h in scans[(version, faddr)][kind == "function"]):
-            return True
-    return False
+            if not isinstance(rng, str):
+                refs |= {h.address for h in dg.references(lay, *rng) if relocated_access(dg, lay, rng[0], h)}
+                branches |= {h.address for h in dg.branch_references(lay, *rng)}
+        scans[version] = (refs, branches)
+    refs, branches = scans[version]
+    return sorted(sa for branch, sa in sas if sa not in (branches if branch else refs) and sa not in words)
 
 
 def fn_range(fns, by_addr: dict, addr: int, version: str) -> tuple[int, int]:
