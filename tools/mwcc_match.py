@@ -286,8 +286,8 @@ def refuse_rel(unit: dict, what: str) -> None:
 
 
 class Rel:
-    """A REL module of a version: its sections (named in the order dtk names them: the sections that have a size, or
-    the bss section, by index) and its relocation table {(section, offset): (type, module, target section, addend)}.
+    """A REL module of a version: its sections (named in the order dtk names them: the sections that have a size, by
+    index) and its relocation table {(section, offset): (type, module, target section, addend)}.
     A relocation to module 0 targets the DOL address `addend` (the raw bytes of a call into the DOL point to
     `_unresolved` until the module is linked: issue #81); one to the module itself, its section + addend."""
 
@@ -296,13 +296,23 @@ class Rel:
         self.path, self.data = path, data
         self.id, _, _, nsec, secoff = struct.unpack_from(">5I", data, 0)
         imp_off, imp_size = struct.unpack_from(">II", data, 0x28)
-        bss_index, bss_size = data[0x33], struct.unpack_from(">I", data, 0x20)[0]
+        bss_size = struct.unpack_from(">I", data, 0x20)[0]
         self.sections = [struct.unpack_from(">II", data, secoff + i * 8) for i in range(nsec)]  # (offset | exec, size)
-        present = [i for i, (o, n) in enumerate(self.sections) if n and (o & ~1 or i == bss_index)]
-        if bss_size and bss_index and bss_index not in present:
-            present = sorted(present + [bss_index])
+        # The bss is the section with a size and no offset in the file, as our OSLink places it
+        # (runtime/core/hle/oslink.c); the header's bssSection byte (tools/gcinfo.py) is 0 in the files.
+        bss = [i for i, (o, n) in enumerate(self.sections) if n and not o & ~1]
+        if len(bss) > 1:
+            raise SystemExit(f"error: {path.name}: sections {bss} have a size and no offset, a REL has one bss at most")
+        if (self.sections[bss[0]][1] if bss else 0) != bss_size:
+            raise SystemExit(f"error: {path.name}: bss section {bss} of size "
+                             f"0x{self.sections[bss[0]][1] if bss else 0:X}, the header's bssSize is 0x{bss_size:X}")
+        present = [i for i, (o, n) in enumerate(self.sections) if n]
         if len(names) != len(present):
             raise SystemExit(f"error: {path.name}: dtk names {len(names)} sections, the REL has {len(present)}")
+        for name, i in zip(names, present):
+            kind = "bss" if i in bss else "code" if self.sections[i][0] & 1 else "data"
+            if kind != {".text": "code", ".bss": "bss"}.get(name, "data"):
+                raise SystemExit(f"error: {path.name}: dtk names section {i} {name}, the REL's section {i} is {kind}")
         self.index = dict(zip(names, present))
         self.name = {i: n for n, i in self.index.items()}
         code = [i for i, (o, n) in enumerate(self.sections) if o & 1 and n]
