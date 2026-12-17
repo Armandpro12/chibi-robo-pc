@@ -4,7 +4,10 @@ games/<game>/matching.toml).
 
 Subcommands:
   split    <game> --version ID   split the reference objects of every unit out of the user's DOL with dtk
-                                 (output: <out>/<ID>/split/, ignored by Git)
+                                 (output: <out>/<ID>/split/, ignored by Git). REL units (`module` key, see the REL
+                                 section of the code): a second dtk run on the DOL plus their modules
+                                 (<out>/<ID>/split-rel/<module>/obj/), then every relocation of each reference object
+                                 is checked against the REL file's relocation table (exit 2 if one disagrees)
   compile  <game> --version ID [--unit NAME] [--compiler GC/x] [--extra-flag F]...
                                  compile the unit source with CodeWarrior (output: <out>/<ID>/obj/)
   diff     <game> --version ID [--unit NAME] [--source FILE] [--show FUNCTION] [--record]
@@ -21,8 +24,12 @@ Subcommands:
                                  the unit's (weak inline functions such as destructors, kept from another unit in the
                                  original) are not compared; their exception table entries are left out; a reference
                                  to one resolves through `externals`.
+                                 REL unit: addresses are module locations (printed m<id>:s<section>+<offset>), a call
+                                 into the DOL resolves through the REL's relocation table (module 0 + addend), never
+                                 through the raw bl (which points to _unresolved); relocated own data of a REL unit is
+                                 a difference (not compared yet); --record and --check-recorded refuse REL units (exit 2).
                                  --source compiles another copy of the unit's source (counter-tests);
-                                 --config reads another copy of matching.toml.
+                                 --config (split, compile, diff) reads another copy of matching.toml.
                                  --check-recorded compares the rows of matching.tsv with this measure instead (exit 1
                                  and a STALE line per row recorded otherwise).
                                  --record writes the result rows of this version into games/<game>/decomp/matching.tsv
@@ -243,16 +250,223 @@ def obj_name(unit: dict) -> str:
     return re.sub(r"\.(c|cpp)$", "", unit["name"]) + ".o"
 
 
+# --- REL modules ---------------------------------------------------------------------------------------------------
+# A unit with `module = "<name>"` is code of the REL module <name>.rel of the version's `rel_dir`. Its values in
+# matching.toml are offsets in the module's sections, as the functions table counts a REL row: `text` and `functions`
+# in its code section, `sections` and `section_ends` in the named section; an `externals` value is a DOL address
+# (integer) or a place in the module ("<section>:0x<offset>", dtk's notation). The tool turns them into module
+# locations (Rel.addr): a number above every DOL address, so that a place in the module and one in the DOL never
+# compare equal. The reference objects come from a dtk split of the DOL plus the modules (split-rel/<module>/obj/),
+# and every relocation of a reference object is checked against the REL file's own relocation table (check_rel).
+
+REL_SPACE = 1 << 32  # module locations: module id << 32 | section index << 24 | offset; DOL addresses stay below
+R_DOLPHIN_NOP, R_DOLPHIN_SECTION, R_DOLPHIN_END = 201, 202, 203
+
+
+def is_rel(unit: dict) -> bool:
+    return bool(unit.get("module"))
+
+
+def dol_units(cfg: dict) -> list[dict]:
+    return [u for u in cfg["unit"] if not is_rel(u)]
+
+
+def refuse_rel(unit: dict, what: str) -> None:
+    if is_rel(unit):
+        raise SystemExit(f"error: {unit['name']} is a REL unit (module {unit['module']}): {what} handles DOL units only")
+
+
+class Rel:
+    """A REL module of a version: its sections (named in the order dtk names them: the sections that have a size, or
+    the bss section, by index) and its relocation table {(section, offset): (type, module, target section, addend)}.
+    A relocation to module 0 targets the DOL address `addend` (the raw bytes of a call into the DOL point to
+    `_unresolved` until the module is linked: issue #81); one to the module itself, its section + addend."""
+
+    def __init__(self, path: Path, names: list[str]):
+        data = path.read_bytes()
+        self.path, self.data = path, data
+        self.id, _, _, nsec, secoff = struct.unpack_from(">5I", data, 0)
+        imp_off, imp_size = struct.unpack_from(">II", data, 0x28)
+        bss_index, bss_size = data[0x33], struct.unpack_from(">I", data, 0x20)[0]
+        self.sections = [struct.unpack_from(">II", data, secoff + i * 8) for i in range(nsec)]  # (offset | exec, size)
+        present = [i for i, (o, n) in enumerate(self.sections) if n and (o & ~1 or i == bss_index)]
+        if bss_size and bss_index and bss_index not in present:
+            present = sorted(present + [bss_index])
+        if len(names) != len(present):
+            raise SystemExit(f"error: {path.name}: dtk names {len(names)} sections, the REL has {len(present)}")
+        self.index = dict(zip(names, present))
+        self.name = {i: n for n, i in self.index.items()}
+        code = [i for i, (o, n) in enumerate(self.sections) if o & 1 and n]
+        self.text = code[0]
+        self.relocs = {}
+        for j in range(imp_size // 8):
+            module, pos = struct.unpack_from(">II", data, imp_off + j * 8)
+            sec, off = None, 0
+            while True:
+                delta, typ, s, add = struct.unpack_from(">HBBI", data, pos)
+                pos += 8
+                if typ == R_DOLPHIN_END:
+                    break
+                if typ == R_DOLPHIN_SECTION:
+                    sec, off = s, 0
+                    continue
+                off += delta
+                if typ != R_DOLPHIN_NOP:
+                    self.relocs[(sec, off)] = (typ, module, s, add)
+
+    def addr(self, section: int, offset: int) -> int:
+        return self.id * REL_SPACE + (section << 24) + offset
+
+    def section(self, name: str) -> int:
+        if name not in self.index:
+            raise SystemExit(f"error: {self.path.name} has no section {name} (sections: {', '.join(self.index)})")
+        return self.index[name]
+
+    def place(self, value) -> int:
+        """An `externals` value: a DOL address, or "<section>:0x<offset>" in the module."""
+        if isinstance(value, int):
+            return value
+        m = re.fullmatch(r"(\S+):0x([0-9A-Fa-f]+)", value)
+        if not m:
+            raise SystemExit(f"error: {value!r}: a REL place is written <section>:0x<offset>")
+        return self.addr(self.section(m.group(1)), int(m.group(2), 16))
+
+    def target(self, entry: tuple) -> int | None:
+        """S + A of a relocation table entry; None for another module (never equal to anything)."""
+        typ, module, sec, add = entry
+        if module == 0:
+            return add
+        return self.addr(sec, add) if module == self.id else None
+
+    def bytes(self, addr: int, size: int) -> bytes | None:
+        """Bytes at a module location, None outside the module's sections with content (bss, the DOL)."""
+        if addr // REL_SPACE != self.id:
+            return None
+        sec, off = (addr % REL_SPACE) >> 24, addr & 0xFFFFFF
+        if sec >= len(self.sections):
+            return None
+        o, n = self.sections[sec]
+        o &= ~1
+        if not o or off + size > n:
+            return None
+        return self.data[o + off:o + off + size]
+
+
+def show_addr(addr: int | None) -> str:
+    """An address as the reports print it: 8 hex digits in the DOL, m<id>:<section>+<offset> in a module."""
+    if addr is None:
+        return "?"
+    if addr < REL_SPACE:
+        return f"{addr:08X}"
+    return f"m{addr // REL_SPACE}:s{(addr % REL_SPACE) >> 24}+{addr & 0xFFFFFF:X}"
+
+
+def rel_paths(cfg: dict, vid: str, module: str) -> tuple[Path, Path]:
+    """(the REL file of a module, the folder of dtk's configuration of it, written by split)."""
+    ver = version(cfg, vid)
+    if not ver.get("rel_dir"):
+        raise SystemExit(f"error: matching.toml gives no rel_dir for {vid}")
+    return ROOT / ver["rel_dir"] / f"{module}.rel", out_dir(cfg, vid) / "config-rel" / module
+
+
+_RELS: dict = {}
+
+
+def rel_module(cfg: dict, vid: str, module: str) -> Rel:
+    """The REL module, its sections named as the split's dtk configuration names them (run split first)."""
+    path, conf = rel_paths(cfg, vid, module)
+    key = (path, conf)
+    if key not in _RELS:
+        splits = conf / "splits.txt"
+        if not path.is_file():
+            raise SystemExit(f"error: REL not found: {path} (extract the user's disc first)")
+        if not splits.is_file():
+            raise SystemExit(f"error: no dtk configuration of {module} for {vid}: {splits} (run split)")
+        names, inside = [], False
+        for line in splits.read_text(encoding="utf-8").splitlines():
+            if line.strip() == "Sections:":
+                inside = True
+            elif inside and line.startswith("\t"):
+                names.append(line.split()[0])
+            elif inside:
+                break
+        _RELS[key] = Rel(path, names)
+    return _RELS[key]
+
+
+def locations(cfg: dict, unit: dict, vid: str) -> dict:
+    """The unit's values for the version, as addresses: functions, externals, sections, section_ends. A DOL
+    unit: as matching.toml gives them; a REL unit: module locations (see the REL section above)."""
+    col = list(cfg["versions"]).index(vid)
+    if is_rel(unit):
+        rel = rel_module(cfg, vid, unit["module"])
+        code = lambda v: rel.addr(rel.text, v)  # noqa: E731
+        sec = lambda n, v: rel.addr(rel.section(n), v)  # noqa: E731
+        ext = rel.place
+    else:
+        code, sec, ext = (lambda v: v), (lambda n, v: v), (lambda v: v)
+    return dict(functions={n: code(a[col]) for n, a in unit["functions"].items()},
+                externals={n: ext(a[col]) for n, a in unit.get("externals", {}).items()},
+                sections={n: sec(n, a[col]) for n, a in unit.get("sections", {}).items()},
+                section_ends={n: sec(n, a[col]) for n, a in unit.get("section_ends", {}).items()})
+
+
+def reference_path(cfg: dict, unit: dict, vid: str) -> Path:
+    if is_rel(unit):
+        return out_dir(cfg, vid) / "split-rel" / unit["module"] / "obj" / obj_name(unit)
+    return out_dir(cfg, vid) / "split" / "obj" / obj_name(unit)
+
+
+def check_rel(rel: Rel, ref: Elf, resolve, start: int, end: int) -> tuple[int, list[str]]:
+    """Every relocation of the reference object's .text against the REL file: an entry of the REL's relocation table
+    at the same place with the same type and S + A, or, for a branch inside the module's code (the linker resolves
+    those, the table has no entry), the branch's target in the REL's own bytes. Every entry of the table between
+    `start` and `end` (offsets in the code section) must be in the reference object. Returns (relocations checked,
+    problems): a problem means dtk's names or the section names disagree with the file (a tool error)."""
+    t = ref.section_index(".text")
+    problems, seen, n = [], set(), 0
+    code_off = rel.sections[rel.text][0] & ~1
+    for off, (typ, sym, add) in sorted(ref.relocs(t).items()):
+        n += 1
+        got = resolve(sym)
+        got = None if got is None else got + add
+        key = (rel.text, start + off)
+        entry = rel.relocs.get(key)
+        seen.add(key)
+        if entry is not None:
+            want = rel.target(entry)
+            if entry[0] != typ or want is None or got != want:
+                problems.append(f"+{start + off:X}: reference {typ} {sym['name']}+{add:X} = {show_addr(got)}, REL "
+                                f"{entry[0]} module {entry[1]} = {show_addr(want)}")
+            continue
+        if typ in (R_PPC_REL24, R_PPC_REL14):
+            word, = struct.unpack_from(">I", rel.data, code_off + start + off)
+            disp = word & (0x03FFFFFC if typ == R_PPC_REL24 else 0xFFFC)
+            bits = 26 if typ == R_PPC_REL24 else 16
+            if disp >> (bits - 1):
+                disp -= 1 << bits
+            want = rel.addr(rel.text, start + off + disp)
+            if got != want:
+                problems.append(f"+{start + off:X}: reference branch to {sym['name']} = {show_addr(got)}, REL bytes "
+                                f"{show_addr(want)}")
+            continue
+        problems.append(f"+{start + off:X}: reference relocation {typ} to {sym['name']}, none in the REL")
+    for (sec, off), entry in sorted(rel.relocs.items()):
+        if sec == rel.text and start <= off < end and (sec, off) not in seen:
+            problems.append(f"+{off:X}: REL relocation {entry[0]} module {entry[1]} missing from the reference object")
+    return n, problems
+
+
 # --- split ---------------------------------------------------------------------------------------------------------
 
-def cmd_split(cfg: dict, args) -> int:
-    vid = args.version
+def split_dol(cfg: dict, vid: str, dus: list[dict]) -> int:
+    """dtk split of the DOL with the DOL units' bounds (output: <out>/<ID>/split/)."""
     ver = version(cfg, vid)
     out = out_dir(cfg, vid)
     conf = out / "config"
     conf.mkdir(parents=True, exist_ok=True)
     by_addr = {}
-    for u in cfg["unit"]:
+    for u in dus:
         col = list(cfg["versions"]).index(vid)
         for fname, addrs in u["functions"].items():
             by_addr[addrs[col]] = fname
@@ -266,7 +480,7 @@ def cmd_split(cfg: dict, args) -> int:
                 line = f"{by_addr[a]} = .text:0x{a:08X};{m.group(3)}"
                 seen.add(a)
             lines.append(line)
-    for u in cfg["unit"]:
+    for u in dus:
         col = list(cfg["versions"]).index(vid)
         starts = sorted(a[col] for a in u["functions"].values()) + [u["text"][vid][1]]
         for a, nxt in zip(starts, starts[1:]):
@@ -278,7 +492,7 @@ def cmd_split(cfg: dict, args) -> int:
         ".ctors      type:rodata", ".dtors      type:rodata", ".rodata     type:rodata", ".data       type:data",
         ".bss        type:bss", ".sdata      type:data", ".sbss       type:bss", ".sdata2     type:rodata",
         ".sbss2      type:bss")] + [""]
-    for u in cfg["unit"]:
+    for u in dus:
         s, e = u["text"][vid]
         splits += [f"{u['name']}:", f"\t.text       start:0x{s:08X} end:0x{e:08X}", ""]
     (conf / "splits.txt").write_text("\n".join(splits), encoding="utf-8")
@@ -295,6 +509,81 @@ def cmd_split(cfg: dict, args) -> int:
                            stdout=f, stderr=subprocess.STDOUT)
     print(f"dtk split {vid}: exit {r.returncode}, log {log}")
     return 0 if r.returncode == 0 else 2
+
+
+def split_rel(cfg: dict, vid: str, rus: list[dict]) -> int:
+    """dtk split of the DOL plus the REL modules of the REL units (output: <out>/<ID>/split-rel/<module>/obj/), in a
+    run of its own (config-rel/), so that the DOL units' split never changes. The DOL gets the version's dtk symbols
+    as they are (names of the modules' calls into it) and no unit; a module gets only its units' functions, at their
+    offsets in its code section, and dtk names its sections and its other symbols itself. Then each REL unit's
+    reference object is checked against its REL file (check_rel)."""
+    ver = version(cfg, vid)
+    col = list(cfg["versions"]).index(vid)
+    out = out_dir(cfg, vid)
+    conf = out / "config-rel"
+    conf.mkdir(parents=True, exist_ok=True)
+    dol = ROOT / ver["dol"]
+    if not dol.is_file():
+        raise SystemExit(f"error: DOL not found: {dol} (extract the user's disc first)")
+    dol_syms = (ROOT / ver["symbols"]).read_text(encoding="utf-8") if ver.get("symbols") else ""
+    (conf / "symbols.txt").write_text(dol_syms, encoding="utf-8")
+    (conf / "splits.txt").write_text("Sections:\n" + "".join(f"\t{s}\n" for s in (
+        ".init       type:code", "extab       type:rodata", "extabindex  type:rodata", ".text       type:code",
+        ".ctors      type:rodata", ".dtors      type:rodata", ".rodata     type:rodata", ".data       type:data",
+        ".bss        type:bss", ".sdata      type:data", ".sbss       type:bss", ".sdata2     type:rodata",
+        ".sbss2      type:bss")), encoding="utf-8")
+    yml = [f"name: {vid}", f"object: {dol.as_posix()}", f"symbols: {(conf / 'symbols.txt').as_posix()}",
+           f"splits: {(conf / 'splits.txt').as_posix()}", "mw_comment_version: 8", "write_asm: false", "modules:"]
+    modules = sorted({u["module"] for u in rus})
+    for m in modules:
+        rel_path, mconf = rel_paths(cfg, vid, m)
+        if not rel_path.is_file():
+            raise SystemExit(f"error: REL not found: {rel_path} (extract the user's disc first)")
+        mconf.mkdir(parents=True, exist_ok=True)
+        lines, splits = [], []
+        for u in (u for u in rus if u["module"] == m):
+            starts = sorted((a[col], n) for n, a in u["functions"].items())
+            ends = [a for a, _ in starts[1:]] + [u["text"][vid][1]]
+            lines += [f"{n} = .text:0x{a:08X}; // type:function size:0x{e - a:X} scope:global"
+                      for (a, n), e in zip(starts, ends)]
+            s, e = u["text"][vid]
+            splits += [f"{u['name']}:", f"\t.text       start:0x{s:08X} end:0x{e:08X}", ""]
+        (mconf / "symbols.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (mconf / "splits.txt").write_text("\n".join(splits), encoding="utf-8")
+        yml += [f"- object: {rel_path.as_posix()}", f"  symbols: {(mconf / 'symbols.txt').as_posix()}",
+                f"  splits: {(mconf / 'splits.txt').as_posix()}"]
+    (conf / "config.yml").write_text("\n".join(yml) + "\n", encoding="utf-8")
+    dtk = tool_path(cfg, "dtk", "GC_DTK")
+    log = out / "split-rel.log"
+    with open(log, "w", encoding="utf-8") as f:
+        r = subprocess.run([str(dtk), "--no-color", "dol", "split", str(conf / "config.yml"), str(out / "split-rel")],
+                           stdout=f, stderr=subprocess.STDOUT)
+    print(f"dtk split {vid} (modules {', '.join(modules)}): exit {r.returncode}, log {log}")
+    if r.returncode != 0:
+        return 2
+    _RELS.clear()  # the section names come from the configuration dtk just rewrote
+    bad = 0
+    for u in rus:
+        rel, ref = rel_module(cfg, vid, u["module"]), Elf(reference_path(cfg, u, vid).read_bytes())
+        s, e = u["text"][vid]
+        n, problems = check_rel(rel, ref, ref_resolver(cfg, vid, u, ref), s, e)
+        for p in problems:
+            print(f"  {u['name']}: {p}")
+        print(f"{u['name']}: {n} relocations of the reference object checked against {rel.path.name}, "
+              f"{len(problems)} disagree")
+        bad += len(problems)
+    return 2 if bad else 0
+
+
+def cmd_split(cfg: dict, args) -> int:
+    vid = args.version
+    dus, rus = dol_units(cfg), [u for u in cfg["unit"] if is_rel(u)]
+    worst = 0
+    if dus or not rus:
+        worst = split_dol(cfg, vid, dus)
+    if rus:
+        worst = max(worst, split_rel(cfg, vid, rus))
+    return worst
 
 
 # --- compile -------------------------------------------------------------------------------------------------------
@@ -401,12 +690,10 @@ def our_resolver(cfg: dict, unit: dict, vid: str, ours: Elf, placed: dict | None
     function, a function that is not the unit's (weak, kept from another unit in the original) by its `externals`
     entry, an own data object where `placed` found it in the DOL (place_own_data: None if it was not found), a
     section symbol at the place the unit's `sections` table gives. Anything else: None."""
-    col = list(cfg["versions"]).index(vid)
     ver = version(cfg, vid)
     names = read_map(ROOT / ver["map"]) if ver.get("map") else {}
-    funcs = {n: a[col] for n, a in unit["functions"].items()}
-    externals = {n: a[col] for n, a in unit.get("externals", {}).items()}
-    places = {n: a[col] for n, a in unit.get("sections", {}).items()}
+    loc = locations(cfg, unit, vid)
+    funcs, externals, places = loc["functions"], loc["externals"], loc["sections"]
     text = ours.section_index(".text")
     spans = [(o0, on, funcs[n]) for n, (o0, on) in ours.functions().items() if n in funcs]
 
@@ -451,13 +738,15 @@ def extra_function_data(ours: Elf, unit: dict) -> set[tuple[int, int]]:
 
 
 def own_data_bytes(ours: Elf, idx: int, sym: dict, resolve) -> bytes | None:
-    """An own data object's bytes with its relocations applied (absolute 32-bit only); None if one is not resolved."""
+    """An own data object's bytes with its relocations applied (absolute 32-bit only); None if one is not resolved.
+    A target in a REL module is not resolved here: the REL file holds 0 at a relocated word, its relocation table the
+    target (shortcut: relocated data of a REL unit is a difference, until a REL unit needs it compared)."""
     v, n = sym["value"], sym["size"]
     want = bytearray(ours.section_bytes(idx)[v:v + n])
     for off, (t, target, add) in ours.relocs(idx).items():
         if v <= off < v + n:
             a = resolve(target)
-            if t != R_PPC_ADDR32 or a is None:
+            if t != R_PPC_ADDR32 or a is None or a >= REL_SPACE:
                 return None
             struct.pack_into(">I", want, off - v, (a + add) & 0xFFFFFFFF)
     return bytes(want)
@@ -470,9 +759,13 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
     the largest first, so that a short one such as an empty string does not take another's place); its relocations
     must resolve first (to functions, externals or objects already placed), so the search runs until nothing more is
     placed."""
-    col = list(cfg["versions"]).index(vid)
-    places = {n: a[col] for n, a in unit.get("sections", {}).items()}
-    ends = {n: a[col] for n, a in unit.get("section_ends", {}).items()}
+    loc = locations(cfg, unit, vid)
+    places, ends = loc["sections"], loc["section_ends"]
+    if is_rel(unit):  # `dol` is not read: the unit's data are in its module
+        rel = rel_module(cfg, vid, unit["module"])
+        image = rel.bytes
+    else:
+        image = lambda a, n: dol_bytes(dol, a, n)  # noqa: E731
     skip = extra_function_data(ours, unit)
     objects = []
     for idx, sec in enumerate(ours.sections):
@@ -499,7 +792,7 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
                 taken = used.setdefault(idx, [])
                 free = lambda a: all(a + n <= u0 or u1 <= a for u0, u1 in taken)  # noqa: E731
                 at = base + sym["value"]
-                if dol_bytes(dol, at, n) == want and free(at):
+                if image(at, n) == want and free(at):
                     hits = [at]
                 else:
                     window = ours.sections[idx]["size"] + 0x40
@@ -507,7 +800,7 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
                     end = ends.get(ours.sections[idx]["name"])
                     if end is not None:
                         window = max(window, end - base)
-                    hits = [a for a in range(base, base + window - n + 1, 4) if free(a) and dol_bytes(dol, a, n) == want]
+                    hits = [a for a in range(base, base + window - n + 1, 4) if free(a) and image(a, n) == want]
                 if len(hits) > 1:
                     ambiguous.append((key, hits))
                 if len(hits) != 1:
@@ -559,6 +852,8 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
 def ref_resolver(cfg: dict, vid: str, unit: dict, ref: Elf):
     """Address of a symbol of the reference object: in its .text (the unit's start), else dtk's symbols of the
     version (the copy dtk rewrote during split)."""
+    if is_rel(unit):
+        return rel_ref_resolver(cfg, vid, unit, ref)
     names = read_dtk_symbols(out_dir(cfg, vid) / "config" / "symbols.txt")
     text, start = ref.section_index(".text"), unit["text"][vid][0]
 
@@ -566,6 +861,26 @@ def ref_resolver(cfg: dict, vid: str, unit: dict, ref: Elf):
         if sym["shndx"] == text:
             return start + sym["value"]
         return names.get(sym["name"]) if sym["shndx"] == 0 else None
+    return resolve
+
+
+def rel_ref_resolver(cfg: dict, vid: str, unit: dict, ref: Elf):
+    """ref_resolver of a REL unit: in its .text, the unit's start in the module's code section; an undefined name,
+    the module's symbols of dtk's split (section + offset), else the DOL's symbols of that split (an address)."""
+    rel = rel_module(cfg, vid, unit["module"])
+    conf = rel_paths(cfg, vid, unit["module"])[1]
+    local = {}
+    for line in (conf / "symbols.txt").read_text(encoding="utf-8").splitlines():
+        m = re.match(r"(\S+) = ([^:\s]+):0x([0-9A-Fa-f]{8});", line)
+        if m:
+            local[m.group(1)] = rel.addr(rel.section(m.group(2)), int(m.group(3), 16))
+    names = read_dtk_symbols(conf.parent / "symbols.txt")
+    text, start = ref.section_index(".text"), rel.addr(rel.text, unit["text"][vid][0])
+
+    def resolve(sym: dict) -> int | None:
+        if sym["shndx"] == text:
+            return start + sym["value"]
+        return local.get(sym["name"], names.get(sym["name"])) if sym["shndx"] == 0 else None
     return resolve
 
 
@@ -589,12 +904,21 @@ def cmd_diff(cfg: dict, args) -> int:
     nrel = unresolved = 0
     measured = []  # (symbol, version, address, status, compiler, flags) of each unit, as matching.tsv records them
     for u in units(cfg, args.unit):
+        if is_rel(u) and (args.record or getattr(args, "check_recorded", False)):
+            # shortcut: matching.tsv has no module column (_prolog is in every module); add one before recording REL rows
+            raise SystemExit(f"error: {u['name']} is a REL unit: --record and --check-recorded handle DOL units only")
         first = len(rows)
-        ref_path = out_dir(cfg, vid) / "split" / "obj" / obj_name(u)
+        ref_path = reference_path(cfg, u, vid)
         if not ref_path.is_file():
             raise SystemExit(f"error: no reference object {ref_path} (run split)")
         ours_path = compile_unit(cfg, u, vid, args.compiler, args.extra_flag or [], args.source)
         ref, ours = Elf(ref_path.read_bytes()), Elf(ours_path.read_bytes())
+        if is_rel(u):  # the reference object must agree with the REL file before anything is compared with it
+            n, problems = check_rel(rel_module(cfg, vid, u["module"]), ref, ref_resolver(cfg, vid, u, ref),
+                                    *u["text"][vid])
+            if problems:
+                raise SystemExit(f"error: {ref_path} disagrees with the REL file on {len(problems)} of {n} "
+                                 f"relocations (split again): " + "; ".join(problems[:3]))
         rt, ot = ref.section_index(".text"), ours.section_index(".text")
         rcode, ocode = ref.section_bytes(rt), ours.section_bytes(ot)
         rrel, orel = ref.relocs(rt), ours.relocs(ot)
@@ -627,7 +951,7 @@ def cmd_diff(cfg: dict, args) -> int:
             if args.show in (fname, "all") and (bad or args.show == fname):
                 ra, oa = disasm(rb, addr), disasm(ob, addr)
                 report.append(f"--- {fname} (ref 0x{rn:X}, ours 0x{on:X})")
-                note = lambda r: (f"  [{r[3]}+0x{r[2]:X}={'?' if r[1] is None else f'{r[1]:08X}'}]"  # noqa: E731
+                note = lambda r: (f"  [{r[3]}+0x{r[2]:X}={show_addr(r[1])}]"  # noqa: E731
                                   if r else "")
                 for i in range(max(len(ra), len(oa))):
                     off = i * 4
@@ -645,7 +969,7 @@ def cmd_diff(cfg: dict, args) -> int:
     matched = sum(1 for r in rows if r[4] == "matched")
     lines.append(f"{vid}: {matched}/{len(rows)} functions matched; {nrel} relocations compared by target "
                  f"address and addend (both objects), {unresolved} unresolved")
-    lines += [f"data {n:<{width - 5}}  {a:08X}  {sz:>4X}        {s}" for n, a, sz, s in data_rows]
+    lines += [f"data {n:<{width - 5}}  {show_addr(a)}  {sz:>4X}        {s}" for n, a, sz, s in data_rows]
     dmatched = sum(1 for r in data_rows if r[3] == "matched")
     dmoved = sum(1 for r in data_rows if r[3].startswith("moved"))
     lines.append(f"{vid}: {dmatched}/{len(data_rows)} own data objects matched at their place, {dmoved} matched by "
@@ -1005,6 +1329,7 @@ def cmd_stripped(cfg: dict, args) -> int:
     table = table_function_names(cfg["_game"])
     refused = total = 0
     for u in todo:
+        refuse_rel(u, "stripped")
         names = u["stripped"]
         if not isinstance(names, list) or not all(isinstance(x, str) and x for x in names) or not names:
             print(f"REFUSED {u['name']}: stripped must be a non-empty list of function names")
@@ -1503,6 +1828,7 @@ def compare_unit(gen: dict, have: dict, vids: list[str], todos: list[str] = ()) 
 def cmd_unit(cfg: dict, args) -> int:
     known = [u for u in cfg["unit"] if u["name"] == args.unit]
     if known:
+        refuse_rel(known[0], "unit")
         base = dict(known[0])
     elif args.source:
         base = dict(name=args.unit, source=args.source, includes=args.include or [], compiler=args.compiler or "GC/1.3.2",
@@ -1623,6 +1949,7 @@ def unit_rows(game_cfg: dict, game: str, unit_name: str, todos: list[str]) -> li
     unit = next((u for u in cfg["unit"] if u["name"] == unit_name), None)
     if unit is None:
         raise SystemExit(f"globals-rows: no unit {unit_name!r} in matching.toml (write its entry first: mwcc_match.py unit)")
+    refuse_rel(unit, "globals-rows")
     vids = list(cfg["versions"])
     columns = dg.version_columns(game_cfg)
     fns = dg.Functions(game_cfg)
@@ -2002,7 +2329,7 @@ def main() -> int:
             p.add_argument("--record", action="store_true", help="write the rows into decomp/matching.tsv")
             p.add_argument("--check-recorded", action="store_true",
                            help="exit 1 when decomp/matching.tsv differs from this measure (a STALE line each)")
-            p.add_argument("--config", help="read this copy of matching.toml instead of the game's (tests)")
+        p.add_argument("--config", help="read this copy of matching.toml instead of the game's (tests)")
     p = sub.add_parser("unit", help="derive a unit's [[unit]] entry (text, functions, externals, sections)")
     p.add_argument("game")
     p.add_argument("--unit", required=True, help="unit name (as in matching.toml, or a new one with --source)")
