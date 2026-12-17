@@ -1800,15 +1800,16 @@ def generate_unit(cfg: dict, base: dict, out: str, split: bool = True) -> tuple[
     return unit, notes, todos
 
 
-def toml_unit(unit: dict, vids: list[str], todos: list[str]) -> str:
-    """The entry in matching.toml's style (inline tables, hexadecimal addresses), TODO lines as comments."""
+def toml_unit(unit: dict, vids: list[str], todos: list[str], todo: str = "TODO") -> str:
+    """The entry in matching.toml's style (inline tables, hexadecimal addresses), TODO lines as comments, each opened
+    by `todo` (tools/decomp_skeleton.py passes its SKELETON_TODO marker, which the skeleton check refuses)."""
     def table(d: dict) -> str:
         key = lambda k: k if re.fullmatch(r"[A-Za-z0-9_\-]+", k) else f'"{k}"'  # noqa: E731
         return "{ " + ", ".join(f"{key(k)} = [" + ", ".join(f"0x{a:08X}" for a in v) + "]" for k, v in d.items()) + " }"
     lines = ["[[unit]]", f'name = "{unit["name"]}"', f'source = "{unit["source"]}"',
              "includes = [" + ", ".join(f'"{i}"' for i in unit.get("includes", [])) + "]",
              f'compiler = "{unit["compiler"]}"', "flags = [" + ", ".join(f'"{f}"' for f in unit["flags"]) + "]"]
-    lines += [f"# TODO {t}" for t in todos]
+    lines += [f"# {todo} {t}" for t in todos]
     for field in ("text", "functions", "externals", "sections"):
         if unit.get(field):
             lines.append(f"{field} = {table(unit[field])}")

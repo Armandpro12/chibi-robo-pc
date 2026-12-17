@@ -12,7 +12,8 @@ Checks, in this order (cheapest first):
                tools/decomp_skeleton.py writes for what is never committed (decomp_skeleton.SKELETON_MARKERS: the
                SKELETON_STUB of a stub not replaced, the SKELETON_DRAFT of any draft under #if 0, sister and cbr
                included, the "m2c draft" of an m2c draft, the "[hypothesis] candidate" of a TODO comment of the
-               skeleton's matching.toml entry); one line per hit in the log
+               skeleton's matching.toml entry, the SKELETON_TODO of every TODO it writes; a human's plain TODO passes);
+               one line per hit in the log
   readable     tools/decomp_progress.py --require-readable: no automatic name, no readability alert
   globals      tools/decomp_globals.py check, each version: every row of the globals table placed, none refused
   matching     tools/mwcc_match.py diff --check-recorded, each version: decomp/matching.tsv equals a new measure with

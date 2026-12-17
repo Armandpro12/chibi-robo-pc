@@ -34,10 +34,11 @@ instead of the game's):
   functions-rows.tsv               rows of the functions table: proposed name, module, addresses of every version, size,
                                    status `disabled`, pal_oracle `-`
   matching-unit.toml               the [[unit]] entry: zone flags and compiler of the nearest unit, text and functions of
-                                   every version; externals and sections left TODO, with [hypothesis] candidates in
-                                   their TODO comments (never values): per data section, the lowest address the
-                                   original code references there; per referenced address with no name in the
-                                   version maps, an external to name or the unit's own data. --derive derives them
+                                   every version; externals and sections left TODO (SKELETON_TODO comments),
+                                   with [hypothesis] candidates in those comments (never values): per data
+                                   section, the lowest address the original code references there; per
+                                   referenced address with no name in the version maps, an external to name or
+                                   the unit's own data. --derive derives them
   matching.toml, functions.tsv     copies of the game's tables with the generated entry and rows in place of the
                                    unit's (for the checks below; never copied back)
   drafts/<function>.<angle>.<ID>.c every draft, per version
@@ -47,7 +48,8 @@ Drafts, in this order (licence rule of the project): `sister` (the body of a fun
 that matching.tsv records `matched` in that version, from this repository's sources), then `m2c` (the reference object
 split out of the user's DOL by dtk, disassembled by dtk, decompiled by external/m2c). A draft is a starting point to
 rewrite, marked as such; m2c output is never to be committed as is. Markers (SKELETON_MARKERS below): each stub
-carries SKELETON_STUB, each draft (sister, m2c, cbr) SKELETON_DRAFT, an m2c draft "m2c draft" too;
+carries SKELETON_STUB, each draft (sister, m2c, cbr) SKELETON_DRAFT, an m2c draft "m2c draft" too, every TODO the
+skeleton writes (source, header, companion, matching.toml entry, --derive's entry) SKELETON_TODO in place of TODO;
 tools/decomp_checks.py (check `skeleton`) refuses a tracked file of the decompiled sources that still holds one.
 `cbr` (--with-cbr DIR: a body from that folder's src/<NAME>) is off by default and is never read otherwise.
 
@@ -106,12 +108,15 @@ _Static_assert _Thread_local""".split())
 # Markers of what the skeleton writes and a commit may not keep (tools/decomp_checks.py, check `skeleton`, refuses a
 # tracked file of the decompiled sources or the game's matching.toml holding one): the stub of each function, every
 # draft under #if 0 whatever its source (a sister body is not reviewed for the unit either), an m2c draft's own marker
-# on top, and each [hypothesis] candidate of the matching.toml entry's TODO comments (an address nobody checked).
+# on top, each [hypothesis] candidate of the matching.toml entry's TODO comments (an address nobody checked), and
+# TODO_MARKER, which every TODO the skeleton writes carries in place of a plain TODO (source, header, companion, the
+# matching.toml entry, the entry --derive writes): a human's own `TODO` stays allowed.
 STUB_MARKER = "SKELETON_STUB"
 DRAFT_MARKER = "SKELETON_DRAFT"
 M2C_MARKER = "m2c draft"
 CANDIDATE_MARKER = "[hypothesis] candidate"
-SKELETON_MARKERS = (STUB_MARKER, DRAFT_MARKER, M2C_MARKER, CANDIDATE_MARKER)
+TODO_MARKER = "SKELETON_TODO"
+SKELETON_MARKERS = (STUB_MARKER, DRAFT_MARKER, M2C_MARKER, CANDIDATE_MARKER, TODO_MARKER)
 CORE_PRELUDE = re.compile(r'^\s*#\s*(if|ifdef|ifndef|else|elif|endif|pragma|include\s+"decomp/)')
 
 
@@ -241,7 +246,7 @@ def hexrow(row: list) -> str:
     return "[" + ", ".join("-" if a is None else f"0x{a:08X}" for a in row) + "]"
 
 
-CANDIDATE = re.compile(r"(?m)^# TODO (?:sections\.(?P<sec>\S+)|externals): " + re.escape(CANDIDATE_MARKER)
+CANDIDATE = re.compile(r"(?m)^# " + TODO_MARKER + r" (?:sections\.(?P<sec>\S+)|externals): " + re.escape(CANDIDATE_MARKER)
                        + r" \[(?P<row>[^\]]*)\]")
 
 
@@ -537,7 +542,7 @@ def build(args) -> int:
         guard = re.sub(r"[^A-Za-z0-9]", "_", str(header_rel)).upper()
         if not hp.exists():
             hp.write_text(f"/* Types of {args.unit} shared by {stem}{Path(args.unit).suffix} and its clang companion "
-                          f"{stem}_exports.cpp\n * (skeleton of tools/decomp_skeleton.py: records still to write). */\n"
+                          f"{stem}_exports.cpp\n * (skeleton of tools/decomp_skeleton.py: {TODO_MARKER} records still to write). */\n"
                           f"#ifndef {guard}\n#define {guard}\n\n#include \"decomp/gcsrc.h\"\n\n#endif\n",
                           encoding="utf-8")
 
@@ -586,14 +591,14 @@ def build(args) -> int:
     prelude = prelude_lines(near_src, f"{Path(near['name']).stem}.h")
     calls = [r for r in ref_refs if r["kind"] == "call"]
     data = [r for r in ref_refs if r["kind"] == "data"]
-    L = [f"/* {args.unit}: TODO one paragraph on what the unit does.",
+    L = [f"/* {args.unit}: {TODO_MARKER} one paragraph on what the unit does.",
          " *",
          " * Skeleton written by tools/decomp_skeleton.py: prelude of " + near["name"] + " (nearest unit, same zone),",
-         " * bounds and names from games/" + game.name + "/ (matching.toml entry, version maps). Every TODO, stub and draft",
+         " * bounds and names from games/" + game.name + "/ (matching.toml entry, version maps). Every " + TODO_MARKER + ", stub and draft",
          " * below is to be replaced; drafts are starting points, never code to keep as is. */", ""]
     L += prelude + [f'#include "{stem}.h"', ""]
     L += ["#if GC_ORIGINAL_COMPILER",
-          "/* TODO declarations, from the references of the original code (" + game.ref + "; the same in every version"
+          f"/* {TODO_MARKER} declarations, from the references of the original code (" + game.ref + "; the same in every version"
           " unless the report says otherwise):"]
     for r in calls:
         L.append(f" *   call {r['name']} ({r['address']:08X}) from {r['function']}")
@@ -605,7 +610,7 @@ def build(args) -> int:
     for f in funcs:
         note, body = drafts.get(f["name"], ("", ""))
         where = ", ".join(f"{v} {f['addr'][v]:08X}" if f["addr"].get(v) else f"{v} -" for v in game.vids)
-        L += [f"/* {STUB_MARKER} TODO {f['name']} ({where}, 0x{f['size']:X} bytes): stub, to rewrite from the draft "
+        L += [f"/* {STUB_MARKER} {TODO_MARKER} {f['name']} ({where}, 0x{f['size']:X} bytes): stub, to rewrite from the draft "
               "below. */",
               f"void {f['name']}(void)", "{", "}", ""]
         if body:
@@ -619,22 +624,22 @@ def build(args) -> int:
     ns = companion_namespace([f["id"] for f in funcs], stem, m.group(1) if m else None)
     C = [f"// Clang companion of {Path(args.unit).name} (skeleton of tools/decomp_skeleton.py): binds the unit's data and",
          "// the functions it calls to guest memory and guest code, compiles the unit inside a namespace, then exports its",
-         "// functions to the gateway. TODO: static_assert of the guest layout (tools/decomp_companion.py draft), types.",
+         f"// functions to the gateway. {TODO_MARKER}: static_assert of the guest layout (tools/decomp_companion.py draft), types.",
          '#include "decomp/gcsrc.h"', '#include "decomp_globals.h"', "", f"namespace {ns} {{", "",
          f'#include "{stem}.h"', ""]
     for r in data:
         row = r.get("row")
         if row and row.id:
             C.append(f"constexpr gc::global<gc::array<BE(u8), 0x{row.size:X}>, global_id::{row.id}> {row.id}_global{{}};"
-                     f"  // TODO type ({row.name}, {row.section})")
+                     f"  // {TODO_MARKER} type ({row.name}, {row.section})")
         else:
-            C.append(f"// TODO {r['name']} ({r['section']} {r['address']:08X}): no globals row (mwcc_match.py globals-rows)")
+            C.append(f"// {TODO_MARKER} {r['name']} ({r['section']} {r['address']:08X}): no globals row (mwcc_match.py globals-rows)")
     for r in calls:
         row = game.global_at(game.ref, r["address"])
         if row and row.id:
             C.append(f"constexpr gc::guest_function<global_id::{row.id}> {row.id}{{}};  // {r['name']}")
         else:
-            C.append(f"// TODO call {r['name']} ({r['address']:08X}): no globals row (mwcc_match.py globals-rows)")
+            C.append(f"// {TODO_MARKER} call {r['name']} ({r['address']:08X}): no globals row (mwcc_match.py globals-rows)")
     C += ["", f'#include "{Path(args.unit).name}"', "", f"}} // namespace {ns}", ""]
     C += [f"GC_DECOMP_EXPORT({f['id']}, {ns}::{f['name']}, gc::abi::flag_none);" for f in funcs]
     src_path.with_name(f"{stem}_exports.cpp").write_text("\n".join(C) + "\n", encoding="utf-8")
@@ -660,7 +665,7 @@ def build(args) -> int:
                    "an external to name from the source, or the unit's own data" for s, row, fn in cand_ext]
     unit_todos.append("section_ends, extab, extabindex, vtables: no candidate (never derived from the code's "
                       "references; mwcc_match.py diff shows what is left)")
-    toml_text = mm.toml_unit(entry, game.vids, unit_todos)
+    toml_text = mm.toml_unit(entry, game.vids, unit_todos, todo=TODO_MARKER)
     (work / "matching-unit.toml").write_text(toml_text, encoding="utf-8")
     (work / "functions-rows.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     if args.in_place:
@@ -672,7 +677,8 @@ def build(args) -> int:
         cfg_text = remove_unit_block(game.config.read_text(encoding="utf-8"), args.unit)
         out_rel = (work / "matching").relative_to(ROOT).as_posix()
         cfg_text = re.sub(r'(?m)^out\s*=\s*".*"$', f'out = "{out_rel}"', cfg_text, count=1)
-        build_entry = mm.toml_unit(dict(entry, source=src_path.relative_to(ROOT).as_posix()), game.vids, unit_todos)
+        build_entry = mm.toml_unit(dict(entry, source=src_path.relative_to(ROOT).as_posix()), game.vids, unit_todos,
+                                   todo=TODO_MARKER)
         (work / "matching.toml").write_text(cfg_text.rstrip() + "\n\n" + build_entry, encoding="utf-8")
         addrs = {f["addr"][game.ref] for f in funcs}
         kept = [ln for ln in game.table.read_text(encoding="utf-8").splitlines()
@@ -838,7 +844,7 @@ def derive(args) -> int:
         return 2
     out = work / "derived-unit.toml"
     work.mkdir(parents=True, exist_ok=True)
-    out.write_text(mm.toml_unit(gen, game.vids, todos), encoding="utf-8")
+    out.write_text(mm.toml_unit(gen, game.vids, todos, todo=TODO_MARKER), encoding="utf-8")
     for n in notes:
         print(f"note: {n}")
     for t in todos:
@@ -922,8 +928,12 @@ def self_test() -> int:
        [(".data", [0x100, 0x200], "g"), (".bss", [0x300, 0x400], "f"), (".text", [0x600, 0x700], "g")])
     text = mm.toml_unit(dict(name="u.c", source="s", compiler="c", flags=["f"]), ["A", "B"],
                         [f"sections.{s}: {CANDIDATE_MARKER} {hexrow(r)}, x" for s, r in cs.items()]
-                        + [f"externals: {CANDIDATE_MARKER} {hexrow(r)} (s, from f): y" for _, r, _ in ce])
+                        + [f"externals: {CANDIDATE_MARKER} {hexrow(r)} (s, from f): y" for _, r, _ in ce],
+                        todo=TODO_MARKER)
     eq("candidates read back", parse_candidates(text), (cs, [r for _, r, _ in ce]))
+    eq("every TODO line carries the marker", all(ln.startswith(f"# {TODO_MARKER} ") for ln in text.splitlines()
+                                                 if "TODO" in ln), True)
+    eq("a plain TODO is not read as a candidate", parse_candidates(text.replace(TODO_MARKER, "TODO")), ({}, []))
     eq("candidates are comments only", "sections" in tomllib.loads(text)["unit"][0] or
        "externals" in tomllib.loads(text)["unit"][0], False)
     print("self-test: " + ("PASS" if not fails else f"FAIL ({fails})"))
