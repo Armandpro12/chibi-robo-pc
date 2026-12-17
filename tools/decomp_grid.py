@@ -2475,8 +2475,10 @@ def gates_command(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default=DEFAULT_GATE_OUT, help="folder under build/ (generated cases are never tracked)")
     p.add_argument("--bench-root", default=None, help="checkout holding tests/<game>/oracle (default: this one)")
     p.add_argument("--game", default=None)
-    p.add_argument("--manifest", default=None, help="manifest of generated cases (default: the shared one, "
-                   "tools/decomp_oracle.py generated_manifest; tests give one under build/)")
+    p.add_argument("--manifest", default=None, help="tests only: a file under build/ that receives the digests of the written cases instead of the "
+                   "shared manifest. Only the default (tools/decomp_oracle.py generated_manifest: build/oracle-generated-digests.tsv of the "
+                   "main checkout) is read by the guard that refuses generated cases among the hand-written ones; "
+                   "digests recorded elsewhere are invisible to it")
     args = p.parse_args(argv)
     game = oracle.game_name(args.game)
     game_cfg = tc.load_game(game)
