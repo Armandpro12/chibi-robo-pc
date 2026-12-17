@@ -2070,8 +2070,8 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
     A target is only given when the original confirms its address in every version (issue #85: an address read from
     the symbol map or `externals` can be wrong): the original code of the unit's functions references
     [address, address + size) (decomp_globals.references; branch_references for kind function), or a word of the
-    unit's own data where our object has an address relocation holds it, or it is an own data object that
-    place_own_data found by its bytes; otherwise a TODO, never a row. A REL unit: rel_unit_rows."""
+    unit's own data where our object has an address relocation holds it, or it is an own data object whose bytes
+    prove its place (unique_in_original); otherwise a TODO, never a row. A REL unit: rel_unit_rows."""
     dg = globals_tools()
     unit = next((u for u in cfg["unit"] if u["name"] == unit_name), None)
     if unit is None:
@@ -2124,12 +2124,14 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
                 if obj is None:
                     continue
                 key, size, addr = ("own", obj["name"], obj["shndx"], obj["value"]), obj["size"], resolve(obj)
-                by_bytes = (obj["shndx"], obj["value"]) in placed
+                by_bytes = (obj["shndx"], obj["value"]) in placed and unique_in_original(
+                    dol, placed[(obj["shndx"], obj["value"])], own_data_bytes(ours, obj["shndx"], obj, resolve))
             else:
                 key = ("sym", sym["name"])
                 addr = resolve(sym)
                 size = 4 if t == R_PPC_REL24 else (sym["size"] if sym["shndx"] not in (0, text) else None)
-                by_bytes = sym["type"] == 1 and (sym["shndx"], sym["value"]) in placed
+                by_bytes = sym["type"] == 1 and (sym["shndx"], sym["value"]) in placed and unique_in_original(
+                    dol, placed[(sym["shndx"], sym["value"])], own_data_bytes(ours, sym["shndx"], sym, resolve))
             row = targets.setdefault(key, dict(name=key[1], addr={}, size=size, branch=False, sizes={}, by_bytes={},
                                                own=key[0] == "own" or sym["shndx"] not in (0, text)))
             row["addr"].setdefault(v, set()).add(addr)
@@ -2374,6 +2376,20 @@ def rel_unit_rows(game_cfg: dict, cfg: dict, unit: dict, todos: list[str]) -> li
                              if len(vids) > 1 else "-", size=f"{size:X}", section=section, kind=kind,
                              used_by=",".join(used), addresses=addrs))
     return sorted(rows, key=lambda x: (x["section"], x["us_addr"]))
+
+
+def unique_in_original(dol: bytes, addr: int, want: bytes | None) -> bool:
+    """Whether an own data object's bytes `want` prove its place `addr` in the DOL (unit_rows, #85): they are there,
+    are at least 8 bytes long and not all zero, and occur nowhere else in the DOL section that holds them, at any byte
+    offset. A short or zero object, a duplicate or a decoy proves no place (place_own_data takes its place when the
+    bytes fit there, and the first of equal places: right for diff, not a proof of the address)."""
+    if want is None or len(want) < 8 or not any(want) or dol_bytes(dol, addr, len(want)) != want:
+        return False
+    offs, addrs, sizes = (struct.unpack_from(">18I", dol, h) for h in (0, 0x48, 0x90))
+    o, a, n = next((o, a, n) for o, a, n in zip(offs, addrs, sizes) if n and a <= addr < a + n)
+    data = dol[o:o + n]
+    first = data.find(want)
+    return first == addr - a and data.find(want, first + 1) == -1
 
 
 def confirmed(dg, fns, by_addr: dict, lay, version: str, unit_ranges: list, addr: int, size: int, kind: str,
