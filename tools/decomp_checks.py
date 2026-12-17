@@ -4,7 +4,7 @@ tester, chained, one verdict line each. Never builds, never runs the oracle, the
 Usage:
   py -3 tools/decomp_checks.py [--game chibi-robo] [--versions GGTE01,GGTP01] [--bench-root CHECKOUT]
                                [--only NAME,...] [--skip NAME,...] [--keep-going] [--log-dir DIR]
-                               [--proof-file PATH]
+                               [--proof-file PATH] [--config COPY --table COPY]
 
 Checks, in this order (cheapest first):
   skeleton     no file tracked by Git under the game's decompiled sources ([decomp] dir of game.toml, the functions
@@ -35,7 +35,8 @@ Checks, in this order (cheapest first):
 
 The tests/ scripts are untracked: they are read from --bench-root (default: the main checkout, also from a worktree)
 and run with --root set to this checkout. Each check's whole output goes to --log-dir (default
-build/decomp-checks/<time>/<name>.txt); the screen gets one line per check.
+build/decomp-checks/<time>/<name>.txt); the screen gets one line per check. --config and --table (tests only) give
+the matching check copies of matching.toml and decomp/matching.tsv, passed to tools/mwcc_match.py as its own options.
 
 Exit codes: 0 every check run passed (skipped ones are listed); 1 a check failed (the first one, unless --keep-going);
 2 usage error."""
@@ -132,6 +133,8 @@ def main() -> int:
     ap.add_argument("--keep-going", action="store_true", help="run every check even after a failure")
     ap.add_argument("--proof-file", help="digest file to read instead of the bench checkout's (tests)")
     ap.add_argument("--log-dir", help="folder of the full outputs (default build/decomp-checks/<time>)")
+    ap.add_argument("--config", help="matching: this copy of matching.toml instead of the game's (tests only)")
+    ap.add_argument("--table", help="matching: this copy of decomp/matching.tsv instead of the game's (tests only)")
     ns = ap.parse_args()
     game = do.game_name(ns.game)
     game_cfg = tc.load_game(game)
@@ -150,6 +153,9 @@ def main() -> int:
     py = sys.executable
     tests = bench / "tests" / "decomp"
     digests = Path(ns.proof_file).resolve() if ns.proof_file else dp.proof_path(game_cfg, bench)
+    # Test copies handed to tools/mwcc_match.py (diff takes both, stripped only the configuration)
+    config = ["--config", str(Path(ns.config).resolve())] if ns.config else []
+    table = ["--table", str(Path(ns.table).resolve())] if ns.table else []
 
     def run(name: str, cmd: list[str], cwd: str = root) -> tuple[int, str]:
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -191,13 +197,14 @@ def main() -> int:
                 verdict, summary = "SKIP", why
             parts = []
             for v in have:
-                code, out = run(name, [py, "tools/mwcc_match.py", "diff", game, "--version", v, "--check-recorded"])
+                code, out = run(name, [py, "tools/mwcc_match.py", "diff", game, "--version", v, "--check-recorded",
+                                       *config, *table])
                 stale = [l for l in out.splitlines() if l.startswith("STALE")]
                 parts.append(f"{v} {COMPILE_FAILED}: {last_line(out, 'error:')}" if code == 2 else
                              last_line(out, "rows as measured") + (f" ({stale[0]}...)" if stale else ""))
                 verdict = "FAIL" if code else verdict
                 # The reconstructed stripped functions (human decision of 2026-12-16): marks, absence, data in place.
-                code, out = run(name, [py, "tools/mwcc_match.py", "stripped", game, "--version", v])
+                code, out = run(name, [py, "tools/mwcc_match.py", "stripped", game, "--version", v, *config])
                 refused = [l for l in out.splitlines() if l.startswith("REFUSED")]
                 parts.append(f"{v} " + (f"stripped {COMPILE_FAILED}: {last_line(out, 'error:')}" if code == 2 else
                                         f"stripped: {len(refused)} refused ({refused[0]}...)" if refused else

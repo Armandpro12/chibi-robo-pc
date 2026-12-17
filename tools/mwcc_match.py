@@ -27,14 +27,19 @@ Subcommands:
                                  REL unit: addresses are module locations (printed m<id>:s<section>+<offset>), a call
                                  into the DOL resolves through the REL's relocation table (module 0 + addend), never
                                  through the raw bl (which points to _unresolved); relocated own data of a REL unit is
-                                 a difference (not compared yet); --record and --check-recorded refuse REL units (exit 2).
+                                 a difference (not compared yet, never recorded).
                                  --source compiles another copy of the unit's source (counter-tests);
-                                 --config (split, compile, diff) reads another copy of matching.toml.
+                                 --config (split, compile, diff) reads another copy of matching.toml;
+                                 --table (diff, tests only) reads and writes another copy of decomp/matching.tsv.
                                  --check-recorded compares the rows of matching.tsv with this measure instead (exit 1
                                  and a STALE line per row recorded otherwise).
                                  --record writes the result rows of this version into games/<game>/decomp/matching.tsv
                                  in place, each unit with its own flag groups (new functions at the end; a record whose
-                                 measure did not change leaves the file byte for byte identical).
+                                 measure did not change leaves the file byte for byte identical). The address column
+                                 of a DOL row is its address (8 hex digits); that of a REL row is
+                                 "<module>:<offset>" (8 hex digits, offset in the module's code section, the functions
+                                 table's notation): a row is the function (symbol, module), so the _prolog of two
+                                 modules are two rows, and a reader that parses the column as one number fails loudly.
   unit     <game> --unit NAME [--compare] [--source FILE --flags G --compiler C --include DIR]
                                  derive the unit's [[unit]] entry from the objects alone (lot mechanics, task 5):
                                  functions placed on the reference version's function list by their bodies
@@ -920,10 +925,9 @@ def cmd_diff(cfg: dict, args) -> int:
     report, data_rows = [], []
     nrel = unresolved = 0
     measured = []  # (symbol, version, address, status, compiler, flags) of each unit, as matching.tsv records them
+    if getattr(args, "table", None):
+        cfg["_table"] = Path(args.table).resolve()
     for u in units(cfg, args.unit):
-        if is_rel(u) and (args.record or getattr(args, "check_recorded", False)):
-            # shortcut: matching.tsv has no module column (_prolog is in every module); add one before recording REL rows
-            raise SystemExit(f"error: {u['name']} is a REL unit: --record and --check-recorded handle DOL units only")
         first = len(rows)
         ref_path = reference_path(cfg, u, vid)
         if not ref_path.is_file():
@@ -979,9 +983,9 @@ def cmd_diff(cfg: dict, args) -> int:
                     b = oa[i] if i < len(oa) else ""
                     report.append(f"{mark} {off:04X}  {a:<32}{note(rr.get(off)):<36} | {b:<32}{note(orr.get(off))}")
         data_rows += check_data(cfg, u, vid, ours, data_status)
-        measured += [(n, vid, f"{a:08X}", st, compiler, flags) for n, a, _, _, st in rows[first:]]
+        measured += [(n, vid, tsv_address(a, u.get("module")), st, compiler, flags) for n, a, _, _, st in rows[first:]]
         if args.record:
-            record(cfg, vid, compiler, flags, rows[first:])
+            record(cfg, vid, compiler, flags, rows[first:], u.get("module"))
     width = max(len(r[0]) for r in rows)
     lines = [f"{'function':<{width}}  address   ref   ours  result"]
     lines += [f"{n:<{width}}  {a:08X}  {rs:>4X}  {os_:>4X}  {s}" for n, a, rs, os_, s in rows]
@@ -1004,29 +1008,46 @@ def cmd_diff(cfg: dict, args) -> int:
     return worst
 
 
+def table_path(cfg: dict) -> Path:
+    """decomp/matching.tsv of the game, or the copy given by diff --table (tests)."""
+    return cfg.get("_table") or ROOT / "games" / cfg["_game"] / "decomp" / "matching.tsv"
+
+
+def tsv_address(addr: int, module: str | None) -> str:
+    """The address column of a matching.tsv row: a DOL address, or "<module>:<offset>" for a REL unit's function."""
+    return f"{module}:{addr:08X}" if module else f"{addr:08X}"
+
+
+def row_key(symbol: str, address: str) -> tuple[str, str]:
+    """A row is the function (symbol, module): "" for the DOL, the module of a "<module>:<offset>" address."""
+    return symbol, address.split(":", 1)[0] if ":" in address else ""
+
+
 def check_recorded(cfg: dict, vid: str, measured: list, whole: bool) -> int:
     """Compares the rows of decomp/matching.tsv of this version with a new measure (address, status, compiler, flag
     groups): 0 when every measured function is recorded as measured, 1 otherwise (a STALE line each). With every unit
-    measured (whole), a recorded row of this version that no unit has any more is stale too."""
-    path = ROOT / "games" / cfg["_game"] / "decomp" / "matching.tsv"
+    measured (whole), a recorded row of this version that no unit has any more is stale too. Rows are keyed by
+    (symbol, module) (row_key), so the same name in the DOL and in modules gives distinct rows."""
+    path = table_path(cfg)
     recorded = {}
     if path.is_file():
         for line in path.read_text(encoding="utf-8").splitlines():
             if line and not line.startswith("#") and not line.startswith("symbol\t"):
                 cols = line.split("\t")
                 if len(cols) >= 6 and cols[1] == vid:
-                    recorded[cols[0]] = tuple(cols[:6])
+                    recorded[row_key(cols[0], cols[2])] = tuple(cols[:6])
     stale = []
-    names = set()
+    keys = set()
     for row in measured:
-        names.add(row[0])
-        got = recorded.get(row[0])
+        key = row_key(row[0], row[2])
+        keys.add(key)
+        got = recorded.get(key)
         if got != row:
             stale.append(f"STALE {vid} {row[0]}: recorded {' '.join(got[2:]) if got else '(no row)'}"
                          f" -> measured {' '.join(row[2:])}")
     if whole:
-        stale += [f"STALE {vid} {n}: recorded {' '.join(r[2:])} -> no unit has this function"
-                  for n, r in sorted(recorded.items()) if n not in names]
+        stale += [f"STALE {vid} {k[0]}: recorded {' '.join(r[2:])} -> no unit has this function"
+                  for k, r in sorted(recorded.items()) if k not in keys]
     for line in stale:
         print(line)
     print(f"{vid}: matching.tsv {len(measured) - sum(1 for l in stale if 'no unit has' not in l)}/{len(measured)} "
@@ -1034,28 +1055,34 @@ def check_recorded(cfg: dict, vid: str, measured: list, whole: bool) -> int:
     return 1 if stale else 0
 
 
-def record(cfg: dict, vid: str, compiler: str, flags: str, rows: list) -> None:
-    """Writes this version's rows of one unit's functions (`rows`, measured with this unit's compiler and flag groups)
-    into decomp/matching.tsv, in place: a recorded row is rewritten where it stands, a function with no row yet is
-    added at the end, every other line (header, other versions, other units) is kept byte for byte. A record whose
-    measure did not change leaves the file identical. LF line ends."""
-    path = ROOT / "games" / cfg["_game"] / "decomp" / "matching.tsv"
+def record(cfg: dict, vid: str, compiler: str, flags: str, rows: list, module: str | None = None) -> None:
+    """Writes this version's rows of one unit's functions (`rows`, measured with this unit's compiler and flag groups;
+    `module`: the REL module of the unit, None for the DOL) into decomp/matching.tsv, in place: a recorded row (same
+    version, same row_key) is rewritten where it stands, a function with no row yet is added at the end, every other
+    line (header, other versions, other units, other modules) is kept byte for byte. A record whose measure did not
+    change leaves the file identical. LF line ends."""
+    path = table_path(cfg)
     header = ["# Byte-matching status of decompiled functions with the original compiler (tools/mwcc_match.py diff",
               "# --record), local check only: never a merge condition (the oracle is). Read by tools/decomp_progress.py.",
               "# Columns: symbol, version, address, status (matched or the % of equal words), compiler, flag groups.",
               "symbol\tversion\taddress\tstatus\tcompiler\tflags"]
-    new = {n: f"{n}\t{vid}\t{a:08X}\t{s}\t{compiler}\t{flags}" for n, a, _, _, s in rows}
+    new = {}
+    for n, a, _, _, s in rows:
+        addr = tsv_address(a, module)
+        new[row_key(n, addr)] = f"{n}\t{vid}\t{addr}\t{s}\t{compiler}\t{flags}"
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else list(header)
     done = set()
     for i, line in enumerate(lines):
         if line and not line.startswith("#") and not line.startswith("symbol\t"):
             cols = line.split("\t")
-            if len(cols) > 1 and cols[1] == vid and cols[0] in new and cols[0] not in done:
-                lines[i] = new[cols[0]]
-                done.add(cols[0])
-    lines += [new[n] for n, *_ in rows if n not in done]
+            key = row_key(cols[0], cols[2]) if len(cols) > 2 else None
+            if len(cols) > 2 and cols[1] == vid and key in new and key not in done:
+                lines[i] = new[key]
+                done.add(key)
+    lines += [line for key, line in new.items() if key not in done]
     path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
-    print(f"recorded {len(new)} rows of {vid} in {path.relative_to(ROOT)} ({len(new) - len(done)} new)")
+    shown = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+    print(f"recorded {len(new)} rows of {vid} in {shown} ({len(new) - len(done)} new)")
 
 
 # --- reconstructed stripped functions -------------------------------------------------------------------------------
@@ -2349,6 +2376,7 @@ def main() -> int:
             p.add_argument("--record", action="store_true", help="write the rows into decomp/matching.tsv")
             p.add_argument("--check-recorded", action="store_true",
                            help="exit 1 when decomp/matching.tsv differs from this measure (a STALE line each)")
+            p.add_argument("--table", help="read and write this copy of decomp/matching.tsv instead (tests only)")
         p.add_argument("--config", help="read this copy of matching.toml instead of the game's (tests)")
     p = sub.add_parser("unit", help="derive a unit's [[unit]] entry (text, functions, externals, sections)")
     p.add_argument("game")
