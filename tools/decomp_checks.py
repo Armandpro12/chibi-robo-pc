@@ -7,6 +7,10 @@ Usage:
                                [--proof-file PATH]
 
 Checks, in this order (cheapest first):
+  skeleton     no file tracked by Git under the game's decompiled sources ([decomp] dir of game.toml) holds a marker
+               tools/decomp_skeleton.py writes for what is never committed (decomp_skeleton.SKELETON_MARKERS: the
+               SKELETON_STUB of a stub not replaced, the SKELETON_DRAFT of any draft under #if 0, sister and cbr
+               included, the "m2c draft" of an m2c draft); one line per hit in the log
   readable     tools/decomp_progress.py --require-readable: no automatic name, no readability alert
   globals      tools/decomp_globals.py check, each version: every row of the globals table placed, none refused
   matching     tools/mwcc_match.py diff --check-recorded, each version: decomp/matching.tsv equals a new measure with
@@ -45,7 +49,7 @@ import decomp_oracle as do  # noqa: E402
 import decomp_proof as dp  # noqa: E402
 import toolchain as tc  # noqa: E402
 
-CHECKS = ["readable", "globals", "matching", "proof", "closure", "group-heads", "selftest"]
+CHECKS = ["skeleton", "readable", "globals", "matching", "proof", "closure", "group-heads", "selftest"]
 
 
 def proof_verdict(text: str, versions: list[str]) -> tuple[bool, str]:
@@ -81,6 +85,23 @@ def matching_inputs(game: str, versions: list[str]) -> tuple[list[str], str]:
     have = [v for v in versions if (mm.out_dir(cfg, v) / "split" / "obj").is_dir()]
     missing = [v for v in versions if v not in have]
     return have, (f"no reference objects for {', '.join(missing)} (tools/mwcc_match.py split)" if missing else "")
+
+
+def skeleton_leftovers(root: Path, decomp_dir: Path) -> list[str]:
+    """'path:line: marker' for each marker of tools/decomp_skeleton.py (a stub not replaced, a draft) in a file
+    tracked by Git under `decomp_dir` (untracked files are not a commit's business; a tracked file is read as it is on
+    disk)."""
+    from decomp_skeleton import SKELETON_MARKERS
+    r = subprocess.run(["git", "ls-files", "-z", "--", decomp_dir.relative_to(root).as_posix()], cwd=root,
+                       capture_output=True, text=True, encoding="utf-8", check=True)
+    hits = []
+    for rel in filter(None, r.stdout.split("\0")):
+        path = root / rel
+        if not path.is_file():
+            continue  # deleted in the working tree
+        for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            hits += [f"{rel}:{n}: {m}" for m in SKELETON_MARKERS if m in line]
+    return hits
 
 
 def last_line(text: str, *needles: str) -> str:
@@ -133,7 +154,15 @@ def main() -> int:
     for name in chosen:
         start = time.monotonic()
         verdict, summary = "PASS", ""
-        if name == "readable":
+        if name == "skeleton":
+            decomp_dir = game_cfg["_dir"] / game_cfg.get("decomp", {}).get("dir", "decomp")
+            hits = skeleton_leftovers(tc.ROOT, decomp_dir)
+            with (logs / f"{name}.txt").open("a", encoding="utf-8") as f:
+                f.write("".join(h + "\n" for h in hits) or "no skeleton marker\n")
+            verdict = "FAIL" if hits else "PASS"
+            summary = (f"{len(hits)} skeleton marker(s) in tracked sources ({hits[0]}...)" if hits else
+                       f"0 skeleton marker in the tracked files of {decomp_dir.relative_to(tc.ROOT).as_posix()}")
+        elif name == "readable":
             code, out = run(name, [py, "tools/decomp_progress.py", game, "--require-readable"])
             verdict = "PASS" if code == 0 else "FAIL"
             summary = last_line(out, "auto names", "readability") if code else "0 automatic name, 0 readability alert"
