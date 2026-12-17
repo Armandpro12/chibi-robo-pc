@@ -22,6 +22,9 @@ symbols = "external/cbr_decomp.off/decomp_dtk_main/config/GGTE01/symbols.txt"
 # This project's symbol map of the version (tools/symbols.py): resolves the names our source calls to addresses,
 # so that every relocation of our object is compared with the reference by its target address.
 map = "games/chibi-robo/symbols/GGTE01.map"
+# The REL modules of the version (unit with `module`): <rel_dir>/<module>.rel, the U8 archive unpacked by the
+# disc extraction (game.toml, [code] rel_dir).
+rel_dir = "generated/chibi-robo/GGTE01/disc/unpacked/qp.bin/rel"
 version_number = 0
 
 [versions.GGTP01]
@@ -29,6 +32,7 @@ dol = "generated/chibi-robo/GGTP01/disc/sys/main.dol"
 # No dtk configuration exists for this version: dtk analyses the DOL itself, with the unit functions given.
 symbols = ""
 map = "games/chibi-robo/symbols/GGTP01.map"
+rel_dir = "generated/chibi-robo/GGTP01/disc/unpacked/qp.bin/rel"
 version_number = 1
 
 # Compiler options. "base" and "runtime" are the flag lists of cbr_decomp's configure.py (cflags_base,
@@ -43,6 +47,13 @@ runtime = ["-use_lmw_stmw on", "-str reuse,pool,readonly", "-gccinc", "-common o
 # base (later options win). Found by the reverse agent's probes before the unit was compiled, then frozen: matching
 # pilot P2, decisions.md 2026-12-13 ("P2: second set of options frozen"); no other option may be tried.
 system = ["-Cpp_exceptions on", "-str reuse,readonly"]
+
+# A unit of a REL module adds `module = "<name>"` (the file <rel_dir>/<name>.rel). Its values are offsets in the
+# module's sections, as the functions table counts a REL row: `text` and `functions` in its code section, `sections`
+# and `section_ends` in the named section (dtk's names: .text, .ctors, .dtors, .rodata, .data, .bss); an `externals`
+# value is a DOL address (integer) or a place in the module, "<section>:0x<offset>". split runs dtk on the DOL plus
+# the modules apart from the DOL units (split-rel/), and checks every relocation of the reference objects against
+# the REL file's relocation table. No REL unit is listed yet: the first one comes with its source.
 
 [[unit]]
 name = "sysdolphin/baselib/dobj.c"
