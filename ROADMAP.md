@@ -240,7 +240,14 @@ third batch (`lobj.c`).
   and the exit code is non-zero; a sorted difference refuses nothing. It blocks a new promotion but does not demote a
   function already verified. A grid is not required, so a report without one
   checks none of this: making it mandatory is the owner's call too. Paired singles have a shape, but no paired-single
-  function has run on a grid yet.
+  function has run on a grid yet. `tools/decomp_grid.py gates` extends the grids to the basic blocks that no compared
+  call ever ran: a search without a solver, on a PowerPC model of the original's machine code, writes cases that take
+  their branches, after a safety walk that runs before each write, and `gate-report` gives the result gate by gate. These
+  cases are marked as generated and recorded in the manifest of generated cases, so a copy in the hand-written cases is
+  refused; they stay under `build/` and never promote. Measured (US = PAL): 216 gates, 105 cases, 79 of them reaching
+  their block, with no difference from the originals; a fault planted in a separate executable showed up only in the
+  grid. The prediction written before the measure was refuted on one figure: at least 50 of the 80 targeted gates were
+  expected, 38 got a case.
 - **Results** (at D1): over the five reference scenarios, the twelve verified functions were compared 7,402,837 times in US
   and 7,774,037 in PAL (every call compared), without a difference, together with their synthetic cases; all their
   blocks were covered (some branches only by the synthetic cases). The oracle also checks that every byte stored by
