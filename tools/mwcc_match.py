@@ -2067,7 +2067,11 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
     (tools/mwcc_match.py: the unit's matching.toml entry, externals and own data placed in the DOL) other than the
     unit's own functions, with its address in every version, size, section, kind and the unit functions whose
     ORIGINAL code references it (the scanner of rule 4). Names, status and evidence are a human's: left as TODO.
-    A REL unit: rel_unit_rows."""
+    A target is only given when the original confirms its address in every version (issue #85: an address read from
+    the symbol map or `externals` can be wrong): the original code of the unit's functions references
+    [address, address + size) (decomp_globals.references; branch_references for kind function), or a word of the
+    unit's own data where our object has an address relocation holds it, or it is an own data object that
+    place_own_data found by its bytes; otherwise a TODO, never a row. A REL unit: rel_unit_rows."""
     dg = globals_tools()
     unit = next((u for u in cfg["unit"] if u["name"] == unit_name), None)
     if unit is None:
@@ -2082,6 +2086,7 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
     gen_cfg = dict(cfg, toolchain=dict(cfg["toolchain"], out=GEN_OUT))
     lays = {v: dg.layout(game_cfg, dg._disc_root(game_cfg, v) / game_cfg["code"]["dol"]) for v in vids}
     targets: dict[tuple, dict] = {}
+    words: dict[str, set[int]] = {}  # version -> the original's words where our own data hold an address
     for v in vids:
         import contextlib
         import io
@@ -2096,6 +2101,18 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
         spans = [(o, o + s) for n, (o, s) in ours.functions().items() if n in unit["functions"]]
         objects = [s for s in ours.symbols if s["type"] == 1 and s["size"] and 0 < s["shndx"] < len(ours.sections)]
         sizes = read_dtk_sizes(out_dir(gen_cfg, v) / "config" / "symbols.txt")
+        words[v] = set()
+        for idx, sec in enumerate(ours.sections):
+            if idx == text or sec["type"] != 1:
+                continue
+            for off, (t, _, _) in ours.relocs(idx).items():
+                obj = next((o for o in objects if o["shndx"] == idx and o["value"] <= off < o["value"] + o["size"]),
+                           None)
+                if t != R_PPC_ADDR32 or obj is None or (idx, obj["value"]) not in placed:
+                    continue
+                word = dol_bytes(dol, placed[(idx, obj["value"])] + off - obj["value"], 4)
+                if word is not None:
+                    words[v].add(struct.unpack(">I", word)[0])
         for off, (t, sym, add) in sorted(ours.relocs(text).items()):
             if not any(a <= off < b for a, b in spans) or RUNTIME_HELPER.match(sym["name"]) or \
                     (sym["shndx"] == text and sym["name"] in unit["functions"] and t == R_PPC_REL24):
@@ -2107,18 +2124,22 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
                 if obj is None:
                     continue
                 key, size, addr = ("own", obj["name"], obj["shndx"], obj["value"]), obj["size"], resolve(obj)
+                by_bytes = (obj["shndx"], obj["value"]) in placed
             else:
                 key = ("sym", sym["name"])
                 addr = resolve(sym)
                 size = 4 if t == R_PPC_REL24 else (sym["size"] if sym["shndx"] not in (0, text) else None)
-            row = targets.setdefault(key, dict(name=key[1], addr={}, size=size, branch=False, sizes={},
+                by_bytes = sym["type"] == 1 and (sym["shndx"], sym["value"]) in placed
+            row = targets.setdefault(key, dict(name=key[1], addr={}, size=size, branch=False, sizes={}, by_bytes={},
                                                own=key[0] == "own" or sym["shndx"] not in (0, text)))
             row["addr"].setdefault(v, set()).add(addr)
+            row["by_bytes"][v] = by_bytes
             row["branch"] |= t == R_PPC_REL24
             if size is None and addr is not None and addr in sizes:
                 row["sizes"][v] = sizes[addr]
     rows = []
     unit_ranges = [(n, a[vids.index(ref)]) for n, a in unit["functions"].items()]
+    scans: dict = {}
     for key, r in targets.items():
         addrs = {}
         for v in vids:
@@ -2160,6 +2181,13 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
                 hits = dg.branch_references(lays[ref], *rng) if kind == "function" else dg.references(lays[ref], *rng)
                 if any(addrs[ref] <= h.address < addrs[ref] + size for h in hits):
                     used.append(by_addr.get(faddr, f"{faddr:08X}"))
+            unconfirmed = [v for v in vids if not r["by_bytes"].get(v) and not confirmed(
+                dg, fns, by_addr, lays[v], v, unit_ranges, addrs[v], size, kind, words[v], scans)]
+            if unconfirmed:
+                todos.append(f"{r['name']}: not referenced by the original ("
+                             + ", ".join(f"{v} {addrs[v]:08X}+0x{size:X}" for v in unconfirmed)
+                             + ": no reference of the unit's original code or relocated data word in it)")
+                continue
             rows.append(dict(name=r["name"], us_addr=f"{addrs[vids[0]]:08X}", pal_addr=f"{addrs[vids[1]]:08X}"
                              if len(vids) > 1 else "-", size=f"{size:X}", section=section, kind=kind,
                              used_by=",".join(used) or "-", addresses=addrs))
@@ -2346,6 +2374,24 @@ def rel_unit_rows(game_cfg: dict, cfg: dict, unit: dict, todos: list[str]) -> li
                              if len(vids) > 1 else "-", size=f"{size:X}", section=section, kind=kind,
                              used_by=",".join(used), addresses=addrs))
     return sorted(rows, key=lambda x: (x["section"], x["us_addr"]))
+
+
+def confirmed(dg, fns, by_addr: dict, lay, version: str, unit_ranges: list, addr: int, size: int, kind: str,
+              words: set[int], scans: dict) -> bool:
+    """Whether the original of a DOL unit confirms a target [addr, addr + size) in `version` (unit_rows, #85): a
+    reference of the original code of one of the unit's functions (decomp_globals.references; branch_references
+    for kind function), or a relocated word of the unit's own data. `scans` caches the scans by (version, function).
+    A function whose range is unknown is skipped (unit_rows already gives its TODO through used_by)."""
+    if any(addr <= w < addr + size for w in words):
+        return True
+    for _, faddr in unit_ranges:
+        if (version, faddr) not in scans:
+            rng = fns.range(by_addr.get(faddr, f"{faddr:08X}"), version)
+            scans[(version, faddr)] = ([], []) if isinstance(rng, str) else \
+                (dg.references(lay, *rng), dg.branch_references(lay, *rng))
+        if any(addr <= h.address < addr + size for h in scans[(version, faddr)][kind == "function"]):
+            return True
+    return False
 
 
 def fn_range(fns, by_addr: dict, addr: int, version: str) -> tuple[int, int]:
