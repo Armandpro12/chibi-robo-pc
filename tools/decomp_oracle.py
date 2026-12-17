@@ -24,7 +24,7 @@ Commands (run from any checkout; scenarios through tools/ab.py of the main check
   py -3 tools/decomp_oracle.py mutate --label L [--versions ...] [--functions a,b] [--operators ...]
         [--prediction NOTE] [--drop-synthetic LABEL,...] [--list]   (mutants, tools/decomp_mutants.py)
   py -3 tools/decomp_oracle.py cases --grid [--versions ...] [--functions a,b] [--out build/oracle-grid] [--list]
-                                                                    (value grids, tools/decomp_grid.py)
+        [--manifest FILE]                                           (value grids, tools/decomp_grid.py)
   py -3 tools/decomp_oracle.py run --exe ... --label G --grid build/oracle-grid --scenarios new-game
   py -3 tools/decomp_oracle.py report --label L --grid-label G
   py -3 tools/decomp_oracle.py cost --label L[,L2...] [--versions ...] [--dry-run]   (whole guest cost table)
@@ -2036,6 +2036,8 @@ def main() -> int:
     g.add_argument("--out", help="folder under build/ (default build/oracle-grid); files <out>/<ID>/grid_<function>.txt")
     g.add_argument("--list", action="store_true", help="print the counts, write nothing")
     g.add_argument("--verbose", action="store_true")
+    g.add_argument("--manifest", default=None, help="manifest of generated cases (default: the shared one, "
+                   "generated_manifest; tests give one under build/)")
     sub.add_parser("hash", help="current hash of the sources and of the synthetic cases")
     b = sub.add_parser("labels", help="labels whose results fit the current sources and cases, newest first (chosen on "
                                       "the hashes, never on the outcome); none: a message on stderr")

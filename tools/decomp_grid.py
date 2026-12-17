@@ -1137,7 +1137,7 @@ def cases_command(args, oracle) -> int:
               f"{', '.join(f'{k} {v}' for k, v in sorted(totals[version].items()))}")
         if not args.list:
             manifest = getattr(args, "manifest", None)  # a test gives one under build/
-            added = oracle.record_generated_cases(written, Path(manifest) if manifest else None)  # known to the guard
+            added = oracle.record_generated_cases(written, Path(manifest).resolve() if manifest else None)  # the guard
             print(f"== {version}: grid hash {oracle.synthetic_hash(game_cfg, folder)} (the `synthetic` of a run on it); "
                   f"{added} new digests in the manifest of generated cases")
     versions = list(per_version)
@@ -1362,8 +1362,7 @@ def report_grid(oracle, bench: Path, game: str, labels: list[str], versions: lis
             if int(rec.get("not_compared", 0)) or int(rec.get("synthetic_not_compared", 0)):
                 print(f"  NOT COMPARED {version} {rec['function']}: {rec.get('not_compared', 0)} of "
                       f"{rec.get('calls', 0)} real calls, {rec.get('synthetic_not_compared', 0)} of "
-                      f"{rec.get('synthetic_cases', 0)} cases: "
-                      f"{rec.get('reason') or 'no reason recorded'}")
+                      f"{rec.get('synthetic_cases', 0)} cases: {not_compared_reason(rec)}")
             if rec["never_ran"]:
                 print(f"  NOT RUN {version} {rec['function']}: {rec['never_ran']} of {rec.get('synthetic_cases', 0)} "
                       f"cases (the scenarios of this run did not call the function)")
@@ -1387,6 +1386,26 @@ def report_grid(oracle, bench: Path, game: str, labels: list[str], versions: lis
         names = sorted({name for _, name in open_differences})
         print(f"  {len(names)} functions with an open difference, refused: {', '.join(names)}")
     return GridVerdict(open_differences, unread)
+
+
+def not_compared_reason(rec: dict) -> str:
+    """Why the calls of a summary were not compared. The executable counts the real calls parked in a callee of the
+    original (parked_in_original) and those whose original took "FPU unavailable" (fpu_reclaimed_in_original) in
+    not_compared without a reason (gc_oracle.cpp); tools/decomp_oracle.py report counts them apart. The rest, real or
+    generated, has the function's reason, if any."""
+    parked = int(rec.get("parked_in_original", 0))
+    reclaimed = int(rec.get("fpu_reclaimed_in_original", 0))
+    parts = []
+    if parked:
+        parts.append(f"{parked} real calls parked in a callee of the original (parked_in_original, counted apart)")
+    if reclaimed:
+        parts.append(f"{reclaimed} real calls whose original took FPU unavailable (fpu_reclaimed_in_original, "
+                     f"counted apart)")
+    rest = max(int(rec.get("not_compared", 0)) - parked - reclaimed, 0) + int(rec.get("synthetic_not_compared", 0))
+    if rest or not parts:
+        why = rec.get("reason") or "no reason recorded"
+        parts.append(f"{rest} others: {why}" if parts else why)
+    return "; ".join(parts)
 
 
 def read_triage(path: Path) -> dict[str, list[TriageRow]]:
@@ -2355,7 +2374,8 @@ def gate_case(function: str, label: str, safe: SafeCase) -> list[str] | None:
 
 
 def input_kind(src) -> str:
-    """Class of an input, in the words of the study (build/etude-cas-generes/gates.py): what a gate depends on."""
+    """Class of an input, as in trial E-042 (cases toward the gates of blocks no compared call ran): what the condition
+    of a gate reads, an argument, a call result, or a field reached from one of them."""
     if src is None:
         return "none"
     if src[0] == "arg":
