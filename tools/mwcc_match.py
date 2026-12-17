@@ -2111,7 +2111,11 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
 
         def target(sym: dict, add: int):
             """(key, object or symbol, address, S + A) of a relocation's target; key None for a section offset that no
-            own object holds. A section symbol + addend: the own object that holds that offset."""
+            own object holds. A section symbol + addend: the own object that holds that offset; an own object's own
+            symbol gives the same key (#87: one object reached both ways is one row)."""
+            if sym in objects:
+                addr = resolve(sym)
+                return ("own", sym["name"], sym["shndx"], sym["value"]), sym, addr, None if addr is None else addr + add
             if sym["shndx"] not in (0, text) and (sym["type"] == 3 or not sym["size"]):
                 obj = next((o for o in objects if o["shndx"] == sym["shndx"] and o["value"] <= sym["value"] + add
                             < o["value"] + o["size"]), None)
@@ -2221,6 +2225,15 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
             rows.append(dict(name=r["name"], us_addr=f"{addrs[vids[0]]:08X}", pal_addr=f"{addrs[vids[1]]:08X}"
                              if len(vids) > 1 else "-", size=f"{size:X}", section=section, kind=kind,
                              used_by=",".join(used) or "-", addresses=addrs))
+    # Two rows at one address with different names or sizes: one of them at least is wrong (a shifted target the
+    # sites did not catch); both are left to a human.
+    clash = {id(r) for v in vids for r in rows
+             if len({(o["name"], o["size"]) for o in rows if o["addresses"][v] == r["addresses"][v]}) > 1}
+    for r in rows:
+        if id(r) in clash:
+            todos.append(f"{r['name']}: another row has its address ("
+                         + ", ".join(f"{v} {r['addresses'][v]:08X}" for v in vids) + ")")
+    rows = [r for r in rows if id(r) not in clash]
     return sorted(rows, key=lambda x: (x["section"], x["us_addr"]))
 
 
