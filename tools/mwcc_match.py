@@ -75,7 +75,7 @@ Exit code, every subcommand:
      a REFUSED line; unit, globals-rows: a TODO or a difference)
   2  nothing valid was measured: usage error, the compiler failed on the source ("error: <compiler> failed on <file>",
      its messages above), or a tool error (missing reference object, compiler, dtk, DOL, unit; dtk split failed;
-     diff: an object, compiled or reference, with no .text section).
+     our compiled object with no .text section (diff, unit, globals-rows, stripped), or diff's reference object).
      Never read a 2 as a result. diff --record writes unit by unit: a unit whose compilation failed writes nothing
      (units measured before it in the same run are recorded).
 """
@@ -621,6 +621,19 @@ def compile_unit(cfg: dict, unit: dict, vid: str, compiler: str | None, extra: l
     return obj
 
 
+def compiled_object(cfg: dict, unit: dict, vid: str, compiler: str | None = None, extra: list[str] | None = None,
+                    source: str | None = None) -> Elf:
+    """Our unit compiled and read. An object with no .text section (a source with no function) has no code to compare,
+    place or read: a tool error (exit 2), never a KeyError further on (issues #82 for diff, #83 for unit, --derive of
+    tools/decomp_skeleton.py, globals-rows and stripped)."""
+    path = compile_unit(cfg, unit, vid, compiler, extra or [], source)
+    obj = Elf(path.read_bytes())
+    if not obj.has_section(".text"):
+        raise SystemExit(f"error: {Path(source or unit['source']).name} compiled to an object with no .text section "
+                         f"({path}): no function to compare or place")
+    return obj
+
+
 def cmd_compile(cfg: dict, args) -> int:
     for u in units(cfg, args.unit):
         obj = compile_unit(cfg, u, args.version, args.compiler, args.extra_flag or [], args.source)
@@ -915,13 +928,8 @@ def cmd_diff(cfg: dict, args) -> int:
         ref_path = reference_path(cfg, u, vid)
         if not ref_path.is_file():
             raise SystemExit(f"error: no reference object {ref_path} (run split)")
-        ours_path = compile_unit(cfg, u, vid, args.compiler, args.extra_flag or [], args.source)
-        ref, ours = Elf(ref_path.read_bytes()), Elf(ours_path.read_bytes())
-        # Issue #82: an object with no .text (a source with no function) has nothing to compare: a tool error, not a
-        # measure (exit 2), before anything reads its code.
-        if not ours.has_section(".text"):
-            raise SystemExit(f"error: {Path(args.source or u['source']).name} compiled to an object with no .text "
-                             f"section ({ours_path}): no function to compare")
+        ours = compiled_object(cfg, u, vid, args.compiler, args.extra_flag, args.source)
+        ref = Elf(ref_path.read_bytes())
         if not ref.has_section(".text"):
             raise SystemExit(f"error: the reference object {ref_path} has no .text section (run split again)")
         if is_rel(u):  # the reference object must agree with the REL file before anything is compared with it
@@ -1357,7 +1365,7 @@ def cmd_stripped(cfg: dict, args) -> int:
             if not ref_path.is_file():
                 raise SystemExit(f"error: no reference object {ref_path} (run split)")
             probs = stripped_absence_problems(cfg, u, vid, names, Elf(ref_path.read_bytes()), table)
-            ours = Elf(compile_unit(cfg, u, vid, None, [], args.source).read_bytes())
+            ours = compiled_object(cfg, u, vid, source=args.source)
             _, status = place_own_data(cfg, u, vid, ours, (ROOT / version(cfg, vid)["dol"]).read_bytes())
             rows = check_data(cfg, u, vid, ours, status)
             if not rows:
@@ -1625,7 +1633,7 @@ def generate_unit(cfg: dict, base: dict, out: str, split: bool = True) -> tuple[
     unit.update(functions={}, text={})
     notes, todos = [], []
     dols = {v: (ROOT / version(cfg, v)["dol"]).read_bytes() for v in vids}
-    ours_ref = Elf(compile_unit(gen_cfg, unit, ref_vid, None, []).read_bytes())
+    ours_ref = compiled_object(gen_cfg, unit, ref_vid)
     placed, n, t = locate_unit(ours_ref, ref_funcs, dols[ref_vid])
     notes += n
     todos += t
@@ -1683,7 +1691,7 @@ def generate_unit(cfg: dict, base: dict, out: str, split: bool = True) -> tuple[
         for col, v in enumerate(vids):
             if split and cmd_split(dict(gen_cfg, unit=[split_unit]), argparse.Namespace(version=v)) != 0:
                 raise SystemExit(f"error: dtk split failed for {v}")
-            ours = Elf(compile_unit(gen_cfg, unit, v, None, []).read_bytes())
+            ours = compiled_object(gen_cfg, unit, v)
             ref = Elf((out_dir(gen_cfg, v) / "split" / "obj" / obj_name(unit)).read_bytes())
             objs[v] = ours
             names[v] = read_map(ROOT / version(cfg, v)["map"]) if version(cfg, v).get("map") else {}
@@ -1975,7 +1983,7 @@ def unit_rows(game_cfg: dict, game: str, unit_name: str, todos: list[str]) -> li
         with contextlib.redirect_stdout(io.StringIO()):
             if cmd_split(dict(gen_cfg, unit=[unit]), argparse.Namespace(version=v)) != 0:
                 raise SystemExit(f"globals-rows: dtk split failed for {v}")
-        ours = Elf(compile_unit(gen_cfg, unit, v, None, []).read_bytes())
+        ours = compiled_object(gen_cfg, unit, v)
         dol = (ROOT / version(cfg, v)["dol"]).read_bytes()
         placed, _ = place_own_data(cfg, unit, v, ours, dol)
         resolve = our_resolver(cfg, unit, v, ours, placed)

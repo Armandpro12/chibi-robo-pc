@@ -61,7 +61,8 @@ functions, externals and sections from the compiled object paired with the origi
 <out>/<stem>/derived-unit.toml (default build/skeleton/<stem>/), compared with the entry, never written into a table.
 Refused (exit 2, nothing written) while the source holds a SKELETON_STUB: a stub compiles to a lone blr that no
 original takes, so its function, its references and its data would be left out with no TODO. Refused too (exit 2, no
-entry written) when a function fits several originals (ambiguous placement). Exit 0: derived with no TODO; 1: derived
+entry written) when a function fits several originals (ambiguous placement), and on a tool error of mwcc_match.py (the
+compiler failed, an object with no .text section, dtk split failed). Exit 0: derived with no TODO; 1: derived
 with TODOs left (names, section_ends, ...). Not with --in-place nor --check.
 
 --check decides "compiled" from the output of mwcc_match.py diff (its table of functions present, no "failed on"),
@@ -821,8 +822,16 @@ def derive(args) -> int:
     stem = Path(args.unit).stem
     work = (ROOT / args.out / stem).resolve() if args.out else ROOT / "build" / "skeleton" / stem
     base = {k: have[k] for k in ("name", "source", "includes", "compiler", "flags") if k in have}
-    with contextlib.redirect_stdout(io.StringIO()):  # dtk split's own lines
-        gen, notes, todos = mm.generate_unit(game.cfg, base, (work / "derive").relative_to(ROOT).as_posix())
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):  # dtk split's own lines
+            gen, notes, todos = mm.generate_unit(game.cfg, base, (work / "derive").relative_to(ROOT).as_posix())
+    except SystemExit as e:
+        if not isinstance(e.code, str):
+            raise
+        # A tool error of mwcc_match.py (compiler failed, object with no .text: issue #83, dtk split failed...): exit 2
+        # as its own command line does, never 1 (derived with TODOs).
+        print(f"{e.code}\nerror: --derive: nothing derived, nothing written", file=sys.stderr)
+        return 2
     ambiguous = [t for t in todos if "several originals of the same shape" in t]
     if ambiguous:
         print("error: --derive: ambiguous placement, no entry written:\n  " + "\n  ".join(ambiguous), file=sys.stderr)
