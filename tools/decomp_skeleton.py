@@ -15,7 +15,8 @@ version (game.toml [decomp] reference): --text (hexadecimal, [START, END)), else
 already in matching.toml is NEVER read to build the skeleton (only by --check, to compare): the nearest unit, whose
 prelude and flags are taken, is another one (--like the unit itself is refused).
 
-What it writes (default: build/skeleton/<stem>/, ignored by Git; --in-place: into this checkout, refusing any file,
+What it writes (default: build/skeleton/<stem>/, ignored by Git; --out DIR: a folder inside this checkout,
+relative to its root, else refused (exit 2); --in-place: into this checkout, refusing any file,
 matching.toml entry or functions table row (same name, or same address of a version) that already exists; never a
 commit; --config/--table: copies of matching.toml and of the functions table to read, and append to with --in-place,
 instead of the game's):
@@ -766,7 +767,8 @@ def main() -> int:
     ap.add_argument("game", nargs="?")
     ap.add_argument("--unit")
     ap.add_argument("--text", nargs=2, metavar=("START", "END"), help="reference version's code bounds (hex)")
-    ap.add_argument("--out", help="output folder (default build/skeleton/<stem>/)")
+    ap.add_argument("--out", help="output folder inside this checkout, relative to its root "
+                                    "(default build/skeleton/<stem>/)")
     ap.add_argument("--in-place", action="store_true", help="write into this checkout (refuses existing files/entries)")
     ap.add_argument("--flags", action="append", help="flag group instead of the nearest unit's (repeatable)")
     ap.add_argument("--compiler", help="compiler instead of the nearest unit's")
@@ -786,6 +788,10 @@ def main() -> int:
         ap.error("give <game> and --unit")
     if args.in_place and args.out:
         ap.error("--in-place and --out exclude each other")
+    # The copies of matching.toml it writes record the output and the source relative to the checkout (mwcc_match.py
+    # joins them to its root): refused before anything is written, never a traceback halfway.
+    if args.out and not (ROOT / args.out).resolve().is_relative_to(ROOT):
+        ap.error(f"--out {args.out}: outside this checkout ({ROOT}); give a folder inside it, e.g. under build/")
     return build(args)
 
 

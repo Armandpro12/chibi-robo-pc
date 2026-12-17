@@ -2036,8 +2036,10 @@ def main() -> int:
     g.add_argument("--out", help="folder under build/ (default build/oracle-grid); files <out>/<ID>/grid_<function>.txt")
     g.add_argument("--list", action="store_true", help="print the counts, write nothing")
     g.add_argument("--verbose", action="store_true")
-    g.add_argument("--manifest", default=None, help="manifest of generated cases (default: the shared one, "
-                   "generated_manifest; tests give one under build/)")
+    g.add_argument("--manifest", default=None, help="tests only: a file under build/ that receives the digests of the written cases instead of the "
+                   "shared manifest. Only the default (generated_manifest: build/oracle-generated-digests.tsv of the "
+                   "main checkout) is read by the guard that refuses generated cases among the hand-written ones; "
+                   "digests recorded elsewhere are invisible to it")
     sub.add_parser("hash", help="current hash of the sources and of the synthetic cases")
     b = sub.add_parser("labels", help="labels whose results fit the current sources and cases, newest first (chosen on "
                                       "the hashes, never on the outcome); none: a message on stderr")
