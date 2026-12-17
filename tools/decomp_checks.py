@@ -17,7 +17,8 @@ Checks, in this order (cheapest first):
                the original compiler (local only); then tools/mwcc_match.py stripped, each version: the reconstructed
                stripped functions (marks, absence from the original, the unit's data at their place). Skipped, and
                said so, when the game has no matching.toml, the compiler folder is missing or a version has no
-               reference objects (mwcc_match.py split)
+               reference objects (mwcc_match.py split). An exit 2 of mwcc_match.py (compiler failed on the source,
+               or a tool error) fails the check and its summary says "compile failed or tool error"
   proof        tools/decomp_progress.py --proof --require-fresh --json, with the ABSOLUTE digest file of the bench
                checkout ([decomp] proof_digests under --bench-root, which holds tests/): every verified row fresh in
                each version. Refuses stale-unit (as --require-fresh does) AND stale-shared and unknown (which
@@ -85,6 +86,11 @@ def matching_inputs(game: str, versions: list[str]) -> tuple[list[str], str]:
     have = [v for v in versions if (mm.out_dir(cfg, v) / "split" / "obj").is_dir()]
     missing = [v for v in versions if v not in have]
     return have, (f"no reference objects for {', '.join(missing)} (tools/mwcc_match.py split)" if missing else "")
+
+
+# mwcc_match.py exits 2 when it measured nothing (compiler failed on the source, or a tool error): said as such,
+# never as a stale row or a refusal.
+COMPILE_FAILED = "compile failed or tool error (mwcc_match.py exit 2)"
 
 
 def skeleton_leftovers(root: Path, decomp_dir: Path) -> list[str]:
@@ -181,12 +187,14 @@ def main() -> int:
             for v in have:
                 code, out = run(name, [py, "tools/mwcc_match.py", "diff", game, "--version", v, "--check-recorded"])
                 stale = [l for l in out.splitlines() if l.startswith("STALE")]
-                parts.append(last_line(out, "rows as measured") + (f" ({stale[0]}...)" if stale else ""))
+                parts.append(f"{v} {COMPILE_FAILED}: {last_line(out, 'error:')}" if code == 2 else
+                             last_line(out, "rows as measured") + (f" ({stale[0]}...)" if stale else ""))
                 verdict = "FAIL" if code else verdict
                 # The reconstructed stripped functions (human decision of 2026-12-16): marks, absence, data in place.
                 code, out = run(name, [py, "tools/mwcc_match.py", "stripped", game, "--version", v])
                 refused = [l for l in out.splitlines() if l.startswith("REFUSED")]
-                parts.append(f"{v} " + (f"stripped: {len(refused)} refused ({refused[0]}...)" if refused else
+                parts.append(f"{v} " + (f"stripped {COMPILE_FAILED}: {last_line(out, 'error:')}" if code == 2 else
+                                        f"stripped: {len(refused)} refused ({refused[0]}...)" if refused else
                                         last_line(out, "stripped:")))
                 verdict = "FAIL" if code else verdict
             if why and verdict != "FAIL":

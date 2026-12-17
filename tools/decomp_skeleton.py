@@ -164,8 +164,8 @@ def companion_namespace(ids: list[str], stem: str, near_prefix: str | None) -> s
 
 
 def mwcc_compiled(output: str, vid: str) -> bool:
-    """Did tools/mwcc_match.py diff compile the unit? Its table summary is there and the compiler did not fail (its exit
-    code 1 is both "some function differs" and "the compiler failed", so it never decides)."""
+    """Did tools/mwcc_match.py diff compile the unit? Its table summary is there and the compiler did not fail. The
+    output decides, not the exit code (2 for a compiler or tool failure since fix-mwcc-exit-code, 1 before it)."""
     return "failed on " not in output and re.search(rf"(?m)^{re.escape(vid)}: \d+/\d+ functions matched", output) is not None
 
 
@@ -732,7 +732,7 @@ def self_test() -> int:
     ok = "x  address   ref   ours  result\nGGTE01: 0/1 functions matched; 2 relocations\n"
     eq("mwcc compiled", mwcc_compiled(ok, "GGTE01"), True)
     eq("mwcc compiled, other version", mwcc_compiled(ok, "GGTP01"), False)
-    eq("mwcc failed (exit 1 too)", mwcc_compiled("#   the file 'u.h' cannot be opened\nerror: 1.3.2 failed on u.c\n",
+    eq("mwcc failed", mwcc_compiled("#   the file 'u.h' cannot be opened\nerror: 1.3.2 failed on u.c\n",
                                                  "GGTE01"), False)
     eq("mwcc tool error", mwcc_compiled("error: no reference object x.o (run split)\n", "GGTE01"), False)
     table = "# c\nlib_a\tdol\t80001000\t80002000\t0x10\tdisabled\t-\n"
