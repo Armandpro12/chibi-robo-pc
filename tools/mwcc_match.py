@@ -808,11 +808,19 @@ def extra_function_data(ours: Elf, unit: dict) -> set[tuple[int, int]]:
 
 def own_data_parts(ours: Elf, idx: int, sym: dict, resolve) -> tuple[bytes, dict] | None:
     """An own data object's raw bytes and relocations {offset in the object: (target address, addend)} (absolute
-    32-bit only); None if one is not resolved or of another type."""
+    32-bit only); None if one is not resolved or of another type. An object that runs past its section, or a relocation
+    whose 4-byte word runs past the object's end, is not a case the comparison defines (slicing would silently drop the
+    missing bytes, issue #84): refused (exit 2), never counted as equal."""
     v, n = sym["value"], sym["size"]
+    where = f"own data object {sym['name']} (0x{n:X} bytes at {ours.sections[idx]['name']}+0x{v:X})"
+    if v + n > ours.sections[idx]["size"]:
+        raise SystemExit(f"error: {where} runs past its section of 0x{ours.sections[idx]['size']:X} bytes: not compared")
     relocs = {}
     for off, (t, target, add) in ours.relocs(idx).items():
         if v <= off < v + n:
+            if off + 4 > v + n:
+                raise SystemExit(f"error: {where} has a relocation at +0x{off - v:X} whose 4-byte word runs past its "
+                                 f"end: not compared")
             a = resolve(target)
             if t != R_PPC_ADDR32 or a is None:
                 return None
