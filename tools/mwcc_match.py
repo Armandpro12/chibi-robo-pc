@@ -74,7 +74,8 @@ Exit code, every subcommand:
   1  measured, something differs (diff: a function or an own data object; --check-recorded: a STALE row; stripped:
      a REFUSED line; unit, globals-rows: a TODO or a difference)
   2  nothing valid was measured: usage error, the compiler failed on the source ("error: <compiler> failed on <file>",
-     its messages above), or a tool error (missing reference object, compiler, dtk, DOL, unit; dtk split failed).
+     its messages above), or a tool error (missing reference object, compiler, dtk, DOL, unit; dtk split failed;
+     diff: an object, compiled or reference, with no .text section).
      Never read a 2 as a result. diff --record writes unit by unit: a unit whose compilation failed writes nothing
      (units measured before it in the same run are recorded).
 """
@@ -147,6 +148,9 @@ class Elf:
             if s["name"] == name:
                 return i
         raise KeyError(name)
+
+    def has_section(self, name: str) -> bool:
+        return any(s["name"] == name for s in self.sections)
 
     def section_bytes(self, index: int) -> bytes:
         s = self.sections[index]
@@ -913,6 +917,13 @@ def cmd_diff(cfg: dict, args) -> int:
             raise SystemExit(f"error: no reference object {ref_path} (run split)")
         ours_path = compile_unit(cfg, u, vid, args.compiler, args.extra_flag or [], args.source)
         ref, ours = Elf(ref_path.read_bytes()), Elf(ours_path.read_bytes())
+        # Issue #82: an object with no .text (a source with no function) has nothing to compare: a tool error, not a
+        # measure (exit 2), before anything reads its code.
+        if not ours.has_section(".text"):
+            raise SystemExit(f"error: {Path(args.source or u['source']).name} compiled to an object with no .text "
+                             f"section ({ours_path}): no function to compare")
+        if not ref.has_section(".text"):
+            raise SystemExit(f"error: the reference object {ref_path} has no .text section (run split again)")
         if is_rel(u):  # the reference object must agree with the REL file before anything is compared with it
             n, problems = check_rel(rel_module(cfg, vid, u["module"]), ref, ref_resolver(cfg, vid, u, ref),
                                     *u["text"][vid])
