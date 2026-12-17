@@ -126,6 +126,11 @@ Table of the decompiled functions (format still open; this reader is tolerant):
       that version's map (the size and "not taken" checks still apply).
   Every row that is not counted, fully or in one version, is reported as a warning with the reason.
 
+decomp/matching.tsv (next to the functions table, written by tools/mwcc_match.py diff --record) is read strictly: a
+DOL row's address is 8 uppercase hexadecimal digits, a REL row's "<module>:<8 digits>" with a module of the
+inventory. A REL row counts in its module (JSON original_compiler.versions.<ID>.rel_modules), never in the DOL
+figures nor the --roadmap phrases. Any other address, version or a short line is a configuration error (exit 2).
+
 Automatic names: placeholders of dtk, Ghidra and m2c (fn_80012345, fn_1_264, FUN_..., PTR_FUN_..., _DAT_...,
 s_text_80003000, uRam80001234, UNRECOVERED_JUMPTABLE, uVar1, local_10, param_1, var_r31, sp1C, arg0, unk1C...):
 the patterns and their limits are in AUTO_PATTERNS below. Counted (1) in the decompiled code folder, comments
@@ -593,6 +598,24 @@ def parse_addr(text: str, module: str | None) -> tuple[str, int] | None:
     return "dol", v
 
 
+MATCHING_ADDRESS = re.compile(r"^(?:([^:\s]+):)?([0-9A-F]{8})$")
+
+
+def matching_address(text: str, rel_modules: set[str] | None, where: str) -> tuple[str, int]:
+    """("dol", address) or (module, offset) of the address column of decomp/matching.tsv, in the only two forms
+    tools/mwcc_match.py writes (tsv_address): 8 uppercase hexadecimal digits for the DOL, "<module>:<8 digits>" for a
+    REL module of the inventory (rel_modules; None = no inventory, the module name is not checked). Unlike parse_addr
+    (functions table: "0x", any length, "+"), anything else raises ConfigError: a malformed row is never read."""
+    m = MATCHING_ADDRESS.match(text)
+    if not m:
+        raise ConfigError(f"{where}: address {text!r} is neither 8 uppercase hexadecimal digits nor "
+                          "<module>:<8 uppercase hexadecimal digits> (the forms tools/mwcc_match.py writes)")
+    mod = m.group(1)
+    if mod is not None and (mod == "dol" or (rel_modules is not None and mod not in rel_modules)):
+        raise ConfigError(f"{where}: unknown REL module {mod!r} in address {text!r}")
+    return mod or "dol", int(m.group(2), 16)
+
+
 def read_table(cfg: dict, warnings: list[str]) -> list[dict] | None:
     path = cfg["table"]
     if not path.exists():
@@ -969,22 +992,36 @@ def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict
     for f in fns or []:
         for vid, a in f.addr.items():
             if a is not None:
-                size_at[(vid, a if isinstance(a, tuple) else ("dol", a))] = f.size
+                size_at[(vid, (f.module, a))] = f.size  # a REL function's address is its offset in its module
+    rel_modules = {f.module for f in fns} - {"dol"} if fns is not None else None
+    all_ids = [v for v, _ in cfg["versions"]]
     seen = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line or line.startswith("#") or line.startswith("symbol\t"):
             continue
         cols = line.split("\t")
-        if len(cols) < 4 or cols[1] not in versions:
+        loc = f"{rel_path(path)}:{n}"
+        if len(cols) < 4 or cols[1] not in all_ids:
+            raise ConfigError(f"{loc}: expected symbol, a version of game.toml ({', '.join(all_ids)}), address, "
+                              "status[, compiler, flags]")
+        where = matching_address(cols[2], rel_modules, loc)  # every row is checked, whatever --version
+        if cols[1] not in versions:
             continue
         v = res["versions"].setdefault(cols[1], {"rows": 0, "matched": 0, "matched_bytes": 0, "blocked": 0,
                                                   "blocked_reasons": {}, "blocked_but_matched": []})
+        if where[0] != "dol":
+            # Counted in its module, as the report counts decompiled functions per module: the DOL figures (and the
+            # ROADMAP phrases built on them) stay those of the DOL rows only. The key exists only with a REL row.
+            r = v.setdefault("rel_modules", {}).setdefault(where[0], {"rows": 0, "matched": 0, "matched_bytes": 0})
+            r["rows"] += 1
+            if cols[3] == "matched":
+                r["matched"] += 1
+                r["matched_bytes"] += size_at.get((cols[1], where), 0)
+            continue
         v["rows"] += 1
-        where = parse_addr(cols[2], None)  # ("dol", address) or (module, offset): a REL row is "<module>:<offset>"
         # matching_blocked.tsv has no module column: it lists DOL functions only (the same name is in every module)
-        reason = blocked.get((cols[0], cols[1])) if where[0] == "dol" else None
-        if where[0] == "dol":
-            seen.add((cols[0], cols[1]))
+        reason = blocked.get((cols[0], cols[1]))
+        seen.add((cols[0], cols[1]))
         if cols[3] == "matched":
             v["matched"] += 1
             v["matched_bytes"] += size_at.get((cols[1], where), 0)
@@ -1064,6 +1101,8 @@ def print_text(out: dict, want_list: bool) -> None:
         print(f"\nMatched with the original compiler ({mc['path']}; counted apart, not as decompiled):")
         for vid, v in sorted(mc["versions"].items()):
             print(f"  {vid}: {v['matched']} of {v['rows']} functions checked, {v['matched_bytes']} B")
+            for m, r in sorted(v.get("rel_modules", {}).items()):
+                print(f"  {vid} {m} (REL): {r['matched']} of {r['rows']} functions checked, {r['matched_bytes']} B")
             if mc.get("blocked_present"):
                 why = ", ".join(f"{n} {r}" for r, n in sorted(v["blocked_reasons"].items())) or "none"
                 print(f"  {vid}: {v['matched']} of {v['matchable']} matchable ({v['blocked']} blocked: {why}; "
@@ -1604,10 +1643,11 @@ def unit_matching(cfg: dict, versions: list[str]) -> list[tuple[str, dict[str, t
     mt = tomllib.loads(toml_path.read_text(encoding="utf-8"))
     order = list(mt.get("versions", {}))  # column order of the address pairs
     status: dict[tuple[str, tuple[str, int]], str] = {}
-    for line in tsv.read_text(encoding="utf-8").splitlines():
+    for n, line in enumerate(tsv.read_text(encoding="utf-8").splitlines(), 1):
         cols = line.split("\t")
         if len(cols) >= 4 and not line.startswith(("#", "symbol\t")):
-            status[(cols[1], parse_addr(cols[2], None))] = cols[3]  # a REL row: "<module>:<offset>"
+            # a REL row: "<module>:<offset>"; matching_stats (run before) has refused malformed rows
+            status[(cols[1], matching_address(cols[2], None, f"{rel_path(tsv)}:{n}"))] = cols[3]
     out = []
     for unit in mt.get("unit", []):
         per = {}
