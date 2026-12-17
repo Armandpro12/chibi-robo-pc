@@ -2555,9 +2555,9 @@ def gate_report_command(argv: list[str] | None = None) -> int:
             if not label.startswith("grid.gate."):
                 continue
             starts[rec["function"]] = int(rec["address"], 16) if "address" in rec else starts.get(rec["function"], 0)
-            if rec["kind"] == "case":
-                ran[(rec["function"], label)] = {int(b, 16) for b in rec.get("blocks", ())}
-            else:
+            # a mismatch record carries the original's blocks too (a case with a difference has no case record)
+            ran.setdefault((rec["function"], label), set()).update(int(b, 16) for b in rec.get("blocks", ()))
+            if rec["kind"] == "mismatch":
                 different[(rec["function"], label)] += 1
         counts: Counter = Counter()
         lines = []
