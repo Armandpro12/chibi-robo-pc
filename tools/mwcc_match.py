@@ -377,7 +377,12 @@ class Rel:
         """Whether an own data object (raw bytes, relocations {offset: (target, addend)} as own_data_parts gives them)
         is at the module location `addr`: the table's entries over the object at the same offsets as its relocations,
         each with S + A equal to the entry's target, and the bytes outside the relocated words equal. A relocated word
-        is 0 in the file (its value is in the table): never compared with ours."""
+        is 0 in the file (its value is in the table): never compared with ours. A relocation of ours whose word runs
+        past the object's end is not a case the comparison defines: refused (exit 2), never counted as equal."""
+        for k in relocs:
+            if k + 4 > len(raw):
+                raise SystemExit(f"error: own data object of 0x{len(raw):X} bytes has a relocation at +0x{k:X} whose "
+                                 f"4-byte word runs past its end: not compared")
         got = self.bytes(addr, len(raw))
         if got is None:
             return False
