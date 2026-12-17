@@ -1102,6 +1102,7 @@ def cases_command(args, oracle) -> int:
                 old.unlink()
         totals[version] = Counter()
         per_version[version] = {}
+        written: list[Path] = []
         applied = kindless = no_shape = 0
         for name in sorted(shapes):
             if wanted and name not in wanted:
@@ -1127,6 +1128,7 @@ def cases_command(args, oracle) -> int:
             per_version[version][name] = body
             if not args.list:
                 (folder / f"grid_{name}.txt").write_text(body, encoding="utf-8", newline="\n")
+                written.append(folder / f"grid_{name}.txt")
             line = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
             if args.list or args.verbose:
                 print(f"{version} {name}: {len(cases)} cases ({line}); required: {len(required)}")
@@ -1134,7 +1136,10 @@ def cases_command(args, oracle) -> int:
               f"{sum(totals[version].values())} cases: "
               f"{', '.join(f'{k} {v}' for k, v in sorted(totals[version].items()))}")
         if not args.list:
-            print(f"== {version}: grid hash {oracle.synthetic_hash(game_cfg, folder)} (the `synthetic` of a run on it)")
+            manifest = getattr(args, "manifest", None)  # a test gives one under build/
+            added = oracle.record_generated_cases(written, Path(manifest) if manifest else None)  # known to the guard
+            print(f"== {version}: grid hash {oracle.synthetic_hash(game_cfg, folder)} (the `synthetic` of a run on it); "
+                  f"{added} new digests in the manifest of generated cases")
     versions = list(per_version)
     if len(versions) > 1:
         differ = sorted(n for n in set().union(*per_version.values())
@@ -2450,6 +2455,8 @@ def gates_command(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default=DEFAULT_GATE_OUT, help="folder under build/ (generated cases are never tracked)")
     p.add_argument("--bench-root", default=None, help="checkout holding tests/<game>/oracle (default: this one)")
     p.add_argument("--game", default=None)
+    p.add_argument("--manifest", default=None, help="manifest of generated cases (default: the shared one, "
+                   "tools/decomp_oracle.py generated_manifest; tests give one under build/)")
     args = p.parse_args(argv)
     game = oracle.game_name(args.game)
     game_cfg = tc.load_game(game)
@@ -2481,6 +2488,7 @@ def gates_command(argv: list[str] | None = None) -> int:
         for old in folder.glob("grid_gate_*.txt"):
             old.unlink()
         rows = []
+        written: list[Path] = []
         per_version[version] = {}
         for start, f in sorted(entries, key=lambda e: e[1].name):
             a = results.get(f.name)
@@ -2497,12 +2505,15 @@ def gates_command(argv: list[str] | None = None) -> int:
                         f"blocks of {f.name} no compared call ran. Never tracked, never promotes.\n"
                         + "\n".join(text) + "\n")
                 (folder / f"grid_gate_{f.name}.txt").write_text(body, encoding="utf-8", newline="\n")
+                written.append(folder / f"grid_gate_{f.name}.txt")
                 per_version[version][f.name] = body
         table = "function\tstatus\tbranch\ttarget\tinput\tassumed\tpaths\tresult\n" + "\n".join(rows) + "\n"
         (out / f"gates-{version}.tsv").write_text(table, encoding="utf-8", newline="\n")
+        added = oracle.record_generated_cases(written, Path(args.manifest).resolve() if args.manifest else None)
         made = sum(1 for r in rows if r.endswith("\tcase"))
         print(f"== {version}: {len(rows)} gates in {len({r.split(chr(9))[0] for r in rows})} functions, {made} cases "
-              f"(table {out / f'gates-{version}.tsv'}); problems in the labels read: {len(problems)}")
+              f"(table {out / f'gates-{version}.tsv'}); problems in the labels read: {len(problems)}; {added} new digests in "
+              f"the manifest of generated cases")
         if not args.functions:
             print(f"== {version}: grid hash {oracle.synthetic_hash(game_cfg, folder)} (the `synthetic` of a run)")
     versions = list(per_version)
