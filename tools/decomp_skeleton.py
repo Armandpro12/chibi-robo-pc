@@ -1,0 +1,686 @@
+#!/usr/bin/env python3
+"""Skeleton of a decompilation unit (stage 2): everything a batch writes by hand before the first function body, set
+up by a script from the game's tables (generic; parameters in games/<game>/: matching.toml, game.toml, the version
+maps, the transposition report, the globals table, the functions table).
+
+Usage:
+  py -3 tools/decomp_skeleton.py <game> --unit NAME [--text START END] [--out DIR | --in-place]
+                                 [--flags GROUP]... [--compiler GC/x] [--like UNIT] [--no-drafts]
+                                 [--coddog DIR] [--with-cbr DIR] [--check]
+  py -3 tools/decomp_skeleton.py --self-test
+
+NAME: the original unit's path as dtk names it (e.g. sysdolphin/baselib/hash.c). Its code bounds, in the reference
+version (game.toml [decomp] reference): --text (hexadecimal, [START, END)), else the dtk splits.txt of the game
+([symbols] dtk_dir). A unit found in neither is refused (exit 2): bounds are never guessed. An entry of the unit
+already in matching.toml is NEVER read to build the skeleton (only by --check, to compare).
+
+What it writes (default: build/skeleton/<stem>/, ignored by Git; --in-place: into this checkout, refusing any file or
+table entry that already exists; never a commit):
+  tree/<decomp dir>/src/<NAME>     the source: the prelude of the nearest unit of matching.toml (its preprocessor
+                                   lines only: same zone, same compiler pragmas), the unit's header, the list of the
+                                   functions it calls and of the data it reads (both versions), one stub per function
+                                   (a body that compiles under both compilers) and its draft under `#if 0`
+  tree/.../<stem>_exports.cpp      clang companion: the globals table rows the original code reaches (gc::global,
+                                   gc::guest_function), the unit included in a namespace, one GC_DECOMP_EXPORT a row
+  tree/.../<stem>.h                minimal header, only if the unit's folder has none
+  functions-rows.tsv               rows of the functions table: proposed name, module, addresses of every version, size,
+                                   status `disabled`, pal_oracle `-`
+  matching-unit.toml               the [[unit]] entry: zone flags and compiler of the nearest unit, text and functions of
+                                   every version; externals and sections left TODO (tools/mwcc_match.py unit derives
+                                   them once the bodies compile)
+  matching.toml, functions.tsv     copies of the game's tables with the generated entry and rows in place of the
+                                   unit's (for the checks below; never copied back)
+  drafts/<function>.<angle>.<ID>.c every draft, per version
+  report.txt                       bounds, functions, references, drafts, parity of the versions, TODO list
+
+Drafts, in this order (licence rule of the project): `sister` (the body of a function coddog finds >= 98.5 % alike and
+that matching.tsv records `matched` in that version, from this repository's sources), then `m2c` (the reference object
+split out of the user's DOL by dtk, disassembled by dtk, decompiled by external/m2c). A draft is a starting point to
+rewrite, marked as such; m2c output is never to be committed as is. `cbr` (--with-cbr DIR: a body from that folder's
+src/<NAME>) is off by default and is never read otherwise.
+
+--check (build mode): compiles the source with the original compiler in every version (tools/mwcc_match.py diff, the
+copies of the tables), the companion with clang-cl /Zs, reads the copy of the functions table with
+tools/decomp_progress.py, and compares the skeleton with the unit's files and rows of this checkout when it has them.
+
+Exit code: 0 done (and every check passed), 1 a check failed, 2 usage error or unknown unit."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import decomp_globals as dg  # noqa: E402
+import mwcc_match as mm  # noqa: E402
+import toolchain as tc  # noqa: E402
+
+THRESHOLD = "0.985"  # coddog sister threshold (the one tests/outils/classer_nonmatching.py uses)
+RESERVED = {"assert", "panic", "main", "new", "delete", "init"}  # too generic for an export name alone
+CORE_PRELUDE = re.compile(r'^\s*#\s*(if|ifdef|ifndef|else|elif|endif|pragma|include\s+"decomp/)')
+
+
+# --- pure helpers (self-tested) -------------------------------------------------------------------------------------
+
+def snake(symbol: str) -> str:
+    """Export name proposed for a symbol: words split at a lower-to-upper change, lower case (HSD_DObjSetCurrent ->
+    hsd_dobj_set_current)."""
+    if re.fullmatch(r"(fn|lbl)_[0-9A-Fa-f]{8}", symbol):
+        return symbol  # an automatic name stays visible as such (decomp_progress counts it)
+    s = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", symbol.strip("_"))
+    return re.sub(r"_+", "_", s).lower()
+
+
+def prelude_lines(source: str, own_header: str) -> list[str]:
+    """Preprocessor lines of a unit's prelude (before its first declaration), comments and its own header left out."""
+    out, in_comment = [], False
+    for line in source.splitlines():
+        stripped = line.strip()
+        if in_comment:
+            in_comment = "*/" not in stripped
+            continue
+        if stripped.startswith("/*"):
+            in_comment = "*/" not in stripped
+            continue
+        if not stripped or stripped.startswith("//"):
+            continue
+        if not stripped.startswith("#"):
+            break
+        if re.match(rf'#\s*include\s+"{re.escape(own_header)}"', stripped):
+            continue
+        if CORE_PRELUDE.match(stripped):
+            out.append(stripped)
+        if stripped.startswith('#include "decomp/'):
+            break  # the core include closes the shared prelude; what follows is the unit's own
+    return out
+
+
+def remove_unit_block(text: str, name: str) -> str:
+    """matching.toml text without the [[unit]] block of `name` (from its [[unit]] line to the next one)."""
+    parts = re.split(r"(?m)^(?=\[\[unit\]\])", text)
+    keep = [p for p in parts if not re.match(rf'\[\[unit\]\]\s*\nname\s*=\s*"{re.escape(name)}"', p)]
+    return "".join(keep)
+
+
+def function_definition(text: str, name: str) -> str | None:
+    """Text of the top-level definition of `name` in a C source (its signature line to its closing brace)."""
+    m = re.search(rf"(?m)^[A-Za-z_][^;{{}}\n]*?\b{re.escape(name)}\s*\([^;{{}}]*\)\s*\{{", text)
+    if not m:
+        return None
+    depth, i = 0, m.end() - 1
+    while i < len(text):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[m.start():i + 1]
+        i += 1
+    return None
+
+
+def strip_addresses(text: str) -> str:
+    """Draft text with every 8-digit hexadecimal address masked (parity of two versions' drafts)."""
+    return re.sub(r"[ \t]+", " ", re.sub(r"(?i)(0x)?[0-9a-f]{8}", "<addr>", text))
+
+
+# --- tables ---------------------------------------------------------------------------------------------------------
+
+class Game:
+    def __init__(self, game: str):
+        self.name = game
+        self.cfg = mm.load(game)
+        self.gcfg, self.ref, self.trans = mm.game_tables(game)
+        self.vids = list(self.cfg["versions"])
+        self.maps = {v: mm.read_map(ROOT / self.cfg["versions"][v]["map"]) for v in self.vids}
+        self.names = {v: {a: n for n, a in m.items()} for v, m in self.maps.items()}
+        self.globals = dg.read_table(self.gcfg)
+        dec = self.gcfg.get("decomp", {})
+        self.decomp_dir = self.gcfg["_dir"] / dec.get("dir", "decomp")
+        self.table = self.gcfg["_dir"] / dec["functions"]
+
+    def bounds(self, unit: str, text: list[str] | None) -> tuple[int, int] | None:
+        if text:
+            return int(text[0], 16), int(text[1], 16)
+        d = self.gcfg.get("symbols", {}).get("dtk_dir")
+        splits = ROOT / d / "splits.txt" if d else None
+        if splits and splits.is_file():
+            cur = None
+            for line in splits.read_text(encoding="utf-8").splitlines():
+                if line and not line[0].isspace():
+                    cur = line.rstrip(":")
+                elif cur == unit and (m := re.match(r"\s*\.text\s+start:0x([0-9A-Fa-f]+)\s+end:0x([0-9A-Fa-f]+)", line)):
+                    return int(m.group(1), 16), int(m.group(2), 16)
+        return None
+
+    def functions(self, start: int, end: int, todos: list[str]) -> list[dict]:
+        """The reference version's functions in [start, end), with their address in every version."""
+        other = next(iter(self.trans.values()), {})
+        out = []
+        for a in sorted(x for x in other if start <= x < end):
+            t = other[a]
+            f = dict(name=self.names[self.ref].get(a, f"fn_{a:08X}"), size=t.ref_size, addr={self.ref: a})
+            for v, rows in self.trans.items():
+                r = rows.get(a)
+                if r is None or not r.target or not r.identical:
+                    todos.append(f"{f['name']}: no {v} address of the same size in the transposition report")
+                    f["addr"][v] = None
+                    continue
+                f["addr"][v] = r.target
+                if self.names[v].get(r.target, f["name"]) != f["name"]:
+                    todos.append(f"{f['name']}: {v} map names {r.target:08X} {self.names[v][r.target]}")
+            if f["name"].startswith("fn_"):
+                todos.append(f"{f['name']}: automatic name (no name in the {self.ref} map): name it")
+            out.append(f)
+        if out and out[-1]["addr"][self.ref] + out[-1]["size"] != end:
+            todos.append(f"text end {end:08X} is not the end of the last function "
+                         f"({out[-1]['addr'][self.ref] + out[-1]['size']:08X})")
+        return out
+
+    def nearest_unit(self, start: int, like: str | None) -> dict | None:
+        units = self.cfg.get("unit", [])
+        if like:
+            return next((u for u in units if u["name"] == like), None)
+        cand = [u for u in units if self.ref in u.get("text", {})]
+        return min(cand, key=lambda u: min(abs(u["text"][self.ref][0] - start), abs(u["text"][self.ref][1] - start)),
+                   default=None)
+
+    def global_at(self, vid: str, address: int):
+        return next((r for r in self.globals if r.addresses.get(vid) == address), None)
+
+
+def references(game: Game, funcs: list[dict], todos: list[str]) -> dict[str, list[dict]]:
+    """Per version: the calls out of the unit and the data the original code of its functions reads or takes."""
+    out = {}
+    for v in game.vids:
+        lay = dg.layout(game.gcfg, dg._disc_root(game.gcfg, v) / game.gcfg["code"]["dol"])
+        starts = {f["addr"][v] for f in funcs if f["addr"].get(v)}
+        refs = []
+        for f in funcs:
+            a = f["addr"].get(v)
+            if a is None:
+                continue
+            for r in dg.branch_references(lay, a, f["size"]):
+                if r.address in starts or a <= r.address < a + f["size"]:
+                    continue
+                name = game.names[v].get(r.address, f"fn_{r.address:08X}")
+                if not mm.RUNTIME_HELPER.match(name):
+                    refs.append(dict(kind="call", name=name, address=r.address, function=f["name"]))
+            for r in dg.references(lay, a, f["size"]):
+                row = game.global_at(v, r.address)
+                name = row.name if row else game.names[v].get(r.address, f"{lay.section_of(r.address)}:{r.address:08X}")
+                refs.append(dict(kind="data", name=name, address=r.address, function=f["name"], row=row,
+                                 section=lay.section_of(r.address), how=r.text))
+        seen, uniq = set(), []
+        for r in refs:
+            if (r["kind"], r["address"]) not in seen:
+                seen.add((r["kind"], r["address"]))
+                uniq.append(r)
+        out[v] = uniq
+    shapes = {v: [(r["kind"], strip_addresses(r["name"]) if r.get("row") or r["kind"] == "call" else r["section"])
+                  for r in rs]
+              for v, rs in out.items()}
+    if len({tuple(s) for s in shapes.values()}) > 1:
+        todos.append("references differ between the versions: " + "; ".join(f"{v} {len(s)}" for v, s in shapes.items()))
+    return out
+
+
+# --- drafts ---------------------------------------------------------------------------------------------------------
+
+def matched_rows(game: Game) -> dict[tuple[str, int], str]:
+    path = game.decomp_dir / "matching.tsv"
+    out = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            p = line.split("\t")
+            if len(p) >= 4 and not line.startswith("#") and p[3] == "matched" and re.fullmatch(r"[0-9A-Fa-f]{8}", p[2]):
+                out[(p[1], int(p[2], 16))] = p[0]
+    return out
+
+
+def sister_draft(game: Game, cdir: Path, vid: str, addr: int, matched: dict) -> tuple[str, str] | None:
+    """(draft, note) from the best matched coddog sister of the function at `addr`, or None."""
+    vdir, exe = cdir / vid, ROOT / "external/coddog/bin/coddog.exe"
+    if not (vdir / "map.txt").is_file() or not exe.is_file():
+        return None
+    by_addr, by_name = {}, {}
+    for line in (vdir / "map.txt").read_text().splitlines():
+        a, _, n = line.split()[:3]
+        by_addr[int(a, 16)], by_name[n] = n, int(a, 16)
+    if addr not in by_addr:
+        return None
+    res = subprocess.run([str(exe), "match", by_addr[addr], "-t", THRESHOLD], cwd=vdir, capture_output=True, text=True)
+    for line in res.stdout.splitlines():
+        m = re.match(r"\s*([\d.]+)% - (\S+)", re.sub(r"\x1b\[[0-9;]*m", "", line))
+        if not m or (vid, by_name.get(m.group(2), -1)) not in matched:
+            continue
+        sym = matched[(vid, by_name[m.group(2)])]
+        unit = next((u for u in game.cfg["unit"] if sym in u["functions"]), None)
+        if unit is None:
+            continue
+        body = function_definition((ROOT / unit["source"]).read_text(encoding="utf-8"), sym)
+        if body:
+            return body, f"sister {sym} ({unit['name']}, coddog {m.group(1)} %, matched {vid})"
+    return None
+
+
+def m2c_drafts(game: Game, unit: dict, funcs: list[dict], work: Path, header: Path | None, log: list[str]) -> dict:
+    """{(function, version): draft}: dtk splits the reference object out of the version's DOL, disassembles it, and
+    external/m2c decompiles each function (with the unit's header as context when it has one)."""
+    m2c = ROOT / "external/m2c"
+    py = m2c / ".venv/Scripts/python.exe"
+    if not py.is_file():
+        py = Path(sys.executable)
+    out = {}
+    gen = dict(game.cfg, unit=[unit], toolchain=dict(game.cfg["toolchain"], out=str((work / "matching").relative_to(ROOT))))
+    dtk = mm.tool_path(game.cfg, "dtk", "GC_DTK")
+    ctx = None
+    if header is not None and (clang := tc.find_clang_cl()):
+        pre = subprocess.run([str(clang), "/nologo", "/E", "/TC", "-D__MWERKS__", "-DM2C", f"/I{ROOT / 'runtime/core'}",
+                              f"/I{header.parent}", str(header)], capture_output=True, text=True)
+        if pre.returncode == 0:
+            text = re.sub(r"__attribute__\s*\(\(.*?\)\)", "", pre.stdout)
+            text = re.sub(r"(?m)^\s*#.*$", "", text)
+            ctx = work / "m2c-context.h"
+            ctx.write_text(text, encoding="utf-8")
+    for v in game.vids:
+        with contextlib.redirect_stdout(io.StringIO()):
+            if mm.cmd_split(gen, argparse.Namespace(version=v)) != 0:
+                log.append(f"m2c {v}: dtk split failed ({work / 'matching' / v / 'split.log'})")
+                continue
+        obj = work / "matching" / v / "split" / "obj" / mm.obj_name(unit)
+        asm = work / "asm" / f"{Path(unit['name']).stem}-{v}.s"
+        asm.parent.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run([str(dtk), "--no-color", "elf", "disasm", str(obj), str(asm)], capture_output=True, text=True)
+        if r.returncode or not asm.is_file():
+            log.append(f"m2c {v}: dtk elf disasm failed: {(r.stderr or r.stdout)[:300]}")
+            continue
+        # Names of the version's map for the addresses dtk left automatic (a version without dtk symbols).
+        text = re.sub(r"\b(fn|lbl)_([0-9A-F]{8})\b", lambda m: game.names[v].get(int(m.group(2), 16), m.group(0)),
+                      asm.read_text(encoding="utf-8"))
+        for f in funcs:
+            m = re.search(rf"(?ms)^\.fn {re.escape(f['name'])},.*?^\.endfn {re.escape(f['name'])}\s*$", text)
+            if not m:
+                log.append(f"m2c {v}: {f['name']} not in the disassembly")
+                continue
+            one = work / "asm" / f"{f['name']}-{v}.s"
+            one.write_text(".section .text\n\n" + m.group(0) + "\n", encoding="utf-8")
+            for use_ctx in ([ctx, None] if ctx else [None]):
+                cmd = [str(py), str(m2c / "m2c.py"), "-t", "ppc-mwcc-c"] + (["--context", str(use_ctx)] if use_ctx else [])
+                res = subprocess.run(cmd + [str(one)], capture_output=True, text=True)
+                if res.returncode == 0 and res.stdout.strip():
+                    out[(f["name"], v)] = res.stdout
+                    break
+            else:
+                log.append(f"m2c {v}: {f['name']}: m2c failed: {res.stderr[:300]}")
+    return out
+
+
+def cbr_draft(cbr: Path, unit_name: str, name: str) -> str | None:
+    """Opt-in only (--with-cbr): the definition of `name` in <cbr>/src/<unit>."""
+    src = cbr / "src" / unit_name
+    return function_definition(src.read_text(encoding="utf-8", errors="replace"), name) if src.is_file() else None
+
+
+# --- generation -----------------------------------------------------------------------------------------------------
+
+def build(args) -> int:
+    game = Game(args.game)
+    todos: list[str] = []
+    bounds = game.bounds(args.unit, args.text)
+    if bounds is None:
+        print(f"error: unknown unit {args.unit!r}: not in the dtk splits; give its {game.ref} code bounds with --text "
+              f"START END", file=sys.stderr)
+        return 2
+    if not re.search(r"\.(c|cpp)$", args.unit):
+        print(f"error: {args.unit!r}: a unit name ends in .c or .cpp", file=sys.stderr)
+        return 2
+    start, end = bounds
+    funcs = game.functions(start, end, todos)
+    if not funcs:
+        print(f"error: no function of the {game.ref} map in [{start:08X}, {end:08X})", file=sys.stderr)
+        return 2
+    near = game.nearest_unit(start, args.like)
+    if near is None:
+        print("error: no unit in matching.toml to take the zone's prelude and flags from (give --flags, --like)",
+              file=sys.stderr)
+        return 2
+    stem, folder = Path(args.unit).stem, Path(args.unit).parent
+    rel_src = game.decomp_dir.relative_to(ROOT) / "src" / args.unit
+    if args.in_place:
+        work = ROOT / "build" / "skeleton" / stem
+        tree = ROOT
+        for p in (ROOT / rel_src, (ROOT / rel_src).with_name(stem + "_exports.cpp")):
+            if p.exists():
+                print(f"error: --in-place: {p.relative_to(ROOT)} exists (never overwritten)", file=sys.stderr)
+                return 2
+        if any(u["name"] == args.unit for u in game.cfg.get("unit", [])):
+            print(f"error: --in-place: {args.unit} is already in matching.toml", file=sys.stderr)
+            return 2
+    else:
+        work = (ROOT / args.out / stem).resolve() if args.out else ROOT / "build" / "skeleton" / stem
+        tree = work / "tree"
+    work.mkdir(parents=True, exist_ok=True)
+    src_path = tree / rel_src
+    src_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Versions and their columns, export names.
+    columns = dg.version_columns(game.gcfg)
+    existing = {ln.split("\t")[0] for ln in game.table.read_text(encoding="utf-8").splitlines()
+                if ln and not ln.startswith("#")} if game.table.is_file() else set()
+    for f in funcs:
+        base = snake(f["name"])
+        f["id"] = base if base not in RESERVED else f"{stem}_{base}"
+    rows = []
+    order = sorted(game.vids, key=lambda v: list(columns.values()).index(columns[v]) if v in columns else 0)
+    for f in funcs:
+        addrs = ["-" if f["addr"].get(v) is None else f"{f['addr'][v]:08X}" for v in order]
+        rows.append("\t".join([f["id"], "dol", *addrs, f"0x{f['size']:X}", "disabled", "-"]))
+
+    refs = references(game, funcs, todos)
+    ref_refs = refs[game.ref]
+
+    # Header: the unit's folder header if any, else a minimal one.
+    header_rel = folder / f"{stem}.h"
+    repo_header = ROOT / game.decomp_dir.relative_to(ROOT) / "src" / header_rel
+    header = repo_header if repo_header.is_file() else None
+    if header is None:
+        guard = re.sub(r"[^A-Za-z0-9]", "_", str(header_rel)).upper()
+        hp = src_path.with_name(f"{stem}.h")
+        if not hp.exists():
+            hp.write_text(f"/* Types of {args.unit} shared by {stem}{Path(args.unit).suffix} and its clang companion "
+                          f"{stem}_exports.cpp\n * (skeleton of tools/decomp_skeleton.py: records still to write). */\n"
+                          f"#ifndef {guard}\n#define {guard}\n\n#include \"decomp/gcsrc.h\"\n\n#endif\n",
+                          encoding="utf-8")
+        header = hp
+
+    # Drafts: sister matched, then m2c (both versions); cbr only when asked.
+    log: list[str] = []
+    drafts: dict[str, tuple[str, str]] = {}
+    per_version: dict[tuple[str, str], str] = {}
+    if not args.no_drafts:
+        matched = matched_rows(game)
+        cdir = Path(args.coddog).resolve()  # relative to the current folder (a worktree has its own build/)
+        if not (cdir / game.ref / "map.txt").is_file():
+            log.append(f"sister: no coddog set-up in {cdir} (give --coddog): sister drafts skipped")
+        m2c = m2c_drafts(game, dict(name=args.unit, source=str(rel_src), includes=near.get("includes", []),
+                                    compiler=near["compiler"], flags=near["flags"],
+                                    functions={f["name"]: [f["addr"].get(v) or 0 for v in game.vids] for f in funcs},
+                                    text={v: [min(f["addr"][v] for f in funcs), max(f["addr"][v] + f["size"] for f in funcs)]
+                                          for v in game.vids if all(f["addr"].get(v) for f in funcs)}),
+                         funcs, work, header if header != src_path.with_name(f"{stem}.h") else None, log) \
+            if all(all(f["addr"].get(v) for f in funcs) for v in game.vids) else {}
+        (work / "drafts").mkdir(exist_ok=True)
+        for f in funcs:
+            for v in game.vids:
+                got = None
+                if f["addr"].get(v):
+                    s = sister_draft(game, cdir, v, f["addr"][v], matched)
+                    if s:
+                        got = ("sister", s[1], s[0])
+                    elif (f["name"], v) in m2c:
+                        got = ("m2c", "m2c draft: rewrite, never commit as is", m2c[(f["name"], v)])
+                    if args.with_cbr:  # opt-in only: always kept apart, chosen last
+                        c = cbr_draft(Path(args.with_cbr), args.unit, f["name"])
+                        if c:
+                            (work / "drafts" / f"{f['name']}.cbr.{v}.c").write_text(c, encoding="utf-8")
+                            if got is None:
+                                got = ("cbr", f"cbr draft ({args.with_cbr}, check its licence and origin)", c)
+                if got:
+                    (work / "drafts" / f"{f['name']}.{got[0]}.{v}.c").write_text(got[2], encoding="utf-8")
+                    per_version[(f["name"], v)] = got[0] + "\n" + got[2]
+                    if v == game.ref:
+                        drafts[f["name"]] = (got[1], got[2])
+            if f["name"] not in drafts:
+                todos.append(f"{f['name']}: no draft (no matched sister, no m2c output)")
+
+    # Source.
+    near_src = (ROOT / near["source"]).read_text(encoding="utf-8")
+    prelude = prelude_lines(near_src, f"{Path(near['name']).stem}.h")
+    calls = [r for r in ref_refs if r["kind"] == "call"]
+    data = [r for r in ref_refs if r["kind"] == "data"]
+    L = [f"/* {args.unit}: TODO one paragraph on what the unit does.",
+         " *",
+         " * Skeleton written by tools/decomp_skeleton.py: prelude of " + near["name"] + " (nearest unit, same zone),",
+         " * bounds and names from games/" + game.name + "/ (matching.toml entry, version maps). Every TODO, stub and draft",
+         " * below is to be replaced; drafts are starting points, never code to keep as is. */", ""]
+    L += prelude + [f'#include "{stem}.h"', ""]
+    L += ["#if GC_ORIGINAL_COMPILER",
+          "/* TODO declarations, from the references of the original code (" + game.ref + "; the same in every version"
+          " unless the report says otherwise):"]
+    for r in calls:
+        L.append(f" *   call {r['name']} ({r['address']:08X}) from {r['function']}")
+    for r in data:
+        rid = f", globals row {r['row'].id or r['row'].name}" if r.get("row") else ", no globals row"
+        L.append(f" *   data {r['name']} ({r['section']} {r['address']:08X}{rid}) from {r['function']}")
+    L += [" * Program data the unit owns (strings, tables) may be defined here under __MWERKS__ (project rule on",
+          " * program data); the rest stays extern. */", "#endif", ""]
+    for f in funcs:
+        note, body = drafts.get(f["name"], ("", ""))
+        where = ", ".join(f"{v} {f['addr'][v]:08X}" if f["addr"].get(v) else f"{v} -" for v in game.vids)
+        L += [f"/* TODO {f['name']} ({where}, 0x{f['size']:X} bytes): stub, to rewrite from the draft below. */",
+              f"void {f['name']}(void)", "{", "}", ""]
+        if body:
+            L += [f"#if 0 /* {note} */", body.rstrip(), "#endif", ""]
+    src_path.write_text("\n".join(L), encoding="utf-8")
+
+    # Companion.
+    ids = [f["id"] for f in funcs]
+    first = {i.split("_")[0] for i in ids}
+    ns = f"{first.pop()}_{stem}" if len(first) == 1 and not ids[0].startswith(stem) else stem
+    C = [f"// Clang companion of {Path(args.unit).name} (skeleton of tools/decomp_skeleton.py): binds the unit's data and",
+         "// the functions it calls to guest memory and guest code, compiles the unit inside a namespace, then exports its",
+         "// functions to the gateway. TODO: static_assert of the guest layout (tools/decomp_companion.py draft), types.",
+         '#include "decomp/gcsrc.h"', '#include "decomp_globals.h"', "", f"namespace {ns} {{", "",
+         f'#include "{stem}.h"', ""]
+    for r in data:
+        row = r.get("row")
+        if row and row.id:
+            C.append(f"constexpr gc::global<gc::array<BE(u8), 0x{row.size:X}>, global_id::{row.id}> {row.id}_global{{}};"
+                     f"  // TODO type ({row.name}, {row.section})")
+        else:
+            C.append(f"// TODO {r['name']} ({r['section']} {r['address']:08X}): no globals row (mwcc_match.py globals-rows)")
+    for r in calls:
+        row = game.global_at(game.ref, r["address"])
+        if row and row.id:
+            C.append(f"constexpr gc::guest_function<global_id::{row.id}> {row.id}{{}};  // {r['name']}")
+        else:
+            C.append(f"// TODO call {r['name']} ({r['address']:08X}): no globals row (mwcc_match.py globals-rows)")
+    C += ["", f'#include "{Path(args.unit).name}"', "", f"}} // namespace {ns}", ""]
+    C += [f"GC_DECOMP_EXPORT({f['id']}, {ns}::{f['name']}, gc::abi::flag_none);" for f in funcs]
+    src_path.with_name(f"{stem}_exports.cpp").write_text("\n".join(C) + "\n", encoding="utf-8")
+
+    # matching.toml entry, functions rows, table copies.
+    entry = dict(name=args.unit, source=str(rel_src).replace("\\", "/"), includes=near.get("includes", []),
+                 compiler=args.compiler or near["compiler"], flags=args.flags or near["flags"],
+                 text={v: [funcs[0]["addr"][v], funcs[-1]["addr"][v] + funcs[-1]["size"]]
+                       for v in game.vids if funcs[0]["addr"].get(v) and funcs[-1]["addr"].get(v)},
+                 functions={f["name"]: [f["addr"].get(v) or 0 for v in game.vids] for f in funcs})
+    unit_todos = [f"flags and compiler of the nearest unit {near['name']}: check the zone",
+                  "externals: names of the source not in the version maps (mwcc_match.py unit, once the bodies compile)",
+                  "sections: where the original placed the unit's own data (mwcc_match.py unit)"]
+    toml_text = mm.toml_unit(entry, game.vids, unit_todos)
+    (work / "matching-unit.toml").write_text(toml_text, encoding="utf-8")
+    (work / "functions-rows.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    if args.in_place:
+        with open(ROOT / "games" / game.name / "matching.toml", "a", encoding="utf-8") as fh:
+            fh.write("\n" + toml_text)
+        with open(game.table, "a", encoding="utf-8") as fh:
+            fh.write(f"# {args.unit} (skeleton of tools/decomp_skeleton.py): proposed names, disabled\n" + "\n".join(rows) + "\n")
+    else:
+        cfg_text = remove_unit_block((ROOT / "games" / game.name / "matching.toml").read_text(encoding="utf-8"), args.unit)
+        out_rel = (work / "matching").relative_to(ROOT).as_posix()
+        cfg_text = re.sub(r'(?m)^out\s*=\s*".*"$', f'out = "{out_rel}"', cfg_text, count=1)
+        build_entry = mm.toml_unit(dict(entry, source=src_path.relative_to(ROOT).as_posix()), game.vids, unit_todos)
+        (work / "matching.toml").write_text(cfg_text.rstrip() + "\n\n" + build_entry, encoding="utf-8")
+        addrs = {f["addr"][game.ref] for f in funcs}
+        kept = [ln for ln in game.table.read_text(encoding="utf-8").splitlines()
+                if ln.startswith("#") or not ln.strip() or not re.fullmatch(r"[0-9A-Fa-f]{8}", ln.split("\t")[2])
+                or int(ln.split("\t")[2], 16) not in addrs] \
+            if game.table.is_file() else []
+        (work / "functions.tsv").write_text("\n".join(kept + rows) + "\n", encoding="utf-8")
+    (work / "decomp_globals.h").write_text(dg.header_source(game.globals), encoding="utf-8")
+
+    # Parity of the versions: the same skeleton once the addresses are masked.
+    parity = []
+    for f in funcs:
+        # m2c sorts its extern lines by name, so an address inside a name moves them: compare sorted lines.
+        texts = {v: tuple(sorted(strip_addresses(per_version.get((f["name"], v), "")).splitlines())) for v in game.vids}
+        parity.append(f"{f['name']}: drafts " + ("identical" if len(set(texts.values())) == 1 else "DIFFER") +
+                      " in " + "/".join(game.vids) + " (addresses masked)")
+    rshape = {v: [(r["kind"], strip_addresses(r["name"]) if r["kind"] == "call" or r.get("row") else r["section"])
+                  for r in refs[v]]
+              for v in game.vids}
+    parity.append("references: " + ("identical" if len({tuple(s) for s in rshape.values()}) == 1 else "DIFFER") +
+                  " in " + "/".join(game.vids) + f" ({len(ref_refs)} in {game.ref})")
+    rep = [f"unit {args.unit}: {game.ref} [{start:08X}, {end:08X}), {len(funcs)} functions; nearest unit {near['name']}",
+           f"source {src_path}", ""] + [f"  {f['id']}: {f['name']} " + " ".join(
+               f"{v}={f['addr'][v]:08X}" if f["addr"].get(v) else f"{v}=-" for v in game.vids) + f" size 0x{f['size']:X}"
+               for f in funcs] + ["", "drafts:"] + [f"  {n}: {d[0]}" for n, d in drafts.items()] + \
+        ["", "parity:"] + [f"  {p}" for p in parity] + ["", "log:"] + [f"  {x}" for x in log] + \
+        ["", f"TODO ({len(todos) + len(unit_todos)}):"] + [f"  {t}" for t in todos + unit_todos]
+    (work / "report.txt").write_text("\n".join(rep) + "\n", encoding="utf-8")
+    print("\n".join(rep[:2] + rep[3:3 + len(funcs)]))
+    print(f"drafts: {len(drafts)}/{len(funcs)}; parity: " + ("ok" if all("DIFFER" not in p for p in parity) else "DIFFERENT")
+          + f"; {len(todos) + len(unit_todos)} TODO; report {work / 'report.txt'}")
+    if args.check and not args.in_place:
+        return check(game, args.unit, work, src_path)
+    return 0
+
+
+def check(game: Game, unit: str, work: Path, src: Path) -> int:
+    """Compile with the original compiler in every version and with clang-cl, read the copy of the functions table,
+    compare with the unit of this checkout. One line each."""
+    ok = True
+    for v in game.vids:
+        r = subprocess.run([sys.executable, str(ROOT / "tools/mwcc_match.py"), "diff", game.name, "--version", v,
+                            "--unit", unit, "--config", str(work / "matching.toml")], capture_output=True, text=True)
+        (work / f"mwcc-{v}.txt").write_text(r.stdout + r.stderr, encoding="utf-8")
+        compiled = r.returncode in (0, 1)  # 1: compiled, some function differs (stubs); 2: compile or tool error
+        print(f"check mwcc {v}: exit {r.returncode} ({'compiled' if r.returncode in (0, 1) else 'FAILED'}), "
+              f"{work / f'mwcc-{v}.txt'}")
+        ok &= compiled
+    clang = tc.find_clang_cl()
+    comp = src.with_name(src.stem + "_exports.cpp")
+    r = subprocess.run([str(clang), "/nologo", "/Zs", "/std:c++20", "/EHsc", f"/I{ROOT / 'runtime/core'}", f"/I{src.parent}",
+                        f"/I{ROOT / game.decomp_dir.relative_to(ROOT) / 'src' / Path(unit).parent}", f"/I{work}",
+                        str(comp)], capture_output=True, text=True)
+    (work / "clang.txt").write_text(r.stdout + r.stderr, encoding="utf-8")
+    print(f"check clang-cl /Zs: exit {r.returncode}, {work / 'clang.txt'}")
+    ok &= r.returncode == 0
+    r = subprocess.run([sys.executable, str(ROOT / "tools/decomp_progress.py"), game.name, "--table",
+                        str(work / "functions.tsv"), "--decomp-dir", str(work / "tree" / game.decomp_dir.relative_to(ROOT))],
+                       capture_output=True, text=True)
+    (work / "progress.txt").write_text(r.stdout + r.stderr, encoding="utf-8")
+    print(f"check decomp_progress (table copy): exit {r.returncode}, {work / 'progress.txt'}")
+    ok &= r.returncode == 0
+    ok &= compare(game, unit, work, src)
+    return 0 if ok else 1
+
+
+def compare(game: Game, unit: str, work: Path, src: Path) -> bool:
+    """Skeleton against the unit of this checkout, when it has one: prelude, companion frame, table rows, entry."""
+    have = next((u for u in game.cfg.get("unit", []) if u["name"] == unit), None)
+    real = ROOT / game.decomp_dir.relative_to(ROOT) / "src" / unit
+    if have is None or not real.is_file():
+        print("compare: the unit is not in this checkout (nothing to compare)")
+        return True
+    lines = []
+    stem = Path(unit).stem
+    same = prelude_lines(real.read_text(encoding="utf-8"), f"{stem}.h") == \
+        prelude_lines(src.read_text(encoding="utf-8"), f"{stem}.h")
+    lines.append(f"prelude: {'identical' if same else 'DIFFERENT'}")
+    gen = tomllib.loads((work / "matching-unit.toml").read_text(encoding="utf-8"))["unit"][0]
+    for key in ("name", "includes", "compiler", "flags"):
+        lines.append(f"matching.toml {key}: " + ("identical" if gen.get(key) == have.get(key) else
+                                                 f"DIFFERENT (skeleton {gen.get(key)}, repo {have.get(key)})"))
+    diff, _counts = mm.compare_unit(dict(gen, text={v: tuple(x) for v, x in gen["text"].items()}),
+                                    dict(have, text={v: tuple(x) for v, x in have["text"].items()}), game.vids,
+                                    ["externals:", "sections:"])
+    lines += [f"matching.toml {d}" for d in diff] or ["matching.toml text/functions: identical"]
+    real_rows = {}
+    for ln in game.table.read_text(encoding="utf-8").splitlines():
+        p = ln.split("\t")
+        if not ln.startswith("#") and len(p) > 4:
+            real_rows[p[2]] = p
+    for ln in (work / "functions-rows.tsv").read_text(encoding="utf-8").splitlines():
+        p = ln.split("\t")
+        r = real_rows.get(p[2])
+        if r is None:
+            lines.append(f"functions.tsv {p[0]}: no row in the repository")
+            continue
+        cols = ["name", "module", "us_addr", "pal_addr", "size", "status", "pal_oracle"]
+        d = [f"{c} {a!r}/{b!r}" for c, a, b in zip(cols, p, r) if a != b]
+        lines.append(f"functions.tsv {p[0]}: " + ("identical" if not d else "differs: " + ", ".join(d)))
+    comp_real = real.with_name(stem + "_exports.cpp")
+    if comp_real.is_file():
+        rt, gt = comp_real.read_text(encoding="utf-8"), src.with_name(stem + "_exports.cpp").read_text(encoding="utf-8")
+        rx = re.compile(r"GC_DECOMP_EXPORT\((\w+), (\w+)::(\w+)")
+        lines.append("companion exports: " + ("identical names and namespace" if
+                     [m.groups() for m in rx.finditer(rt)] == [m.groups() for m in rx.finditer(gt)] else
+                     f"DIFFERENT (repo {[m.groups() for m in rx.finditer(rt)]}, skeleton {[m.groups() for m in rx.finditer(gt)]})"))
+    else:
+        lines.append("companion: the repository has none for this unit")
+    (work / "compare.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(f"compare: {x}" for x in lines))
+    return True  # differences are reported, never a failure: the repository's choices are a human's
+
+
+def self_test() -> int:
+    fails = 0
+
+    def eq(what, got, want):
+        nonlocal fails
+        if got != want:
+            fails += 1
+            print(f"FAIL {what}: {got!r} != {want!r}")
+    eq("snake 1", snake("HSD_DObjSetCurrent"), "hsd_dobj_set_current")
+    eq("snake 2", snake("HSD_HashSearch"), "hsd_hash_search")
+    eq("snake 3", snake("__assert"), "assert")
+    eq("snake auto", snake("fn_801DD1B0"), "fn_801DD1B0")
+    eq("snake 4", snake("HSD_LObjGetLightMaskDiffuse"), "hsd_lobj_get_light_mask_diffuse")
+    src = ('/* c */\n#ifdef __MWERKS__\n/* x\n * y */\n#pragma use_lmw_stmw off\n#endif\n#include "decomp/gcsrc.h"\n'
+           '#include "u.h"\nint x;\n')
+    eq("prelude", prelude_lines(src, "u.h"), ["#ifdef __MWERKS__", "#pragma use_lmw_stmw off", "#endif",
+                                               '#include "decomp/gcsrc.h"'])
+    toml = '[toolchain]\nout = "o"\n\n[[unit]]\nname = "a.c"\nx = 1\n# c\n[[unit]]\nname = "b.c"\ny = 2\n'
+    eq("remove block", remove_unit_block(toml, "a.c"), '[toolchain]\nout = "o"\n\n[[unit]]\nname = "b.c"\ny = 2\n')
+    c = "static int g;\nvoid F(int a)\n{\n    if (a) { g = 1; }\n}\nvoid G(void) {}\n"
+    eq("definition", function_definition(c, "F"), "void F(int a)\n{\n    if (a) { g = 1; }\n}")
+    eq("definition absent", function_definition(c, "H"), None)
+    eq("mask", strip_addresses("lbl_801D64E0  0x8025AC90"), "lbl_<addr> <addr>")
+    print("self-test: " + ("PASS" if not fails else f"FAIL ({fails})"))
+    return 1 if fails else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("game", nargs="?")
+    ap.add_argument("--unit")
+    ap.add_argument("--text", nargs=2, metavar=("START", "END"), help="reference version's code bounds (hex)")
+    ap.add_argument("--out", help="output folder (default build/skeleton/<stem>/)")
+    ap.add_argument("--in-place", action="store_true", help="write into this checkout (refuses existing files/entries)")
+    ap.add_argument("--flags", action="append", help="flag group instead of the nearest unit's (repeatable)")
+    ap.add_argument("--compiler", help="compiler instead of the nearest unit's")
+    ap.add_argument("--like", help="take the prelude, flags and compiler of this unit instead of the nearest one")
+    ap.add_argument("--no-drafts", action="store_true", help="stubs only")
+    ap.add_argument("--coddog", default="build/outils-accel/coddog",
+                    help="coddog set-up folder holding <ID>/map.txt, relative to the current folder")
+    ap.add_argument("--with-cbr", metavar="DIR", help="opt-in: also take a draft from DIR/src/<unit> (off by default)")
+    ap.add_argument("--check", action="store_true", help="build mode: compile both ways, read the table copy, compare")
+    ap.add_argument("--self-test", action="store_true")
+    args = ap.parse_args()
+    if args.self_test:
+        return self_test()
+    if not args.game or not args.unit:
+        ap.error("give <game> and --unit")
+    if args.in_place and args.out:
+        ap.error("--in-place and --out exclude each other")
+    return build(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
