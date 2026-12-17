@@ -7,10 +7,13 @@ Usage:
                                [--proof-file PATH]
 
 Checks, in this order (cheapest first):
-  skeleton     no file tracked by Git under the game's decompiled sources ([decomp] dir of game.toml) holds a marker
+  skeleton     no file tracked by Git under the game's decompiled sources ([decomp] dir of game.toml, the functions
+               table included), nor the game's matching.toml (next to game.toml), holds a marker
                tools/decomp_skeleton.py writes for what is never committed (decomp_skeleton.SKELETON_MARKERS: the
                SKELETON_STUB of a stub not replaced, the SKELETON_DRAFT of any draft under #if 0, sister and cbr
-               included, the "m2c draft" of an m2c draft); one line per hit in the log
+               included, the "m2c draft" of an m2c draft, the "[hypothesis] candidate" of a TODO comment of the
+               skeleton's matching.toml entry, the SKELETON_TODO of every TODO it writes; a human's plain TODO passes);
+               one line per hit in the log
   readable     tools/decomp_progress.py --require-readable: no automatic name, no readability alert
   globals      tools/decomp_globals.py check, each version: every row of the globals table placed, none refused
   matching     tools/mwcc_match.py diff --check-recorded, each version: decomp/matching.tsv equals a new measure with
@@ -93,12 +96,12 @@ def matching_inputs(game: str, versions: list[str]) -> tuple[list[str], str]:
 COMPILE_FAILED = "compile failed or tool error (mwcc_match.py exit 2)"
 
 
-def skeleton_leftovers(root: Path, decomp_dir: Path) -> list[str]:
-    """'path:line: marker' for each marker of tools/decomp_skeleton.py (a stub not replaced, a draft) in a file
-    tracked by Git under `decomp_dir` (untracked files are not a commit's business; a tracked file is read as it is on
-    disk)."""
+def skeleton_leftovers(root: Path, paths: list[Path]) -> list[str]:
+    """'path:line: marker' for each marker of tools/decomp_skeleton.py (a stub not replaced, a draft, a [hypothesis]
+    candidate) in a file tracked by Git under or at one of `paths` (folders or files: untracked files are not a commit's
+    business; a tracked file is read as it is on disk)."""
     from decomp_skeleton import SKELETON_MARKERS
-    r = subprocess.run(["git", "ls-files", "-z", "--", decomp_dir.relative_to(root).as_posix()], cwd=root,
+    r = subprocess.run(["git", "ls-files", "-z", "--", *(p.relative_to(root).as_posix() for p in paths)], cwd=root,
                        capture_output=True, text=True, encoding="utf-8", check=True)
     hits = []
     for rel in filter(None, r.stdout.split("\0")):
@@ -162,12 +165,15 @@ def main() -> int:
         verdict, summary = "PASS", ""
         if name == "skeleton":
             decomp_dir = game_cfg["_dir"] / game_cfg.get("decomp", {}).get("dir", "decomp")
-            hits = skeleton_leftovers(tc.ROOT, decomp_dir)
+            # matching.toml sits next to game.toml, as tools/decomp_companion.py and decomp_progress.py read it.
+            scanned = [decomp_dir, game_cfg["_dir"] / "matching.toml"]
+            hits = skeleton_leftovers(tc.ROOT, scanned)
             with (logs / f"{name}.txt").open("a", encoding="utf-8") as f:
                 f.write("".join(h + "\n" for h in hits) or "no skeleton marker\n")
             verdict = "FAIL" if hits else "PASS"
-            summary = (f"{len(hits)} skeleton marker(s) in tracked sources ({hits[0]}...)" if hits else
-                       f"0 skeleton marker in the tracked files of {decomp_dir.relative_to(tc.ROOT).as_posix()}")
+            where = " and ".join(p.relative_to(tc.ROOT).as_posix() for p in scanned)
+            summary = (f"{len(hits)} skeleton marker(s) in tracked files ({hits[0]}...)" if hits else
+                       f"0 skeleton marker in the tracked files of {where}")
         elif name == "readable":
             code, out = run(name, [py, "tools/decomp_progress.py", game, "--require-readable"])
             verdict = "PASS" if code == 0 else "FAIL"
