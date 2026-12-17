@@ -969,7 +969,7 @@ def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict
     for f in fns or []:
         for vid, a in f.addr.items():
             if a is not None:
-                size_at[(vid, a[1] if isinstance(a, tuple) else a)] = f.size
+                size_at[(vid, a if isinstance(a, tuple) else ("dol", a))] = f.size
     seen = set()
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#") or line.startswith("symbol\t"):
@@ -980,11 +980,14 @@ def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict
         v = res["versions"].setdefault(cols[1], {"rows": 0, "matched": 0, "matched_bytes": 0, "blocked": 0,
                                                   "blocked_reasons": {}, "blocked_but_matched": []})
         v["rows"] += 1
-        reason = blocked.get((cols[0], cols[1]))
-        seen.add((cols[0], cols[1]))
+        where = parse_addr(cols[2], None)  # ("dol", address) or (module, offset): a REL row is "<module>:<offset>"
+        # matching_blocked.tsv has no module column: it lists DOL functions only (the same name is in every module)
+        reason = blocked.get((cols[0], cols[1])) if where[0] == "dol" else None
+        if where[0] == "dol":
+            seen.add((cols[0], cols[1]))
         if cols[3] == "matched":
             v["matched"] += 1
-            v["matched_bytes"] += size_at.get((cols[1], int(cols[2], 16)), 0)
+            v["matched_bytes"] += size_at.get((cols[1], where), 0)
             if reason:
                 v["blocked_but_matched"].append(cols[0])  # listed as impossible, yet it matches: the list is wrong
         elif reason:
@@ -1600,11 +1603,11 @@ def unit_matching(cfg: dict, versions: list[str]) -> list[tuple[str, dict[str, t
         return []
     mt = tomllib.loads(toml_path.read_text(encoding="utf-8"))
     order = list(mt.get("versions", {}))  # column order of the address pairs
-    status: dict[tuple[str, int], str] = {}
+    status: dict[tuple[str, tuple[str, int]], str] = {}
     for line in tsv.read_text(encoding="utf-8").splitlines():
         cols = line.split("\t")
         if len(cols) >= 4 and not line.startswith(("#", "symbol\t")):
-            status[(cols[1], int(cols[2], 16))] = cols[3]
+            status[(cols[1], parse_addr(cols[2], None))] = cols[3]  # a REL row: "<module>:<offset>"
     out = []
     for unit in mt.get("unit", []):
         per = {}
@@ -1612,7 +1615,8 @@ def unit_matching(cfg: dict, versions: list[str]) -> list[tuple[str, dict[str, t
             if v not in order:
                 continue
             k = order.index(v)
-            states = [status.get((v, pair[k])) for pair in unit.get("functions", {}).values()]
+            module = unit.get("module") or "dol"  # a REL unit's functions are offsets in its module
+            states = [status.get((v, (module, pair[k]))) for pair in unit.get("functions", {}).values()]
             per[v] = (sum(1 for s in states if s == "matched"), sum(1 for s in states if s is not None))
         out.append((Path(unit["name"]).name, per))
     return out
