@@ -54,12 +54,15 @@ Subcommands:
   probe-pragma <game> [--unit NAME] [--versions ID]
                                  task 4: functions matched with and without `#pragma use_lmw_stmw off` (two copies
                                  of the source, same file name, through diff --source), in every version
-  globals-rows <game> --unit NAME [--compare-commit SHA]
+  globals-rows <game> --unit NAME [--compare-commit SHA] [--config TOML]
                                  task 7: candidate rows of the game's globals table for the globals the unit's
                                  functions reference (addresses in every version, size, section, kind, used_by from
                                  the original code's references); id, name, status and evidence are left TODO.
                                  Uses tools/decomp_globals.py read-only. --compare-commit: against the rows a merge
-                                 commit added or changed
+                                 commit added or changed. A REL unit: a global of its module is written
+                                 <module>:<offset in its section> (candidate only: tools/decomp_globals.py does not
+                                 read such rows yet), and a target the original's relocations or branches do not
+                                 confirm is a TODO
   stripped <game> [--unit U] [--version ID] [--source FILE] [--config TOML]
                                  the reconstructed stripped functions (human decision of 2026-12-16: functions the
                                  original linker removed, whose strings stay in the unit's data, rebuilt for the
@@ -2059,17 +2062,18 @@ RUNTIME_HELPER = re.compile(r"^_(save|rest)[gf]pr_\d+$")
 MECHANICAL = ("us_addr", "pal_addr", "size", "section", "kind", "used_by")  # judgment: id, name, status, evidence
 
 
-def unit_rows(game_cfg: dict, game: str, unit_name: str, todos: list[str]) -> list[dict]:
+def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> list[dict]:
     """Candidate rows for the globals the unit's functions reference: every relocation target of our compiled unit
     (tools/mwcc_match.py: the unit's matching.toml entry, externals and own data placed in the DOL) other than the
     unit's own functions, with its address in every version, size, section, kind and the unit functions whose
-    ORIGINAL code references it (the scanner of rule 4). Names, status and evidence are a human's: left as TODO."""
+    ORIGINAL code references it (the scanner of rule 4). Names, status and evidence are a human's: left as TODO.
+    A REL unit: rel_unit_rows."""
     dg = globals_tools()
-    cfg = load(game)
     unit = next((u for u in cfg["unit"] if u["name"] == unit_name), None)
     if unit is None:
         raise SystemExit(f"globals-rows: no unit {unit_name!r} in matching.toml (write its entry first: mwcc_match.py unit)")
-    refuse_rel(unit, "globals-rows")
+    if is_rel(unit):
+        return rel_unit_rows(game_cfg, cfg, unit, todos)
     vids = list(cfg["versions"])
     columns = dg.version_columns(game_cfg)
     fns = dg.Functions(game_cfg)
@@ -2162,6 +2166,188 @@ def unit_rows(game_cfg: dict, game: str, unit_name: str, todos: list[str]) -> li
     return sorted(rows, key=lambda x: (x["section"], x["us_addr"]))
 
 
+# A REL unit's globals. The table's address of a module's global is written "<module>:<offset>" (8 hex digits, offset
+# in the section the row's `section` names: the convention of a REL row of matching.tsv), never a guest address: the
+# module is placed by OSLink at load time (in the mixed executable, at its fixed address of tools/build.py
+# rel_layout, runtime/core/hle/oslink.c). tools/decomp_globals.py does not read such rows yet (its int(address, 16)
+# refuses them): this output is a candidate only, never written into the table.
+
+REL_STAND_IN = 0x81800000  # the end of the console's 24 MiB: above every DOL address, and a REL24 still reaches the DOL
+
+
+def read_rel_dtk_sizes(path: Path) -> dict[tuple[str, int], int]:
+    """(section name, offset) -> size of the objects and functions of a module's dtk symbols.txt."""
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"\S+ = ([^:\s]+):0x([0-9A-Fa-f]+);.*\bsize:0x([0-9A-Fa-f]+)", line)
+        if m:
+            out[(m.group(1), int(m.group(2), 16))] = int(m.group(3), 16)
+    return out
+
+
+def rel_scan_layout(dg, rel: Rel, dol_lay, ranges: list[tuple[int, int]]):
+    """(layout, section starts): the DOL's layout plus the module's sections laid out one after the other from
+    REL_STAND_IN, with the module's relocations to itself and to the DOL applied as OSLink applies them (a REL file
+    holds zeroes, or a branch to _unresolved, where a relocation writes), so that the DOL code scanner
+    (decomp_globals.references, branch_references) reads the module's code as it reads the DOL's. An entry inside
+    the unit's code `ranges` (module locations) that is not applied (another type, another module, a branch out of
+    reach) is refused (exit 2): the scan would read a zero there, never a reference."""
+    starts, cursor = {}, REL_STAND_IN
+    for i, (o, n) in enumerate(rel.sections):
+        if n:
+            starts[i], cursor = cursor, (cursor + n + 0xFF) & ~0xFF
+    blobs = {i: bytearray(rel.data[o & ~1:(o & ~1) + n]) for i, (o, n) in enumerate(rel.sections) if n and o & ~1}
+    for (sec, off), entry in sorted(rel.relocs.items()):
+        typ, module, s, add = entry
+        target = rel.target(entry)
+        value = None if target is None else target if target < REL_SPACE else starts.get(s, 0) + add
+        where = starts.get(sec, 0) + off
+        inside = any(a <= rel.addr(sec, off) < b for a, b in ranges)
+        if typ == R_PPC_REL24 and value is not None and not -(1 << 25) <= value - where < 1 << 25:
+            value = None
+        if value is None or sec not in blobs or typ not in (R_PPC_ADDR32, R_PPC_REL24, *HALF_RELOCS):
+            if inside:
+                raise SystemExit(f"error: {rel.path.name}: {rel.name.get(sec, sec)}+{off:X}: relocation type {typ} to "
+                                 f"module {module} in the unit's code is not applied by globals-rows: not scanned")
+            continue
+        blob = blobs[sec]
+        if typ == R_PPC_ADDR32:
+            struct.pack_into(">I", blob, off, value)
+        elif typ == R_PPC_REL24:
+            w = struct.unpack_from(">I", blob, off)[0]
+            struct.pack_into(">I", blob, off, (w & 0xFC000003) | ((value - where) & 0x03FFFFFC))
+        else:
+            half = {R_PPC_ADDR16_LO: value, R_PPC_ADDR16_HI: value >> 16,
+                    R_PPC_ADDR16_HA: (value + 0x8000) >> 16}[typ] & 0xFFFF
+            struct.pack_into(">H", blob, off, half)
+    sections = dict(dol_lay.sections)
+    for i, start in starts.items():
+        sections[f"{rel.path.stem}:{rel.name[i]}"] = (start, start + rel.sections[i][1],
+                                                      bytes(blobs[i]) if i in blobs else None)
+    text = list(dol_lay.text) + [(starts[i], bytes(blobs[i])) for i, (o, n) in enumerate(rel.sections)
+                                 if o & 1 and n and i in blobs]
+    return dg.Layout(sections, dol_lay.r13, dol_lay.r2, text), starts
+
+
+def rel_unit_rows(game_cfg: dict, cfg: dict, unit: dict, todos: list[str]) -> list[dict]:
+    """unit_rows of a REL unit. A target is a DOL address (the row of a DOL global that module code uses) or a place in
+    the module (address "<module>:<offset>", `section` the module's section). Size, kind and used_by as for the DOL,
+    from the original code scanned in rel_scan_layout. In addition, a target is only given when every relocation of
+    our code to it is confirmed by the original: its S + A is the target of an entry of the REL's relocation table in
+    the unit's functions, or, for a branch, a branch target of their original code (a call inside the module has no
+    entry); otherwise, or when no function of the unit references it, a TODO, never a row."""
+    dg = globals_tools()
+    vids, module = list(cfg["versions"]), unit["module"]
+    fns = dg.Functions(game_cfg)
+    ref = fns.ref
+    names = {f.addresses.get(ref): f.name for f in fns.table.values() if f.module == module}
+    gen_cfg = dict(cfg, toolchain=dict(cfg["toolchain"], out=GEN_OUT))
+    seen: dict[str, dict] = {}
+    targets: dict[tuple, dict] = {}
+    for v in vids:
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            if cmd_split(dict(gen_cfg, unit=[unit]), argparse.Namespace(version=v)) != 0:
+                raise SystemExit(f"globals-rows: dtk split failed for {v}")
+        ours = compiled_object(gen_cfg, unit, v)
+        placed, _ = place_own_data(gen_cfg, unit, v, ours, b"")
+        resolve = our_resolver(gen_cfg, unit, v, ours, placed)
+        rel = rel_module(gen_cfg, v, module)
+        rsizes = read_rel_dtk_sizes(rel_paths(gen_cfg, v, module)[1] / "symbols.txt")
+        dsizes = read_dtk_sizes(out_dir(gen_cfg, v) / "config" / "symbols.txt")
+        ranges = {}
+        for name, loc in locations(gen_cfg, unit, v)["functions"].items():
+            size = rsizes.get((".text", loc & 0xFFFFFF))
+            if not size:
+                raise SystemExit(f"globals-rows: {v}: no size for {name} (.text+0x{loc & 0xFFFFFF:X}) in dtk's "
+                                 f"symbols of {module}")
+            ranges[name] = (loc, loc + size)
+        dol_lay = dg.layout(game_cfg, dg._disc_root(game_cfg, v) / game_cfg["code"]["dol"])
+        lay, starts = rel_scan_layout(dg, rel, dol_lay, list(ranges.values()))
+        scan = lambda a, st=starts: a if a < REL_SPACE else st[(a % REL_SPACE) >> 24] + (a & 0xFFFFFF)  # noqa: E731
+        orig = {n: (dg.references(lay, scan(a), b - a), dg.branch_references(lay, scan(a), b - a))
+                for n, (a, b) in ranges.items()}
+        table_sa = {rel.target(e) for (s, o), e in rel.relocs.items()
+                    if any(a <= rel.addr(s, o) < b for a, b in ranges.values())}
+        branches = {r.address for _, br in orig.values() for r in br}
+        seen[v] = dict(rel=rel, lay=lay, scan=scan, orig=orig, rsizes=rsizes, dsizes=dsizes, ranges=ranges)
+        text = ours.section_index(".text")
+        spans = [(o, o + s) for n, (o, s) in ours.functions().items() if n in unit["functions"]]
+        objects = [s for s in ours.symbols if s["type"] == 1 and s["size"] and 0 < s["shndx"] < len(ours.sections)]
+        for off, (t, sym, add) in sorted(ours.relocs(text).items()):
+            if not any(a <= off < b for a, b in spans) or RUNTIME_HELPER.match(sym["name"]) or \
+                    (sym["shndx"] == text and sym["name"] in unit["functions"] and t == R_PPC_REL24):
+                continue  # a call inside the unit, or a register save/restore helper the compiler calls itself
+            if sym["shndx"] not in (0, text) and (sym["type"] == 3 or not sym["size"]):
+                obj = next((o for o in objects if o["shndx"] == sym["shndx"] and o["value"] <= sym["value"] + add
+                            < o["value"] + o["size"]), None)
+                if obj is None:
+                    continue
+                key, size, addr = ("own", obj["name"], obj["shndx"], obj["value"]), obj["size"], resolve(obj)
+                sa = None if addr is None else addr + sym["value"] + add - obj["value"]
+            else:
+                key, addr = ("sym", sym["name"]), resolve(sym)
+                size = 4 if t == R_PPC_REL24 else (sym["size"] if sym["shndx"] not in (0, text) else None)
+                sa = None if addr is None else addr + add
+            row = targets.setdefault(key, dict(name=key[1], addr={}, size=size, branch=False, unconfirmed=[],
+                                               own=key[0] == "own" or sym["shndx"] not in (0, text)))
+            row["addr"].setdefault(v, set()).add(addr)
+            row["branch"] |= t == R_PPC_REL24
+            if sa is None:
+                continue  # unresolved: the address check below gives the TODO
+            ok = scan(sa) in branches if t == R_PPC_REL24 else t in (R_PPC_ADDR32, *HALF_RELOCS) and sa in table_sa
+            if not ok:
+                row["unconfirmed"].append(f"{v} {'call' if t == R_PPC_REL24 else 'type %d' % t} to {show_addr(sa)}")
+    rows = []
+    for key, r in targets.items():
+        addrs = {}
+        for v in vids:
+            got = r["addr"].get(v, set())
+            if len(got) != 1 or None in got:
+                todos.append(f"{r['name']}: {v} address " + ("not resolved" if not got or None in got else
+                                                              "ambiguous " + "/".join(show_addr(a) for a in got)))
+                break
+            addrs[v] = next(iter(got))
+        else:
+            if r["unconfirmed"]:
+                todos.append(f"{r['name']}: no reference of the original code of the unit's functions to it "
+                             f"({', '.join(r['unconfirmed'])}): target or offset not confirmed")
+                continue
+            in_rel = {a >= REL_SPACE for a in addrs.values()}
+            sec = {v: (seen[v]["rel"].name.get((a % REL_SPACE) >> 24) if a >= REL_SPACE
+                       else seen[v]["lay"].section_of(a)) for v, a in addrs.items()}
+            if len(in_rel) != 1 or len(set(sec.values())) != 1 or None in sec.values():
+                todos.append(f"{r['name']}: sections differ or outside the DOL and the module ({sec})")
+                continue
+            section, rel_row, s = sec[ref], in_rel.pop(), seen[ref]
+            code = section == ".text" if rel_row else section in (".text", ".init")
+            at = s["scan"](addrs[ref])
+            size = 4 if code else (r["size"] if r["own"] else None)
+            if size is None:
+                hint = s["rsizes"].get((section, addrs[ref] & 0xFFFFFF)) if rel_row else s["dsizes"].get(addrs[ref])
+                hits = [h for refs, _ in s["orig"].values() for h in refs if at <= h.address < at + (hint or 4)]
+                if hits and all(h.width for h in hits):
+                    size = max(h.address + h.width for h in hits) - at
+                else:
+                    todos.append(f"{r['name']}: size not shown by the code (address taken; dtk label size "
+                                 f"{'0x%X' % hint if hint else 'none'})")
+                    continue
+            kind = ("function" if r["branch"] else "callback") if code else \
+                ("const" if section in (".sdata2", ".rodata") else "data")
+            used = [names.get(a & 0xFFFFFF, f"{module}:{a & 0xFFFFFF:08X}")
+                    for n, (a, _) in sorted(s["ranges"].items(), key=lambda x: x[1])
+                    if any(at <= h.address < at + size for h in s["orig"][n][1 if kind == "function" else 0])]
+            if not used:
+                todos.append(f"{r['name']}: no function of the unit references it in the original code")
+                continue
+            show = lambda a: f"{module}:{a & 0xFFFFFF:08X}" if rel_row else f"{a:08X}"  # noqa: E731
+            rows.append(dict(name=r["name"], us_addr=show(addrs[vids[0]]), pal_addr=show(addrs[vids[1]])
+                             if len(vids) > 1 else "-", size=f"{size:X}", section=section, kind=kind,
+                             used_by=",".join(used), addresses=addrs))
+    return sorted(rows, key=lambda x: (x["section"], x["us_addr"]))
+
+
 def fn_range(fns, by_addr: dict, addr: int, version: str) -> tuple[int, int]:
     rng = fns.range(by_addr.get(addr, f"{addr:08X}"), version)
     if isinstance(rng, str):
@@ -2238,7 +2424,7 @@ def cmd_globals_rows(cfg: dict, args) -> int:
     import toolchain as tc  # noqa: E402
     game_cfg = tc.load_game(args.game)
     todos: list[str] = []
-    rows = unit_rows(game_cfg, args.game, args.unit, todos)
+    rows = unit_rows(game_cfg, cfg, args.unit, todos)
     cols = ["id", "name", *dg.version_columns(game_cfg).values(), "size", "section", "kind", "used_by", "status",
             "evidence"]
     print("\t".join(cols))
@@ -2469,6 +2655,7 @@ def main() -> int:
     p.add_argument("game")
     p.add_argument("--unit", required=True, help="unit name of matching.toml")
     p.add_argument("--compare-commit", help="compare with the rows this merge commit added or changed")
+    p.add_argument("--config", help="read this copy of matching.toml instead of the game's (tests)")
     p = sub.add_parser("stripped", help="check the reconstructed stripped functions (source marks, absence from the "
                                          "original, the unit's own data at their place)")
     p.add_argument("game")
