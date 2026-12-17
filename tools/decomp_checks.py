@@ -9,7 +9,8 @@ Usage:
 Checks, in this order (cheapest first):
   skeleton     no file tracked by Git under the game's decompiled sources ([decomp] dir of game.toml) holds a marker
                tools/decomp_skeleton.py writes for what is never committed (decomp_skeleton.SKELETON_MARKERS: the
-               SKELETON_STUB of a stub not replaced, the "m2c draft" of an m2c draft); one line per hit in the log
+               SKELETON_STUB of a stub not replaced, the SKELETON_DRAFT of any draft under #if 0, sister and cbr
+               included, the "m2c draft" of an m2c draft); one line per hit in the log
   readable     tools/decomp_progress.py --require-readable: no automatic name, no readability alert
   globals      tools/decomp_globals.py check, each version: every row of the globals table placed, none refused
   matching     tools/mwcc_match.py diff --check-recorded, each version: decomp/matching.tsv equals a new measure with
@@ -87,7 +88,7 @@ def matching_inputs(game: str, versions: list[str]) -> tuple[list[str], str]:
 
 
 def skeleton_leftovers(root: Path, decomp_dir: Path) -> list[str]:
-    """'path:line: marker' for each marker of tools/decomp_skeleton.py (a stub not replaced, an m2c draft) in a file
+    """'path:line: marker' for each marker of tools/decomp_skeleton.py (a stub not replaced, a draft) in a file
     tracked by Git under `decomp_dir` (untracked files are not a commit's business; a tracked file is read as it is on
     disk)."""
     from decomp_skeleton import SKELETON_MARKERS

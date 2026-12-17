@@ -43,9 +43,9 @@ Drafts, in this order (licence rule of the project): `sister` (the body of a fun
 that matching.tsv records `matched` in that version, from this repository's sources), then `m2c` (the reference object
 split out of the user's DOL by dtk, disassembled by dtk, decompiled by external/m2c). A draft is a starting point to
 rewrite, marked as such; m2c output is never to be committed as is. Markers (SKELETON_MARKERS below): each stub
-carries SKELETON_STUB, each m2c draft "m2c draft"; tools/decomp_checks.py (check `skeleton`) refuses a tracked file of
-the decompiled sources that still holds one. `cbr` (--with-cbr DIR: a body from that folder's
-src/<NAME>) is off by default and is never read otherwise.
+carries SKELETON_STUB, each draft (sister, m2c, cbr) SKELETON_DRAFT, an m2c draft "m2c draft" too;
+tools/decomp_checks.py (check `skeleton`) refuses a tracked file of the decompiled sources that still holds one.
+`cbr` (--with-cbr DIR: a body from that folder's src/<NAME>) is off by default and is never read otherwise.
 
 --check (build mode): compiles the source with the original compiler in every version (tools/mwcc_match.py diff, the
 copies of the tables), the companion with clang-cl /Zs, reads the copy of the functions table with
@@ -90,10 +90,12 @@ typeid typename union unsigned using virtual void volatile wchar_t while xor xor
 _Alignas _Alignof _Atomic _BitInt _Bool _Complex _Decimal32 _Decimal64 _Decimal128 _Generic _Imaginary _Noreturn
 _Static_assert _Thread_local""".split())
 # Markers of what the skeleton writes and a commit may not keep (tools/decomp_checks.py, check `skeleton`, refuses a
-# tracked file of the decompiled sources holding one): the stub of each function, the m2c draft under #if 0.
+# tracked file of the decompiled sources holding one): the stub of each function, every draft under #if 0 whatever its
+# source (a sister body is not reviewed for the unit either), and an m2c draft's own marker on top.
 STUB_MARKER = "SKELETON_STUB"
-DRAFT_MARKER = "m2c draft"
-SKELETON_MARKERS = (STUB_MARKER, DRAFT_MARKER)
+DRAFT_MARKER = "SKELETON_DRAFT"
+M2C_MARKER = "m2c draft"
+SKELETON_MARKERS = (STUB_MARKER, DRAFT_MARKER, M2C_MARKER)
 CORE_PRELUDE = re.compile(r'^\s*#\s*(if|ifdef|ifndef|else|elif|endif|pragma|include\s+"decomp/)')
 
 
@@ -500,7 +502,7 @@ def build(args) -> int:
                     if s:
                         got = ("sister", s[1], s[0])
                     elif (f["name"], v) in m2c:
-                        got = ("m2c", f"{DRAFT_MARKER}: rewrite, never commit as is", m2c[(f["name"], v)])
+                        got = ("m2c", f"{M2C_MARKER}: rewrite, never commit as is", m2c[(f["name"], v)])
                     if args.with_cbr:  # opt-in only: always kept apart, chosen last
                         c = cbr_draft(Path(args.with_cbr), args.unit, f["name"])
                         if c:
@@ -543,7 +545,7 @@ def build(args) -> int:
               "below. */",
               f"void {f['name']}(void)", "{", "}", ""]
         if body:
-            L += [f"#if 0 /* {note} */", body.rstrip(), "#endif", ""]
+            L += [f"#if 0 /* {DRAFT_MARKER} {note} */", body.rstrip(), "#endif", ""]
     src_path.write_text("\n".join(L), encoding="utf-8")
 
     # Companion.
