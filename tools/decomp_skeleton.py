@@ -7,6 +7,7 @@ Usage:
   py -3 tools/decomp_skeleton.py <game> --unit NAME [--text START END] [--out DIR | --in-place]
                                  [--flags GROUP]... [--compiler GC/x] [--like UNIT] [--no-drafts]
                                  [--coddog DIR] [--with-cbr DIR] [--check] [--config COPY --table COPY]
+  py -3 tools/decomp_skeleton.py <game> --unit NAME --derive [--config COPY] [--out DIR]
   py -3 tools/decomp_skeleton.py --self-test
 
 NAME: the original unit's path as dtk names it (e.g. src/engine/list.c). Its code bounds, in the reference
@@ -33,8 +34,10 @@ instead of the game's):
   functions-rows.tsv               rows of the functions table: proposed name, module, addresses of every version, size,
                                    status `disabled`, pal_oracle `-`
   matching-unit.toml               the [[unit]] entry: zone flags and compiler of the nearest unit, text and functions of
-                                   every version; externals and sections left TODO (tools/mwcc_match.py unit derives
-                                   them once the bodies compile)
+                                   every version; externals and sections left TODO, with [hypothesis] candidates in
+                                   their TODO comments (never values): per data section, the lowest address the
+                                   original code references there; per referenced address with no name in the
+                                   version maps, an external to name or the unit's own data. --derive derives them
   matching.toml, functions.tsv     copies of the game's tables with the generated entry and rows in place of the
                                    unit's (for the checks below; never copied back)
   drafts/<function>.<angle>.<ID>.c every draft, per version
@@ -51,6 +54,15 @@ tools/decomp_checks.py (check `skeleton`) refuses a tracked file of the decompil
 --check (build mode): compiles the source with the original compiler in every version (tools/mwcc_match.py diff, the
 copies of the tables), the companion with clang-cl /Zs, reads the copy of the functions table with
 tools/decomp_progress.py, and compares the skeleton with the unit's files and rows of this checkout when it has them.
+
+--derive (once every body is written): the unit's entry of matching.toml (or of the --config copy, e.g. the one a
+skeleton wrote into its output folder) is derived again by tools/mwcc_match.py's generate_unit, in this process: text,
+functions, externals and sections from the compiled object paired with the original's, in every version. Written to
+<out>/<stem>/derived-unit.toml (default build/skeleton/<stem>/), compared with the entry, never written into a table.
+Refused (exit 2, nothing written) while the source holds a SKELETON_STUB: a stub compiles to a lone blr that no
+original takes, so its function, its references and its data would be left out with no TODO. Refused too (exit 2, no
+entry written) when a function fits several originals (ambiguous placement). Exit 0: derived with no TODO; 1: derived
+with TODOs left (names, section_ends, ...). Not with --in-place nor --check.
 
 --check decides "compiled" from the output of mwcc_match.py diff (its table of functions present, no "failed on"),
 never from its exit code alone (1 means both "a function differs" and "the compiler failed").
@@ -192,6 +204,53 @@ def table_conflicts(rows: list[str], table_text: str, naddr: int) -> list[str]:
 def strip_addresses(text: str) -> str:
     """Draft text with every 8-digit hexadecimal address masked (parity of two versions' drafts)."""
     return re.sub(r"[ \t]+", " ", re.sub(r"(?i)(0x)?[0-9a-f]{8}", "<addr>", text))
+
+
+def candidates(refs: dict[str, list[dict]], vids: list[str], names: dict[str, dict[int, str]]) -> tuple[dict, list]:
+    """[hypothesis] values for the entry's sections and externals, from the original code's references alone (no body
+    needed). Sections: {section: [lowest address the code references there, per version]} (data sections only; right
+    when the unit's own data comes first in the section). Externals: [(section, [address per version], function)], one
+    per referenced address with no name in the version map: either an external, whose name is the source's, or the
+    unit's own data. Versions are paired by position when their lists have the same shape, else listed apart."""
+    secs: dict[str, list] = {}
+    for col, v in enumerate(vids):
+        for r in refs[v]:
+            s = r.get("section")
+            if r["kind"] == "data" and s and s != ".text":
+                row = secs.setdefault(s, [None] * len(vids))
+                row[col] = r["address"] if row[col] is None else min(row[col], r["address"])
+    unnamed = {v: [r for r in refs[v] if r["address"] not in names[v] and (r["kind"] == "call" or r.get("section"))]
+               for v in vids}
+    where = lambda r: ".text" if r["kind"] == "call" else r["section"]  # noqa: E731
+    shapes = {tuple(where(r) for r in rs) for rs in unnamed.values()}
+    ext = []
+    if len(shapes) == 1:
+        for col_refs in zip(*(unnamed[v] for v in vids)):
+            ext.append((where(col_refs[0]), [r["address"] for r in col_refs], col_refs[0]["function"]))
+    else:
+        for col, v in enumerate(vids):
+            for r in unnamed[v]:
+                ext.append((where(r), [r["address"] if i == col else None for i in range(len(vids))], r["function"]))
+    return dict(sorted(secs.items())), ext
+
+
+def hexrow(row: list) -> str:
+    return "[" + ", ".join("-" if a is None else f"0x{a:08X}" for a in row) + "]"
+
+
+CANDIDATE = re.compile(r"(?m)^# TODO (?:sections\.(?P<sec>\S+)|externals): \[hypothesis\] candidate \[(?P<row>[^\]]*)\]")
+
+
+def parse_candidates(entry_text: str) -> tuple[dict, list]:
+    """The candidates of a skeleton's [[unit]] entry, read back from its TODO comments: ({section: row}, [row])."""
+    secs, ext = {}, []
+    for m in CANDIDATE.finditer(entry_text):
+        row = [None if x.strip() == "-" else int(x, 16) for x in m.group("row").split(",")]
+        if m.group("sec"):
+            secs[m.group("sec")] = row
+        else:
+            ext.append(row)
+    return secs, ext
 
 
 # --- tables ---------------------------------------------------------------------------------------------------------
@@ -582,9 +641,21 @@ def build(args) -> int:
                  text={v: [funcs[0]["addr"][v], funcs[-1]["addr"][v] + funcs[-1]["size"]]
                        for v in game.vids if funcs[0]["addr"].get(v) and funcs[-1]["addr"].get(v)},
                  functions={f["name"]: [f["addr"].get(v) or 0 for v in game.vids] for f in funcs})
+    # externals and sections stay TODO: only candidates, never values (their names are the source's; a section's
+    # start is wrong when another unit's object comes first). --derive derives them once the bodies compile.
+    cand_secs, cand_ext = candidates(refs, game.vids, game.names)
     unit_todos = [f"flags and compiler of the nearest unit {near['name']}: check the zone",
-                  "externals: names of the source not in the version maps (mwcc_match.py unit, once the bodies compile)",
-                  "sections: where the original placed the unit's own data (mwcc_match.py unit)"]
+                  "externals: names of the source for what the unit uses and does not define "
+                  "(decomp_skeleton.py --derive, once the bodies compile)",
+                  "sections: where the original placed the unit's own data (decomp_skeleton.py --derive, once the "
+                  "bodies compile)"]
+    unit_todos += [f"sections.{s}: [hypothesis] candidate {hexrow(row)}, the lowest address the original code "
+                   f"references in {s} (wrong when another unit's object comes first there)"
+                   for s, row in cand_secs.items()]
+    unit_todos += [f"externals: [hypothesis] candidate {hexrow(row)} ({s}, from {fn}): no name in the version maps; "
+                   "an external to name from the source, or the unit's own data" for s, row, fn in cand_ext]
+    unit_todos.append("section_ends, extab, extabindex, vtables: no candidate (never derived from the code's "
+                      "references; mwcc_match.py diff shows what is left)")
     toml_text = mm.toml_unit(entry, game.vids, unit_todos)
     (work / "matching-unit.toml").write_text(toml_text, encoding="utf-8")
     (work / "functions-rows.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -684,6 +755,17 @@ def compare(game: Game, unit: str, work: Path, src: Path) -> bool:
                                     dict(have, text={v: tuple(x) for v, x in have["text"].items()}), game.vids,
                                     ["externals:", "sections:"])
     lines += [f"matching.toml {d}" for d in diff] or ["matching.toml text/functions: identical"]
+    # [hypothesis] candidates against the repository's values: a section is right when its candidate is the value; an
+    # external's address may be among the candidates, its name never (a key left without a right value either way).
+    cs, ce = parse_candidates((work / "matching-unit.toml").read_text(encoding="utf-8"))
+    for i, v in enumerate(game.vids):
+        sec_ok = [s for s, row in have.get("sections", {}).items() if cs.get(s) and cs[s][i] == row[i]]
+        addrs = {row[i] for row in ce}
+        ext_ok = [n for n, row in have.get("externals", {}).items() if row[i] in addrs]
+        nsec, next_ = len(have.get("sections", {})), len(have.get("externals", {}))
+        lines.append(f"candidates {v}: sections {len(sec_ok)}/{nsec} identical, externals addresses {len(ext_ok)}/{next_} "
+                     f"among {len(addrs)} candidate(s), names 0/{next_}; keys without a right value: "
+                     f"{nsec - len(sec_ok) + next_} [hypothesis values, never written as values]")
     real_rows = {}
     for ln in game.table.read_text(encoding="utf-8").splitlines():
         p = ln.split("\t")
@@ -710,6 +792,52 @@ def compare(game: Game, unit: str, work: Path, src: Path) -> bool:
     (work / "compare.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(f"compare: {x}" for x in lines))
     return True  # differences are reported, never a failure: the repository's choices are a human's
+
+
+def derive(args) -> int:
+    """--derive: the unit's entry with externals and sections derived by tools/mwcc_match.py (generate_unit) from the
+    compiled bodies, in this process. Refused (exit 2, nothing written) while a stub is left in the source: a stub
+    compiles to a lone blr that no original takes, so a derivation would leave its function, references and data out
+    with no TODO. Refused too when an object's function fits several originals (ambiguous placement)."""
+    game = Game(args.game, args.config, args.table)
+    have = next((u for u in game.cfg.get("unit", []) if u["name"] == args.unit), None)
+    if have is None:
+        print(f"error: --derive: {args.unit} is not in {game.config} (build the skeleton, then give its matching.toml "
+              "copy with --config; an --in-place skeleton is in the game's)", file=sys.stderr)
+        return 2
+    src = ROOT / have["source"]
+    if not src.is_file():
+        print(f"error: --derive: source {src} not found", file=sys.stderr)
+        return 2
+    stubs = [f"{src.name}:{n}" for n, ln in enumerate(src.read_text(encoding="utf-8").splitlines(), 1)
+             if STUB_MARKER in ln]
+    if stubs:
+        print(f"error: --derive: {len(stubs)} {STUB_MARKER} left ({', '.join(stubs[:5])}): write every body first; "
+              "nothing derived, nothing written", file=sys.stderr)
+        return 2
+    stem = Path(args.unit).stem
+    work = (ROOT / args.out / stem).resolve() if args.out else ROOT / "build" / "skeleton" / stem
+    base = {k: have[k] for k in ("name", "source", "includes", "compiler", "flags") if k in have}
+    with contextlib.redirect_stdout(io.StringIO()):  # dtk split's own lines
+        gen, notes, todos = mm.generate_unit(game.cfg, base, (work / "derive").relative_to(ROOT).as_posix())
+    ambiguous = [t for t in todos if "several originals of the same shape" in t]
+    if ambiguous:
+        print("error: --derive: ambiguous placement, no entry written:\n  " + "\n  ".join(ambiguous), file=sys.stderr)
+        return 2
+    out = work / "derived-unit.toml"
+    work.mkdir(parents=True, exist_ok=True)
+    out.write_text(mm.toml_unit(gen, game.vids, todos), encoding="utf-8")
+    for n in notes:
+        print(f"note: {n}")
+    for t in todos:
+        print(f"TODO {t}")
+    lines, counts = mm.compare_unit(gen, have, game.vids, todos)
+    for ln in lines:
+        print(f"against {game.config.name}: {ln}")
+    for field, c in counts.items():
+        print(f"{field}: " + ", ".join(f"{v} {s}/{t}" for v, (s, t) in c.items()))
+    print(f"{len(todos)} TODO; derived entry {out} (never written into {game.config.name}: paste it)")
+    return 1 if todos else 0
 
 
 def self_test() -> int:
@@ -758,6 +886,34 @@ def self_test() -> int:
     eq("nearest never the unit itself", g.nearest_unit("a.c", 0x100, None)["name"], "b.c")
     eq("nearest of a new unit", g.nearest_unit("c.c", 0x110, None)["name"], "a.c")
     eq("--like the unit itself", g.nearest_unit("a.c", 0x100, "a.c"), None)
+    refs = {"A": [dict(kind="data", section=".data", address=0x120, function="f"),
+                  dict(kind="data", section=".data", address=0x100, function="g"),
+                  dict(kind="data", section=".bss", address=0x300, function="f"),
+                  dict(kind="data", section=".text", address=0x500, function="f"),
+                  dict(kind="data", section=None, address=0xFFFF, function="f"),
+                  dict(kind="call", address=0x600, function="g")],
+            "B": [dict(kind="data", section=".data", address=0x220, function="f"),
+                  dict(kind="data", section=".data", address=0x200, function="g"),
+                  dict(kind="data", section=".bss", address=0x400, function="f"),
+                  dict(kind="data", section=".text", address=0x510, function="f"),
+                  dict(kind="data", section=None, address=0xFFFF, function="f"),
+                  dict(kind="call", address=0x700, function="g")]}
+    names = {"A": {0x120: "named", 0x500: "fn", 0x600: "callee"}, "B": {0x220: "named", 0x510: "fn"}}
+    cs, ce = candidates(refs, ["A", "B"], names)
+    eq("candidate sections: lowest per section, data sections only", cs,
+       {".bss": [0x300, 0x400], ".data": [0x100, 0x200]})
+    eq("candidate externals: unnamed only, apart when the shapes differ", ce,
+       [(".data", [0x100, None], "g"), (".bss", [0x300, None], "f"), (".data", [None, 0x200], "g"),
+        (".bss", [None, 0x400], "f"), (".text", [None, 0x700], "g")])
+    names["A"].pop(0x600)
+    eq("candidate externals: paired when the shapes agree", candidates(refs, ["A", "B"], names)[1],
+       [(".data", [0x100, 0x200], "g"), (".bss", [0x300, 0x400], "f"), (".text", [0x600, 0x700], "g")])
+    text = mm.toml_unit(dict(name="u.c", source="s", compiler="c", flags=["f"]), ["A", "B"],
+                        [f"sections.{s}: [hypothesis] candidate {hexrow(r)}, x" for s, r in cs.items()]
+                        + [f"externals: [hypothesis] candidate {hexrow(r)} (s, from f): y" for _, r, _ in ce])
+    eq("candidates read back", parse_candidates(text), (cs, [r for _, r, _ in ce]))
+    eq("candidates are comments only", "sections" in tomllib.loads(text)["unit"][0] or
+       "externals" in tomllib.loads(text)["unit"][0], False)
     print("self-test: " + ("PASS" if not fails else f"FAIL ({fails})"))
     return 1 if fails else 0
 
@@ -780,6 +936,9 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="build mode: compile both ways, read the table copy, compare")
     ap.add_argument("--config", help="copy of the game's matching.toml to read (and append to with --in-place)")
     ap.add_argument("--table", help="copy of the game's functions table to read (and append to with --in-place)")
+    ap.add_argument("--derive", action="store_true",
+                    help="once every body is written: derive externals and sections (tools/mwcc_match.py) into "
+                         "<out>/<stem>/derived-unit.toml; refused while a stub is left")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -788,11 +947,13 @@ def main() -> int:
         ap.error("give <game> and --unit")
     if args.in_place and args.out:
         ap.error("--in-place and --out exclude each other")
+    if args.derive and (args.in_place or args.check):
+        ap.error("--derive never writes into the checkout's tables and has no --check: give --config (and --out)")
     # The copies of matching.toml it writes record the output and the source relative to the checkout (mwcc_match.py
     # joins them to its root): refused before anything is written, never a traceback halfway.
     if args.out and not (ROOT / args.out).resolve().is_relative_to(ROOT):
         ap.error(f"--out {args.out}: outside this checkout ({ROOT}); give a folder inside it, e.g. under build/")
-    return build(args)
+    return derive(args) if args.derive else build(args)
 
 
 if __name__ == "__main__":
