@@ -61,7 +61,15 @@ Subcommands:
   selftest                       checks the ELF reader and the comparison on built-in cases
 
 The compiled objects, the split objects and the DOL never leave the output folder (all ignored by Git).
-Exit code: 0 ok (diff: every function at 100 %), 1 a function differs, 2 usage or tool error.
+Exit code, every subcommand:
+  0  measured, everything as expected (diff: every function and own data object matched; --check-recorded: every
+     row as measured; stripped: no refusal; unit, globals-rows: no TODO, --compare identical)
+  1  measured, something differs (diff: a function or an own data object; --check-recorded: a STALE row; stripped:
+     a REFUSED line; unit, globals-rows: a TODO or a difference)
+  2  nothing valid was measured: usage error, the compiler failed on the source ("error: <compiler> failed on <file>",
+     its messages above), or a tool error (missing reference object, compiler, dtk, DOL, unit; dtk split failed).
+     Never read a 2 as a result. diff --record writes unit by unit: a unit whose compilation failed writes nothing
+     (units measured before it in the same run are recorded).
 """
 from __future__ import annotations
 
@@ -2024,10 +2032,17 @@ def main() -> int:
     args = ap.parse_args()
     if args.cmd == "selftest":
         return cmd_selftest(None, args)
-    cfg = load(args.game, getattr(args, "config", None))
-    return {"split": cmd_split, "compile": cmd_compile, "diff": cmd_diff, "unit": cmd_unit,
-            "probe-pragma": cmd_probe_pragma, "globals-rows": cmd_globals_rows,
-            "stripped": cmd_stripped}[args.cmd](cfg, args)
+    try:
+        cfg = load(args.game, getattr(args, "config", None))
+        return {"split": cmd_split, "compile": cmd_compile, "diff": cmd_diff, "unit": cmd_unit,
+                "probe-pragma": cmd_probe_pragma, "globals-rows": cmd_globals_rows,
+                "stripped": cmd_stripped}[args.cmd](cfg, args)
+    except SystemExit as e:
+        if not isinstance(e.code, str):
+            raise
+        # A message (compiler failed, missing object...) would exit 1, the code of a measured difference: 2 instead.
+        print(e.code, file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
