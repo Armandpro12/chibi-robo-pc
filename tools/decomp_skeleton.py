@@ -103,12 +103,14 @@ typeid typename union unsigned using virtual void volatile wchar_t while xor xor
 _Alignas _Alignof _Atomic _BitInt _Bool _Complex _Decimal32 _Decimal64 _Decimal128 _Generic _Imaginary _Noreturn
 _Static_assert _Thread_local""".split())
 # Markers of what the skeleton writes and a commit may not keep (tools/decomp_checks.py, check `skeleton`, refuses a
-# tracked file of the decompiled sources holding one): the stub of each function, every draft under #if 0 whatever its
-# source (a sister body is not reviewed for the unit either), and an m2c draft's own marker on top.
+# tracked file of the decompiled sources or the game's matching.toml holding one): the stub of each function, every
+# draft under #if 0 whatever its source (a sister body is not reviewed for the unit either), an m2c draft's own marker
+# on top, and each [hypothesis] candidate of the matching.toml entry's TODO comments (an address nobody checked).
 STUB_MARKER = "SKELETON_STUB"
 DRAFT_MARKER = "SKELETON_DRAFT"
 M2C_MARKER = "m2c draft"
-SKELETON_MARKERS = (STUB_MARKER, DRAFT_MARKER, M2C_MARKER)
+CANDIDATE_MARKER = "[hypothesis] candidate"
+SKELETON_MARKERS = (STUB_MARKER, DRAFT_MARKER, M2C_MARKER, CANDIDATE_MARKER)
 CORE_PRELUDE = re.compile(r'^\s*#\s*(if|ifdef|ifndef|else|elif|endif|pragma|include\s+"decomp/)')
 
 
@@ -238,7 +240,8 @@ def hexrow(row: list) -> str:
     return "[" + ", ".join("-" if a is None else f"0x{a:08X}" for a in row) + "]"
 
 
-CANDIDATE = re.compile(r"(?m)^# TODO (?:sections\.(?P<sec>\S+)|externals): \[hypothesis\] candidate \[(?P<row>[^\]]*)\]")
+CANDIDATE = re.compile(r"(?m)^# TODO (?:sections\.(?P<sec>\S+)|externals): " + re.escape(CANDIDATE_MARKER)
+                       + r" \[(?P<row>[^\]]*)\]")
 
 
 def parse_candidates(entry_text: str) -> tuple[dict, list]:
@@ -649,10 +652,10 @@ def build(args) -> int:
                   "(decomp_skeleton.py --derive, once the bodies compile)",
                   "sections: where the original placed the unit's own data (decomp_skeleton.py --derive, once the "
                   "bodies compile)"]
-    unit_todos += [f"sections.{s}: [hypothesis] candidate {hexrow(row)}, the lowest address the original code "
+    unit_todos += [f"sections.{s}: {CANDIDATE_MARKER} {hexrow(row)}, the lowest address the original code "
                    f"references in {s} (wrong when another unit's object comes first there)"
                    for s, row in cand_secs.items()]
-    unit_todos += [f"externals: [hypothesis] candidate {hexrow(row)} ({s}, from {fn}): no name in the version maps; "
+    unit_todos += [f"externals: {CANDIDATE_MARKER} {hexrow(row)} ({s}, from {fn}): no name in the version maps; "
                    "an external to name from the source, or the unit's own data" for s, row, fn in cand_ext]
     unit_todos.append("section_ends, extab, extabindex, vtables: no candidate (never derived from the code's "
                       "references; mwcc_match.py diff shows what is left)")
@@ -909,8 +912,8 @@ def self_test() -> int:
     eq("candidate externals: paired when the shapes agree", candidates(refs, ["A", "B"], names)[1],
        [(".data", [0x100, 0x200], "g"), (".bss", [0x300, 0x400], "f"), (".text", [0x600, 0x700], "g")])
     text = mm.toml_unit(dict(name="u.c", source="s", compiler="c", flags=["f"]), ["A", "B"],
-                        [f"sections.{s}: [hypothesis] candidate {hexrow(r)}, x" for s, r in cs.items()]
-                        + [f"externals: [hypothesis] candidate {hexrow(r)} (s, from f): y" for _, r, _ in ce])
+                        [f"sections.{s}: {CANDIDATE_MARKER} {hexrow(r)}, x" for s, r in cs.items()]
+                        + [f"externals: {CANDIDATE_MARKER} {hexrow(r)} (s, from f): y" for _, r, _ in ce])
     eq("candidates read back", parse_candidates(text), (cs, [r for _, r, _ in ce]))
     eq("candidates are comments only", "sections" in tomllib.loads(text)["unit"][0] or
        "externals" in tomllib.loads(text)["unit"][0], False)
