@@ -26,8 +26,10 @@ Subcommands:
                                  to one resolves through `externals`.
                                  REL unit: addresses are module locations (printed m<id>:s<section>+<offset>), a call
                                  into the DOL resolves through the REL's relocation table (module 0 + addend), never
-                                 through the raw bl (which points to _unresolved); relocated own data of a REL unit is
-                                 a difference (not compared yet, never recorded).
+                                 through the raw bl (which points to _unresolved); an own data object of a REL unit
+                                 matches when each relocation (S + A) equals the REL table's entry at the same place
+                                 (R_PPC_ADDR32 only, else exit 2) and its other bytes equal the file's; a relocated word
+                                 (0 in the file) is never compared as bytes. Data are never recorded in matching.tsv.
                                  --source compiles another copy of the unit's source (counter-tests);
                                  --config (split, compile, diff) reads another copy of matching.toml;
                                  --table (diff, tests only) reads and writes another copy of decomp/matching.tsv.
@@ -356,6 +358,36 @@ class Rel:
         if module == 0:
             return add
         return self.addr(sec, add) if module == self.id else None
+
+    def check_data_relocs(self, section: int) -> None:
+        """The relocation table's entries in a data section, before own data are compared with them: each one must be
+        R_PPC_ADDR32 (the only type a data word gets) to the DOL or to a section of this module that has a size, else
+        the comparison is not defined: refused (exit 2), never counted as equal."""
+        for (sec, off), (typ, module, s, add) in sorted(self.relocs.items()):
+            if sec != section:
+                continue
+            where = f"{self.path.name}: {self.name.get(sec, sec)}+{off:X}"
+            if typ != R_PPC_ADDR32:
+                raise SystemExit(f"error: {where}: relocation type {typ} in a data section, only {R_PPC_ADDR32} "
+                                 f"(R_PPC_ADDR32) is compared")
+            if module == self.id and (s >= len(self.sections) or not self.sections[s][1]):
+                raise SystemExit(f"error: {where}: relocation to section {s}, which the module does not have")
+
+    def data_at(self, addr: int, raw: bytes, relocs: dict) -> bool:
+        """Whether an own data object (raw bytes, relocations {offset: (target, addend)} as own_data_parts gives them)
+        is at the module location `addr`: the table's entries over the object at the same offsets as its relocations,
+        each with S + A equal to the entry's target, and the bytes outside the relocated words equal. A relocated word
+        is 0 in the file (its value is in the table): never compared with ours."""
+        got = self.bytes(addr, len(raw))
+        if got is None:
+            return False
+        sec, off = (addr % REL_SPACE) >> 24, addr & 0xFFFFFF
+        table = {o - off: e for (s, o), e in self.relocs.items() if s == sec and off - 4 < o < off + len(raw)}
+        if table.keys() != relocs.keys():  # also an entry over the object's first bytes (negative key)
+            return False
+        if any(self.target(e) is None or self.target(e) != relocs[k][0] + relocs[k][1] for k, e in table.items()):
+            return False
+        return all(got[i] == raw[i] for i in range(len(raw)) if not any(k <= i < k + 4 for k in table))
 
     def bytes(self, addr: int, size: int) -> bytes | None:
         """Bytes at a module location, None outside the module's sections with content (bss, the DOL)."""
@@ -769,18 +801,29 @@ def extra_function_data(ours: Elf, unit: dict) -> set[tuple[int, int]]:
     return out
 
 
-def own_data_bytes(ours: Elf, idx: int, sym: dict, resolve) -> bytes | None:
-    """An own data object's bytes with its relocations applied (absolute 32-bit only); None if one is not resolved.
-    A target in a REL module is not resolved here: the REL file holds 0 at a relocated word, its relocation table the
-    target (shortcut: relocated data of a REL unit is a difference, until a REL unit needs it compared)."""
+def own_data_parts(ours: Elf, idx: int, sym: dict, resolve) -> tuple[bytes, dict] | None:
+    """An own data object's raw bytes and relocations {offset in the object: (target address, addend)} (absolute
+    32-bit only); None if one is not resolved or of another type."""
     v, n = sym["value"], sym["size"]
-    want = bytearray(ours.section_bytes(idx)[v:v + n])
+    relocs = {}
     for off, (t, target, add) in ours.relocs(idx).items():
         if v <= off < v + n:
             a = resolve(target)
-            if t != R_PPC_ADDR32 or a is None or a >= REL_SPACE:
+            if t != R_PPC_ADDR32 or a is None:
                 return None
-            struct.pack_into(">I", want, off - v, (a + add) & 0xFFFFFFFF)
+            relocs[off - v] = (a, add)
+    return ours.section_bytes(idx)[v:v + n], relocs
+
+
+def own_data_bytes(ours: Elf, idx: int, sym: dict, resolve) -> bytes | None:
+    """An own data object's bytes with its relocations applied, as the DOL holds them; None if one is not resolved
+    or targets a REL module (a REL unit's data are compared by Rel.data_at)."""
+    parts = own_data_parts(ours, idx, sym, resolve)
+    if parts is None or any(a >= REL_SPACE for a, _ in parts[1].values()):
+        return None
+    want = bytearray(parts[0])
+    for off, (a, add) in parts[1].items():
+        struct.pack_into(">I", want, off, (a + add) & 0xFFFFFFFF)
     return bytes(want)
 
 
@@ -793,11 +836,14 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
     placed."""
     loc = locations(cfg, unit, vid)
     places, ends = loc["sections"], loc["section_ends"]
-    if is_rel(unit):  # `dol` is not read: the unit's data are in its module
+    if is_rel(unit):  # `dol` is not read: the unit's data are in its module, their relocations in its table
         rel = rel_module(cfg, vid, unit["module"])
-        image = rel.bytes
+        for name in places:
+            if rel.section(name) != rel.text:
+                rel.check_data_relocs(rel.section(name))
+        wanted, fits = own_data_parts, lambda a, n, want: rel.data_at(a, *want)  # noqa: E731
     else:
-        image = lambda a, n: dol_bytes(dol, a, n)  # noqa: E731
+        wanted, fits = own_data_bytes, lambda a, n, want: dol_bytes(dol, a, n) == want  # noqa: E731
     skip = extra_function_data(ours, unit)
     objects = []
     for idx, sec in enumerate(ours.sections):
@@ -817,14 +863,14 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
                 key = (idx, sym["value"])
                 if key in placed:
                     continue
-                want = own_data_bytes(ours, idx, sym, resolve)
+                want = wanted(ours, idx, sym, resolve)
                 if want is None:
                     continue
                 base, n = places[ours.sections[idx]["name"]], sym["size"]
                 taken = used.setdefault(idx, [])
                 free = lambda a: all(a + n <= u0 or u1 <= a for u0, u1 in taken)  # noqa: E731
                 at = base + sym["value"]
-                if image(at, n) == want and free(at):
+                if fits(at, n, want) and free(at):
                     hits = [at]
                 else:
                     window = ours.sections[idx]["size"] + 0x40
@@ -832,7 +878,7 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
                     end = ends.get(ours.sections[idx]["name"])
                     if end is not None:
                         window = max(window, end - base)
-                    hits = [a for a in range(base, base + window - n + 1, 4) if free(a) and image(a, n) == want]
+                    hits = [a for a in range(base, base + window - n + 1, 4) if free(a) and fits(a, n, want)]
                 if len(hits) > 1:
                     ambiguous.append((key, hits))
                 if len(hits) != 1:
@@ -875,7 +921,7 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
         key = (idx, sym["value"])
         if key not in status:
             at = places[ours.sections[idx]["name"]] + sym["value"]
-            got = own_data_bytes(ours, idx, sym, resolve)
+            got = wanted(ours, idx, sym, resolve)
             status[key] = (sym["name"], at, sym["size"],
                            "relocation unresolved" if got is None else "not found in the original's section")
     return placed, status
@@ -933,7 +979,7 @@ def cmd_diff(cfg: dict, args) -> int:
     col = list(cfg["versions"]).index(vid)
     rows, worst = [], 0
     report, data_rows = [], []
-    nrel = unresolved = 0
+    nrel = unresolved = ndata = 0
     measured = []  # (symbol, version, address, status, compiler, flags) of each unit, as matching.tsv records them
     if getattr(args, "table", None):
         cfg["_table"] = Path(args.table).resolve()
@@ -958,6 +1004,8 @@ def cmd_diff(cfg: dict, args) -> int:
         rf, of = ref.functions(), ours.functions()
         placed, data_status = place_own_data(cfg, u, vid, ours, (ROOT / version(cfg, vid)["dol"]).read_bytes())
         rres, ores = ref_resolver(cfg, vid, u, ref), our_resolver(cfg, u, vid, ours, placed)
+        if is_rel(u):  # relocations of the data objects found in the module, each equal to its table entry
+            ndata += sum(1 for i, v in placed for off in ours.relocs(i) if v <= off < v + data_status[(i, v)][2])
         compiler = args.compiler or u["compiler"]
         flags = "+".join(u["flags"]) + "".join(f" {x}" for x in (args.extra_flag or []))
         for fname in sorted(u["functions"], key=lambda n: u["functions"][n][col]):
@@ -1007,6 +1055,8 @@ def cmd_diff(cfg: dict, args) -> int:
     dmoved = sum(1 for r in data_rows if r[3].startswith("moved"))
     lines.append(f"{vid}: {dmatched}/{len(data_rows)} own data objects matched at their place, {dmoved} matched by "
                  f"content at another place (layout differs)")
+    if any(is_rel(u) for u in units(cfg, args.unit)):
+        lines.append(f"{vid}: {ndata} relocations of own data compared with the REL's relocation table")
     if dmatched != len(data_rows):
         worst = 1
     text = "\n".join(lines + report) + "\n"
