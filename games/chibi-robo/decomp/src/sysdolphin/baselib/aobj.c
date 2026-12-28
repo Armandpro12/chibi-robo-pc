@@ -210,7 +210,7 @@ static inline void HSD_ObjRefInc(PTR(HSD_Obj) object)
  * from the ID table if it is already loaded (one more reference), loaded from its description otherwise. */
 PTR(HSD_AObj) HSD_AObjLoadDesc(PTR(HSD_AObjDesc) desc)
 {
-    PTR(HSD_Obj) object;
+    PTR(HSD_JObj) jobj;
     PTR(HSD_AObj) aobj;
 
     if (GC_FALLS_THROUGH(desc != NULL)) {
@@ -219,13 +219,14 @@ PTR(HSD_AObj) HSD_AObjLoadDesc(PTR(HSD_AObjDesc) desc)
         GC_CALL(HSD_AObjSetRewindFrame)(aobj, 0.0F);
         GC_CALL(HSD_AObjSetEndFrame)(aobj, desc->end_frame);
         HSD_AObjSetFObj(aobj, HSD_FObjLoadDesc(desc->fobjdesc));
+
         if (GC_FALLS_THROUGH(desc->obj.id != 0)) {
-            object = GC_PTR_CAST(HSD_Obj, HSD_IDGetDataFromTable(NULL, desc->obj.id, NULL));
-            if (GC_FALLS_THROUGH(object != NULL))
-                HSD_ObjRefInc(object);
+            jobj = GC_PTR_CAST(HSD_JObj, HSD_IDGetDataFromTable(NULL, desc->obj.id, NULL));
+            if (GC_FALLS_THROUGH(jobj != NULL))
+                HSD_ObjRefInc(GC_PTR_CAST(HSD_Obj, jobj));
             else
-                object = GC_PTR_CAST(HSD_Obj, HSD_JObjLoadJoint(desc->obj.joint));
-            HSD_AObjSetObject(aobj, object);
+                jobj = HSD_JObjLoadJoint(desc->obj.joint);
+            HSD_AObjSetObject(aobj, GC_PTR_CAST(HSD_Obj, jobj));
         }
         return aobj;
     }
