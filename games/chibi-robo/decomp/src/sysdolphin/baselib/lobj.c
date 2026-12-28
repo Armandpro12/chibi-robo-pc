@@ -336,12 +336,13 @@ void HSD_LObjGetLightVector(PTR(HSD_LObj) lobj, Vec3* direction)
  * that are out of date. A hidden or ambient light is not given. */
 void HSD_LObjSetup(PTR(HSD_LObj) lobj, GXColor color, f32 shininess)
 {
-    u32 flags = lobj->flags;
+    f32 half = 0.5F;
+    f32 half_shininess;
 
-    if (GC_TAKEN(flags & LOBJ_HIDDEN) || LOBJ_SETUP_AMBIENT(HSD_LObjGetType(lobj) == LOBJ_AMBIENT))
+    if (GC_TAKEN(lobj->flags & LOBJ_HIDDEN) || LOBJ_SETUP_AMBIENT(HSD_LObjGetType(lobj) == LOBJ_AMBIENT))
         return;
 
-    if (GC_FALLS_THROUGH(flags & (LOBJ_DIFFUSE | LOBJ_ALPHA))) {
+    if (GC_FALLS_THROUGH(lobj->flags & (LOBJ_DIFFUSE | LOBJ_ALPHA))) {
         if (GC_TAKEN(lobj->hw_color.r != color.r) || GC_TAKEN(lobj->hw_color.g != color.g)
             || GC_TAKEN(lobj->hw_color.b != color.b) || GC_FALLS_THROUGH(lobj->hw_color.a != color.a)) {
             GXInitLightColor(&lobj->lightobj, color);
@@ -356,9 +357,8 @@ void HSD_LObjSetup(PTR(HSD_LObj) lobj, GXColor color, f32 shininess)
 
     if (GC_FALLS_THROUGH(lobj->spec_id != GX_LIGHT_NULL)) {
         if (GC_FALLS_THROUGH(lobj->shininess != shininess)) {
-            f32 one_half = 0.5F; /* a variable: the original's operand order */
-            f32 half_shininess = GC_FMULS(shininess, one_half);
             lobj->shininess = shininess;
+            half_shininess = GC_FMULS(shininess, half);
             GXInitLightAttn(&lobj->spec_lightobj, 0.0F, 0.0F, 1.0F, half_shininess, 0.0F,
                             GC_FSUBS(1.0F, half_shininess));
             lobj->flags |= LOBJ_SPEC_DIRTY;
@@ -447,7 +447,7 @@ static inline void HSD_LObjSetActive(PTR(HSD_LObj) lobj)
 
     if (GC_FALLS_THROUGH(HSD_LObjGetType(lobj) == LOBJ_AMBIENT)) {
         slot = GX_MAX_LIGHT - 1;
-        if (!GC_TAKEN(active_lights[GX_MAX_LIGHT - 1] == NULL))
+        if (GC_FALLS_THROUGH(active_lights[GX_MAX_LIGHT - 1] != NULL))
             return;
     } else {
         slot = nb_active_lights++;
@@ -463,16 +463,18 @@ static inline void setup_diffuse_lightobj(PTR(HSD_LObj) lobj)
     GXInitLightColor(&lobj->lightobj, lobj->color);
     lobj->hw_color = lobj->color;
     lobj->flags |= LOBJ_DIFF_DIRTY;
+
     switch (GC_PATH_SWITCH(HSD_LObjGetType(lobj), specular_type_path)) {
-    case LOBJ_INFINITE:
-        break;
     case LOBJ_POINT:
     case LOBJ_SPOT:
         lightmask_attnfunc |= lobj->id;
         break;
+    case LOBJ_INFINITE:
+        break;
     default:
         LOBJ_ASSERT_FAILED(664, LOBJ_ASSERT_ZERO);
     }
+
     if (GC_FALLS_THROUGH(lobj->flags & LOBJ_DIFFUSE))
         lightmask_diffuse |= lobj->id;
     if (GC_FALLS_THROUGH(lobj->flags & LOBJ_ALPHA))
@@ -483,8 +485,7 @@ static inline void setup_diffuse_lightobj(PTR(HSD_LObj) lobj)
  * default shininess, and its position (point, spot) or direction (infinite) in view space. */
 static void setup_spec_lightobj(PTR(HSD_LObj) lobj, MtxPtr view, s32 spec_id)
 {
-    f32 one_half = 0.5F; /* a variable: the original's operand order */
-    f32 half_shininess;
+    f32 half = 0.5F;
 
     lobj->spec_id = spec_id;
     if (GC_TAKEN(spec_id == GX_LIGHT_NULL))
@@ -492,8 +493,9 @@ static void setup_spec_lightobj(PTR(HSD_LObj) lobj, MtxPtr view, s32 spec_id)
 
     GXInitLightColor(&lobj->spec_lightobj, lobj->color);
     lobj->shininess = 50.0F;
-    half_shininess = GC_FMULS(lobj->shininess, one_half);
-    GXInitLightAttn(&lobj->spec_lightobj, 0.0F, 0.0F, 1.0F, half_shininess, 0.0F, GC_FSUBS(1.0F, half_shininess));
+    GXInitLightAttn(&lobj->spec_lightobj, 0.0F, 0.0F, 1.0F, GC_FMULS(lobj->shininess, half), 0.0F,
+                    GC_FSUBS(1.0F, GC_FMULS(lobj->shininess, half)));
+
     switch (GC_PATH_SWITCH(HSD_LObjGetType(lobj), specular_type_path)) {
     case LOBJ_POINT:
     case LOBJ_SPOT:
@@ -508,6 +510,7 @@ static void setup_spec_lightobj(PTR(HSD_LObj) lobj, MtxPtr view, s32 spec_id)
     default:
         LOBJ_ASSERT_FAILED(704, LOBJ_ASSERT_ZERO);
     }
+
     lobj->flags |= LOBJ_SPEC_DIRTY;
     lightmask_specular |= spec_id;
 }
@@ -515,7 +518,7 @@ static void setup_spec_lightobj(PTR(HSD_LObj) lobj, MtxPtr view, s32 spec_id)
 /* The hardware lights of an infinite light: a point very far along its direction, no attenuation. */
 static inline void setup_infinite_lightobj(PTR(HSD_LObj) lobj, MtxPtr view)
 {
-    f32 distance = 1048576.0F; /* 2^20 */
+    f32 distance = 1048576.0F; /* the light's position gives its direction from the origin: pushed very far along it */
     Vec3 position;
 
     GC_CALL(HSD_LObjGetPosition)(lobj, &position);
@@ -523,6 +526,7 @@ static inline void setup_infinite_lightobj(PTR(HSD_LObj) lobj, MtxPtr view)
     position.y = GC_FMULS(position.y, distance);
     position.z = GC_FMULS(position.z, distance);
     PSMTXMultVec(view, &position, &position);
+
     if (GC_FALLS_THROUGH(lobj->flags & LOBJ_DIFFUSE)) {
         GXInitLightPos(&lobj->lightobj, position.x, position.y, position.z);
         GXInitLightAttn(&lobj->lightobj, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F);
@@ -539,10 +543,12 @@ static inline void setup_point_lightobj(PTR(HSD_LObj) lobj, MtxPtr view)
 
     GXInitLightColor(&lobj->lightobj, lobj->color);
     lobj->hw_color = lobj->color;
+
     GC_CALL(HSD_LObjGetPosition)(lobj, &position);
     PSMTXMultVec(view, &position, &position);
     GXInitLightPos(&lobj->lightobj, position.x, position.y, position.z);
     GXInitLightPos(&lobj->spec_lightobj, position.x, position.y, position.z);
+
     if (GC_FALLS_THROUGH(lobj->flags & LOBJ_RAW_PARAM)) {
         GXInitLightAttn(&lobj->lightobj, 1.0F, 0.0F, 0.0F, lobj->u.attn.dist_attn_constant,
                         lobj->u.attn.dist_attn_linear, lobj->u.attn.dist_attn_quadratic);
@@ -554,13 +560,12 @@ static inline void setup_point_lightobj(PTR(HSD_LObj) lobj, MtxPtr view)
         ref_dist = lobj->u.point.ref_dist;
         ref_br = lobj->u.point.ref_br;
         dist_func = lobj->u.point.dist_func;
-
         if (GC_FALLS_THROUGH(ref_dist < LOBJ_FLT_EPSILON))
             ref_dist = LOBJ_FLT_EPSILON;
         if (GC_FALLS_THROUGH(ref_br < LOBJ_FLT_EPSILON))
             ref_br = LOBJ_FLT_EPSILON;
         GXInitLightDistAttn(&lobj->lightobj, ref_dist, ref_br, dist_func);
-        GXInitLightSpot(&lobj->lightobj, 0.0F, 0);
+        GXInitLightSpot(&lobj->lightobj, 0.0F, 0); /* no cone */
         GXInitLightDistAttn(&lobj->spec_lightobj, ref_dist, ref_br, dist_func);
     }
 }
@@ -576,9 +581,11 @@ static inline void setup_spot_lightobj(PTR(HSD_LObj) lobj, MtxPtr view)
     HSD_LObjGetLightVector(lobj, &direction);
     PSMTXMultVecSR(view, &direction, &direction);
     PSVECNormalize(&direction, &direction);
+
     GXInitLightPos(&lobj->lightobj, position.x, position.y, position.z);
     GXInitLightPos(&lobj->spec_lightobj, position.x, position.y, position.z);
     GXInitLightDir(&lobj->lightobj, direction.x, direction.y, direction.z);
+
     if (GC_FALLS_THROUGH(lobj->flags & LOBJ_RAW_PARAM)) {
         GXInitLightAttn(&lobj->lightobj, lobj->u.attn.angle_attn_constant, lobj->u.attn.angle_attn_linear,
                         lobj->u.attn.angle_attn_quadratic, lobj->u.attn.dist_attn_constant,
@@ -595,7 +602,6 @@ static inline void setup_spot_lightobj(PTR(HSD_LObj) lobj, MtxPtr view)
         cutoff = lobj->u.point.cutoff;
         spot_func = lobj->u.point.point_func;
         dist_func = lobj->u.point.dist_func;
-
         if (GC_FALLS_THROUGH(ref_dist < LOBJ_FLT_EPSILON))
             ref_dist = LOBJ_FLT_EPSILON;
         if (GC_FALLS_THROUGH(ref_br < LOBJ_FLT_EPSILON))
@@ -616,8 +622,8 @@ void HSD_LObjSetupInit(PTR(HSD_CObj) cobj)
     s32 count;
     MtxPtr view = cobj->view_mtx;
     s32 index;
-    PTR(HSD_SList) node;
-    s32 used_lights = 0;
+    s32 lights_used = 0; /* GX lights taken, by the lights then by their specular parts */
+    PTR(HSD_SList) node = current_lights;
 
     lightmask_diffuse = 0;
     lightmask_specular = 0;
@@ -625,8 +631,9 @@ void HSD_LObjSetupInit(PTR(HSD_CObj) cobj)
     lightmask_alpha = 0;
     HSD_LObjClearActive();
 
-    for (node = current_lights; GC_FALLS_THROUGH(used_lights < GX_MAX_LIGHT - 1) && GC_TAKEN(node != NULL);
-         node = node->next) { /* original: tested at the bottom only */
+    /* original: both tests at the bottom only */
+    for (; GC_FALLS_THROUGH(lights_used < GX_MAX_LIGHT - 1) && GC_TAKEN(node != NULL);
+         node = node->next) {
         PTR(HSD_LObj) lobj = GC_PTR_CAST(HSD_LObj, node->data);
         u32 parts;
         u32 type;
@@ -639,7 +646,7 @@ void HSD_LObjSetupInit(PTR(HSD_CObj) cobj)
             continue;
 
         HSD_LObjSetActive(lobj);
-        used_lights = nb_active_lights;
+        lights_used = nb_active_lights;
         lobj->spec_id = GX_LIGHT_NULL;
 
         switch (GC_PATH_SWITCH(type, setup_type_path)) {
@@ -662,14 +669,14 @@ void HSD_LObjSetupInit(PTR(HSD_CObj) cobj)
             setup_spec_lightobj(lobj, view, lobj->id);
     }
 
-    /* The GX lights ran out before the ambient light was met: look for it in the rest of the list. */
+    /* No ambient light yet: the first one in the rest of the list. */
     if (GC_FALLS_THROUGH(HSD_LObjGetActiveByID(GX_LIGHT_AMBIENT) == NULL)) {
-        for (; GC_TAKEN(node != NULL); node = node->next) { /* original: tested at the bottom only */
+        for (; GC_TAKEN(node != NULL); node = node->next) { /* tested at the bottom only */
             PTR(HSD_LObj) lobj = GC_PTR_CAST(HSD_LObj, node->data);
 
-            if (GC_TAKEN(lobj == NULL) || GC_TAKEN(lobj->flags & LOBJ_HIDDEN))
-                continue;
-            if (GC_TAKEN(HSD_LObjGetType(lobj) != LOBJ_AMBIENT) || GC_TAKEN(!(lobj->flags & (LOBJ_DIFFUSE | LOBJ_ALPHA))))
+            if (GC_TAKEN(lobj == NULL) || GC_TAKEN(lobj->flags & LOBJ_HIDDEN)
+                || GC_TAKEN(HSD_LObjGetType(lobj) != LOBJ_AMBIENT)
+                || GC_TAKEN((lobj->flags & (LOBJ_DIFFUSE | LOBJ_ALPHA)) == 0))
                 continue;
             HSD_LObjSetActive(lobj);
             break;
@@ -677,15 +684,18 @@ void HSD_LObjSetupInit(PTR(HSD_CObj) cobj)
     }
 
     count = nb_active_lights;
-    for (index = 0; GC_FALLS_THROUGH(used_lights < GX_MAX_LIGHT - 1) && GC_TAKEN(index < count); index++) {
-        PTR(HSD_LObj) lobj = HSD_LObjGetActiveByIndex(index); /* original: tested at the bottom only */
+    /* original: both tests at the bottom only */
+    for (index = 0; GC_FALLS_THROUGH(lights_used < GX_MAX_LIGHT - 1) && GC_TAKEN(index < count); index++) {
+        PTR(HSD_LObj) lobj = HSD_LObjGetActiveByIndex(index);
+
         if (GC_FALLS_THROUGH(lobj != NULL) && GC_FALLS_THROUGH(lobj->flags & LOBJ_SPECULAR)
             && GC_FALLS_THROUGH(lobj->flags & (LOBJ_DIFFUSE | LOBJ_ALPHA)))
-            setup_spec_lightobj(lobj, view, GC_CALL(HSD_Index2LightID)(used_lights++));
+            setup_spec_lightobj(lobj, view, GC_CALL(HSD_Index2LightID)(lights_used++));
     }
 
-    for (index = 0; GC_TAKEN(index < count); index++) { /* original: tested at the bottom only */
+    for (index = 0; GC_TAKEN(index < count); index++) { /* tested at the bottom only */
         PTR(HSD_LObj) lobj = HSD_LObjGetActiveByIndex(index);
+
         if (GC_FALLS_THROUGH(lobj != NULL))
             LOBJ_SETUP_INLINED(lobj, lobj->color, lobj->shininess);
     }
@@ -695,15 +705,15 @@ void HSD_LObjSetupInit(PTR(HSD_CObj) cobj)
 static inline void HSD_LObjDeleteCurrent(PTR(HSD_LObj) lobj)
 {
     PTR(HSD_SList)* link;
-    s32 index;
+    s32 slot;
 
     if (GC_TAKEN(lobj == NULL))
         return;
     for (link = &current_lights; GC_TAKEN(*link != NULL); link = &(*link)->next) { /* tested at the bottom only */
         if (GC_FALLS_THROUGH((*link)->data == lobj)) {
-            for (index = 0; index < GX_MAX_LIGHT; index++) { /* unrolled by the original: no test of the bound */
-                if (GC_FALLS_THROUGH(lobj == active_lights[index]))
-                    active_lights[index] = NULL;
+            for (slot = 0; slot < GX_MAX_LIGHT; slot++) { /* unrolled by the original compiler: no loop branch */
+                if (GC_FALLS_THROUGH(lobj == active_lights[slot]))
+                    active_lights[slot] = NULL;
             }
             *link = HSD_SListRemove(*link);
             HSD_ObjUnref(GC_PTR_CAST(HSD_Obj, lobj));
@@ -798,7 +808,7 @@ s32 HSD_LightID2Index(s32 id)
         index = 7;
         break;
     case GX_LIGHT_AMBIENT:
-        index = 8;
+        index = GX_MAX_LIGHT - 1;
         break;
     default:
         LOBJ_ASSERT_FAILED(1192, LOBJ_ASSERT_ZERO);
@@ -826,7 +836,7 @@ s32 HSD_Index2LightID(u32 index)
         return GX_LIGHT6;
     case 7:
         return GX_LIGHT7;
-    case 8:
+    case GX_MAX_LIGHT - 1:
         return GX_LIGHT_AMBIENT;
     default:
         return GX_LIGHT_NULL;
@@ -996,8 +1006,9 @@ static inline void HSD_LObjSetInterestWObj(PTR(HSD_LObj) lobj, PTR(HSD_WObj) wob
  * is reported, then stops the game. */
 s32 LObjLoad(PTR(HSD_LObj) lobj, PTR(HSD_LightDesc) desc)
 {
-    HSD_LObjSetColor(lobj, desc->color);
+    lobj->color = desc->color;
     HSD_LObjSetFlags(lobj, desc->flags);
+
     switch (desc->flags & LOBJ_TYPE_MASK) {
     case LOBJ_AMBIENT:
         break;
@@ -1028,9 +1039,8 @@ s32 LObjLoad(PTR(HSD_LObj) lobj, PTR(HSD_LightDesc) desc)
         }
         break;
     default:
-        OSReport(GC_TEXT(lobj_unexpected_flags, "unexpected lightdesc flags (%x)\n"), desc->flags);
+        OSReport(GC_TEXT(lobj_unexpected_flags, "unexpected lightdesc flags (%x)\n"), (u32)desc->flags);
         HSD_Panic(GC_TEXT(lobj_file, "lobj.c"), 1632, GC_TEXT(lobj_empty_message, ""));
-        break;
     }
     return 0;
 }
@@ -1063,9 +1073,7 @@ PTR(HSD_LObj) HSD_LObjLoadDesc(PTR(HSD_LightDesc) desc)
  * removed). */
 void HSD_LObjAddAnim(PTR(HSD_LObj) lobj, PTR(HSD_LightAnim) anim)
 {
-    if (lobj == NULL)
-        return;
-    if (anim != NULL) {
+    if (lobj != NULL && anim != NULL) {
         if (lobj->aobj != NULL)
             HSD_AObjRemove(lobj->aobj);
         lobj->aobj = HSD_AObjLoadDesc(anim->aobjdesc);

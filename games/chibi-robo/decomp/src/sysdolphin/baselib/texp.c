@@ -1220,47 +1220,50 @@ void HSD_TExpSetupTev(PTR(HSD_TExpTevDesc) tevdesc, PTR(HSD_TExp) texp)
  * the list, and the constants nobody references. Returns the number of stages. */
 s32 HSD_TExpCompile(PTR(HSD_TExp) texp, PTR(PTR(HSD_TExpTevDesc)) tevdesc, PTR(PTR(HSD_TExp)) texp_list)
 {
-    s32 num;
-    s32 i;
-    s32 val;
-    GC_GUEST_LOCAL(HSD_TExpRes, res);
+    GC_GUEST_LOCAL(TExpDagList, dag);
     GC_GUEST_LOCAL(TExpOrder, order);
-    GC_GUEST_LOCAL(TExpDagList, list);
+    GC_GUEST_LOCAL(HSD_TExpRes, resource);
     GC_GUEST_LOCAL(BE(s32), init_cprev);
     GC_GUEST_LOCAL(BE(s32), init_aprev);
-    PTR(HSD_TExpTevDesc) tdesc;
+    s32 count;
+    s32 i;
 
     init_cprev = 1;
     init_aprev = 1;
     TEXP_ASSERT(1616, texp_assert_tevdesc, tevdesc);
-    TEXP_ASSERT_MSG(1617, texp_assert_list, "texp_list", texp_list);
-    memset(GC_ADDRESS_OF(res), 0, sizeof(HSD_TExpRes));
+    TEXP_ASSERT(1617, texp_assert_list, texp_list);
+
+    memset(&resource, 0, sizeof(HSD_TExpRes));
     TEXP_REF_ROOT(texp, HSD_TE_RGB);
     TEXP_REF_ROOT(texp, HSD_TE_A);
     HSD_TExpSimplify(texp);
 
-    num = HSD_TExpMakeDag(texp, GC_ADDRESS_OF(list[0]));
-    HSD_TExpSchedule(num, GC_ADDRESS_OF(list[0]), GC_ADDRESS_OF(order[0]), GC_ADDRESS_OF(res));
-    for (i = 0; GC_TAKEN(i < num); i++) { /* tested at the bottom only, as the next two loops */
-        val = GC_CALL(TExpAssignReg)(order[i], GC_ADDRESS_OF(res));
-        TEXP_ASSERT_MSG(1649, texp_assert_val, "val >= 0", val >= 0);
+    count = HSD_TExpMakeDag(texp, &dag[0]);
+    HSD_TExpSchedule(count, &dag[0], &order[0], &resource);
+    for (i = 0; GC_TAKEN(i < count); i++) { /* original: every loop here is tested at the bottom only */
+        s32 val = GC_CALL(TExpAssignReg)(order[i], &resource);
+        TEXP_ASSERT(1649, texp_assert_val, val >= 0);
     }
-    for (i = num - 1; GC_TAKEN(i >= 0); i--)
+    for (i = count - 1; GC_TAKEN(i >= 0); i--)
         HSD_TExpSimplify2(order[i]);
 
-    num = HSD_TExpMakeDag(texp, GC_ADDRESS_OF(list[0]));
-    HSD_TExpSchedule(num, GC_ADDRESS_OF(list[0]), GC_ADDRESS_OF(order[0]), GC_ADDRESS_OF(res));
+    /* Ordered again after the second simplification. */
+    count = HSD_TExpMakeDag(texp, &dag[0]);
+    HSD_TExpSchedule(count, &dag[0], &order[0], &resource);
+
+    /* The last entry of `order` is the first TEV stage; the list starts with the highest stage. */
     *tevdesc = NULL;
-    for (i = 0; GC_TAKEN(i < num); i++) {
-        tdesc = GC_PTR_CAST(HSD_TExpTevDesc, hsdAllocMemPiece(sizeof(HSD_TExpTevDesc)));
-        tdesc->desc.stage = HSD_Index2TevStage(i);
-        GC_CALL(TExp2TevDesc)(order[num - i - 1], tdesc, GC_ADDRESS_OF(init_cprev), GC_ADDRESS_OF(init_aprev));
-        tdesc->desc.next = GC_PTR_CAST(HSD_TevDesc, *tevdesc);
-        *tevdesc = tdesc;
+    for (i = 0; GC_TAKEN(i < count); i++) {
+        PTR(HSD_TExpTevDesc) stage = GC_PTR_CAST(HSD_TExpTevDesc, hsdAllocMemPiece(sizeof(HSD_TExpTevDesc)));
+        stage->desc.stage = HSD_Index2TevStage(i);
+        GC_CALL(TExp2TevDesc)(order[count - i - 1], stage, &init_cprev, &init_aprev);
+        stage->desc.next = GC_PTR_CAST(HSD_TevDesc, *tevdesc);
+        *tevdesc = stage;
     }
+
     *texp_list = GC_CALL(HSD_TExpFreeList)(*texp_list, HSD_TE_TEV, 1);
     *texp_list = GC_CALL(HSD_TExpFreeList)(*texp_list, HSD_TE_CNST, 0);
-    return num;
+    return count;
 }
 
 /* Frees a list of compiled stages. */
