@@ -507,6 +507,7 @@ GcrtCpu* current_cpu() noexcept {
 namespace {
 // Innermost open frame of this thread (read by the oracle while it replays a call).
 thread_local guest_frame* s_open_frame = nullptr;
+u64 s_frames_opened = 0; // guest_frame::number_
 
 void store_guest_word(u32 address, u32 value) {
     gc::store(*ptr_from_guest_address<gc::be<u32>>(address), value); // seen by the store hook and the observer
@@ -578,6 +579,7 @@ void guest_frame::enter() noexcept {
     detail::store_guest_word(base, entry_r1_);
     detail::current_cpu()->state.gpr[1] = base;
     entered_ = true;
+    number_ = ++detail::s_frames_opened;
     outer_ = detail::s_open_frame;
     detail::s_open_frame = this;
 }
@@ -617,12 +619,13 @@ u32 guest_frame::slot_size(u32 address) noexcept {
     return 0;
 }
 
-bool guest_frame::slot_containing(u32 address, u32& start, u32& size) noexcept {
+bool guest_frame::slot_containing(u32 address, u32& start, u32& size, u64& frame) noexcept {
     for (const guest_frame* f = detail::s_open_frame; f; f = f->outer_)
         for (u32 i = 0; i < f->count_; i++)
             if (((address - f->slots_[i].address) & 0x3FFFFFFFu) < f->slots_[i].size) {
                 start = f->slots_[i].address;
                 size = f->slots_[i].size;
+                frame = f->number_;
                 return true;
             }
     return false;

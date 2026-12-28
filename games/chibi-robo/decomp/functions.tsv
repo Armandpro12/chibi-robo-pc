@@ -203,6 +203,10 @@ hsd_lobj_req_anim	dol	801BD398	801BFC94	0x60	disabled	-
 hsd_lobj_get_light_vector	dol	801BD3F8	801BFCF4	0x124	disabled	-
 hsd_lobj_setup	dol	801BD51C	801BFE18	0x164	verified	yes
 hsd_lobj_setup_specular_init	dol	801BD680	801BFF7C	0x278	unverified	-
+# hsd_lobj_setup_init, hsd_lobj_get_position, hsd_lobj_get_interest: disabled, partial closure (as the wobj.c rows
+# above). Compared in an executable built for them (US and PAL): no difference for the last two; the first differs only
+# in the contents of a local vector before HSD_LObjGetPosition fills it again for another light (the original has its
+# stack's leftover there).
 hsd_lobj_setup_init	dol	801BD8F8	801C01F4	0xBBC	disabled	-
 hsd_lobj_set_current_all	dol	801BE4B4	801C0DB0	0x340	unverified	-
 hsd_lobj_get_current_by_type	dol	801BE7F4	801C10F0	0x34	disabled	-
@@ -273,9 +277,7 @@ hsd_aobj_set_end_frame	dol	801BD030	801BF92C	0x10	verified	yes
 # (flag_path_marked); HSD_TExpUnref follows the two levels of its own recursion the original inlines (texp_exports.cpp).
 # Disabled: HSD_TExpSetReg (its local colours are partly unset when passed to GXSetTevKColor/GXSetTevColor: the original
 # passes its stack's leftover bytes, which a host local cannot give; HSD_TExpSetupTev calls the game's code for it),
-# ColorIn and AlphaIn (a ninth argument on the stack, gc_abi.h), Compile (marked, its local arrays in guest memory;
-# compared once, it differs: the replay of a recorded callee moves its stores into a caller's arrays wrongly when those
-# arrays hold pointers to one another [hypothesis], so nothing proves it yet).
+# ColorIn and AlphaIn (a ninth argument on the stack, gc_abi.h).
 hsd_texp_unref	dol	801D66A4	801D8FA0	0x57C	unverified	-
 hsd_texp_free_list	dol	801D6C20	801D951C	0x320	unverified	-
 hsd_texp_tev	dol	801D6F40	801D983C	0xC0	unverified	-
@@ -291,7 +293,7 @@ texp_assign_reg	dol	801D847C	801DAD78	0x6CC	unverified	-
 texp_to_tev_desc	dol	801D8B48	801DB444	0x400	unverified	-
 hsd_texp_set_reg	dol	801D8F48	801DB844	0x4FC	disabled	-
 hsd_texp_setup_tev	dol	801D9444	801DBD40	0x6C	verified	yes
-hsd_texp_compile	dol	801D94B0	801DBDAC	0x2A8	disabled	-
+hsd_texp_compile	dol	801D94B0	801DBDAC	0x2A8	unverified	-
 hsd_texp_free_tev_desc	dol	801D9758	801DC054	0x40	verified	yes
 # texpdag.c (lot 6, L6-M1c, L6-M1d): one source for CodeWarrior and clang (texpdag_exports.cpp). Enabled: SimplifyThis,
 # SimplifyByMerge, TExpSimplifyExtra, HSD_TExpSimplify2 (every conditional branch of the original marked,

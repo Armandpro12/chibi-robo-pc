@@ -215,7 +215,7 @@ HSD_AObjAlloc	GGTP01	801BD524	matched	GC/1.3.2	base
 HSD_AObjFree	GGTP01	801BD590	matched	GC/1.3.2	base
 CObjForeachAnim	GGTP01	801BD5C4	matched	GC/1.3.2	base
 HSD_LObjSetupSpecularInit	GGTE01	801BD680	11.4%	GC/1.3.2	base
-HSD_LObjSetupInit	GGTE01	801BD8F8	18.1%	GC/1.3.2	base
+HSD_LObjSetupInit	GGTE01	801BD8F8	95.2%	GC/1.3.2	base
 LObjForeachAnim	GGTP01	801BDCA4	matched	GC/1.3.2	base
 DObjForeachAnim	GGTP01	801BE390	matched	GC/1.3.2	base
 HSD_LObjSetCurrentAll	GGTE01	801BE4B4	32.2%	GC/1.3.2	base
@@ -257,7 +257,7 @@ HSD_LObjReqAnim	GGTP01	801BFC94	matched	GC/1.3.2	base
 HSD_LObjGetLightVector	GGTP01	801BFCF4	matched	GC/1.3.2	base
 HSD_LObjSetup	GGTP01	801BFE18	matched	GC/1.3.2	base
 HSD_LObjSetupSpecularInit	GGTP01	801BFF7C	11.4%	GC/1.3.2	base
-HSD_LObjSetupInit	GGTP01	801C01F4	18.1%	GC/1.3.2	base
+HSD_LObjSetupInit	GGTP01	801C01F4	95.2%	GC/1.3.2	base
 HSD_LObjSetCurrentAll	GGTP01	801C0DB0	32.2%	GC/1.3.2	base
 HSD_LObjGetCurrentByType	GGTP01	801C10F0	matched	GC/1.3.2	base
 HSD_LightID2Index	GGTP01	801C1124	matched	GC/1.3.2	base

@@ -217,8 +217,26 @@ inline u32 bounded_jump_table(u32 value, u32 count) noexcept {
     return ::gc::path::jump_table(value, count);
 }
 
+/* GC_CALL: an argument given by a host pointer (`&local`, `&object->field`) is passed as call_guest passes it: the guest
+ * address of the object, or of a slot of the call's guest frame that holds the local (copied back after the call). */
 template <auto Function> struct decompiled_call {
-    template <class... A> auto operator()(A... args) const { return ::gc::abi::call<Function>(args...); }
+    template <class... A> auto operator()(A... args) const {
+        if constexpr ((std::is_pointer_v<A> || ...)) {
+            ::gc::abi::guest_frame frame;
+            const auto convert = [&frame](auto argument) {
+                if constexpr (std::is_pointer_v<decltype(argument)>)
+                    return ::gc::abi::frame_argument(frame, argument);
+                else
+                    return argument;
+            };
+            /* braces: converted from left to right, as in call_guest */
+            const std::tuple converted{convert(args)...};
+            frame.enter();
+            return std::apply([](auto... a) { return ::gc::abi::call<Function>(a...); }, converted);
+        } else {
+            return ::gc::abi::call<Function>(args...);
+        }
+    }
 };
 
 /* --- classes with virtual functions ---------------------------------------------------------------------------- */
