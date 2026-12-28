@@ -91,7 +91,7 @@ hsd_wobj_interpret_anim	dol	801D3100	801D59FC	0x48	disabled	-
 wobj_load	dol	801D3148	801D5A44	0x68	unverified	-
 hsd_wobj_init	dol	801D31B0	801D5AAC	0x74	unverified	-
 hsd_wobj_load_desc	dol	801D3224	801D5B20	0x98	disabled	-
-hsd_wobj_set_position	dol	801D32BC	801D5BB8	0x48	unverified	-
+hsd_wobj_set_position	dol	801D32BC	801D5BB8	0x48	verified	yes
 hsd_wobj_set_position_x	dol	801D3304	801D5C00	0xD4	disabled	-
 hsd_wobj_set_position_y	dol	801D33D8	801D5CD4	0xD4	disabled	-
 hsd_wobj_set_position_z	dol	801D34AC	801D5DA8	0xD4	disabled	-
@@ -109,7 +109,7 @@ hsd_init_class_info	dol	801D5C34	801D8530	0xE8	unverified	-
 get_memory_entry	dol	801D5D1C	801D8618	0x264	unverified	-
 hsd_alloc_mem_piece	dol	801D5F80	801D887C	0x1C8	verified	yes
 hsd_free_mem_piece	dol	801D6148	801D8A44	0x58	verified	yes
-hsd_class_alloc	dol	801D61A0	801D8A9C	0x58	unverified	-
+hsd_class_alloc	dol	801D61A0	801D8A9C	0x58	verified	yes
 hsd_class_init	dol	801D61F8	801D8AF4	0x8	verified	yes
 hsd_class_release	dol	801D6200	801D8AFC	0x4	verified	yes
 hsd_class_destroy	dol	801D6204	801D8B00	0x6C	verified	yes
@@ -200,7 +200,7 @@ lobj_update_func	dol	801BD0F4	801BF9F0	0x24C	disabled	-
 hsd_lobj_anim	dol	801BD340	801BFC3C	0x58	disabled	-
 hsd_lobj_req_anim	dol	801BD398	801BFC94	0x60	disabled	-
 hsd_lobj_get_light_vector	dol	801BD3F8	801BFCF4	0x124	disabled	-
-hsd_lobj_setup	dol	801BD51C	801BFE18	0x164	unverified	-
+hsd_lobj_setup	dol	801BD51C	801BFE18	0x164	verified	yes
 hsd_lobj_setup_specular_init	dol	801BD680	801BFF7C	0x278	unverified	-
 hsd_lobj_setup_init	dol	801BD8F8	801C01F4	0xBBC	disabled	-
 hsd_lobj_set_current_all	dol	801BE4B4	801C0DB0	0x340	unverified	-
@@ -287,7 +287,7 @@ hsd_texp_order	dol	801D7EB0	801DA7AC	0xC4	unverified	-
 texp_assign_reg	dol	801D847C	801DAD78	0x6CC	unverified	-
 texp_to_tev_desc	dol	801D8B48	801DB444	0x400	unverified	-
 hsd_texp_set_reg	dol	801D8F48	801DB844	0x4FC	disabled	-
-hsd_texp_setup_tev	dol	801D9444	801DBD40	0x6C	unverified	-
+hsd_texp_setup_tev	dol	801D9444	801DBD40	0x6C	verified	yes
 hsd_texp_compile	dol	801D94B0	801DBDAC	0x2A8	disabled	-
 hsd_texp_free_tev_desc	dol	801D9758	801DC054	0x40	verified	yes
 # texpdag.c (lot 6, L6-M1c, L6-M1d): one source for CodeWarrior and clang (texpdag_exports.cpp). Enabled: SimplifyThis,
