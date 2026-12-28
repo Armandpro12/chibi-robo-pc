@@ -4,9 +4,9 @@
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
- * texpdag_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's data (its
- * lookup tables, its texts, its empty input) are never defined here: declared extern, they are the game's, in its
- * memory.
+ * texpdag_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's own data
+ * (its lookup tables, its texts, its empty input) are program data, defined for the original compiler only; clang
+ * reads the game's, in its memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. No source of this unit exists in
  * cbr_decomp: written from the disassembly of both versions (identical in US and PAL, the addresses aside). Function
@@ -26,14 +26,6 @@
 #define HSD_TEXP_MAX_NUM 32
 
 #if GC_ORIGINAL_COMPILER
-/* The unit's data (the game's, in its memory): the GX colour argument that reads the colour, then the alpha, of each
- * output register of a stage (registers 0-2, then the previous-stage register), the GX alpha argument that reads its
- * alpha, and the empty input (no node, the constant 0) that replaces an input the simplification removes. */
-extern u32 stage_colour_arg[4];
-extern u32 stage_colour_alpha_arg[4];
-extern u32 stage_alpha_arg[4];
-extern HSD_TEArg zero_input;
-
 /* Functions of other units and libraries this unit calls. */
 void* memset(void* destination, s32 value, u32 size);
 void __assert(const char* file, s32 line, const char* expression);
@@ -150,17 +142,17 @@ static void order_dag(s32 num, PTR(BE(u32)) dep, PTR(BE(u32)) full_dep, PTR(HSD_
 static void CalcDistance(PTR(PTR(HSD_TExp)) tevs, PTR(BE(s32)) dist, PTR(HSD_TExp) tev, s32 num, s32 d)
 {
     s32 i;
-    s32 j;
 
     for (i = 0; i < num; i++) {
         if (tevs[i] == tev) {
             if (dist[i] < d) {
                 dist[i] = d;
-                for (j = 0; j < 4; j++) {
-                    if (tev->tev.c_in[j].type == HSD_TE_TEV)
-                        CalcDistance(tevs, dist, tev->tev.c_in[j].exp, num, d + 1);
-                    if (tev->tev.a_in[j].type == HSD_TE_TEV)
-                        CalcDistance(tevs, dist, tev->tev.a_in[j].exp, num, d + 1);
+                /* The original reuses the counter for the inputs: the search ends with this stage. */
+                for (i = 0; i < 4; i++) {
+                    if (tev->tev.c_in[i].type == HSD_TE_TEV)
+                        CalcDistance(tevs, dist, tev->tev.c_in[i].exp, num, d + 1);
+                    if (tev->tev.a_in[i].type == HSD_TE_TEV)
+                        CalcDistance(tevs, dist, tev->tev.a_in[i].exp, num, d + 1);
                 }
             }
             break;
@@ -307,6 +299,15 @@ static inline void make_full_dependancy_mtx(s32 num, PTR(BE(u32)) dep, PTR(BE(u3
     } while (changed);
 }
 
+#if GC_ORIGINAL_COMPILER
+/* The GX argument that reads each output register of a stage (registers 0-2, then the previous-stage register): its
+ * colour, then its alpha, for a colour input (GX_CC_C0, _C1, _C2, _CPREV, then GX_CC_A0...); its alpha for an alpha
+ * input (GX_CA_A0...). */
+u32 stage_colour_arg[4] = { 2, 4, 6, 0 };
+u32 stage_colour_alpha_arg[4] = { 3, 5, 7, 1 };
+u32 stage_alpha_arg[4] = { 1, 2, 3, 0 };
+#endif
+
 /* Order of the stages of a graph (`result`, last stage first) and the colour registers they write: the order that
  * needs the fewest registers. Marks the registers used in `resource` and gives each input read from another stage
  * the GX argument of that stage's register. */
@@ -353,6 +354,12 @@ void HSD_TExpSchedule(s32 num, PTR(HSD_TExpDag) list, PTR(PTR(HSD_TExp)) result,
         }
     }
 }
+
+#if GC_ORIGINAL_COMPILER
+/* The empty input that replaces an input the simplification removes: no node, the constant 0 (selection 7), its GX
+ * argument not chosen yet (0xFF). */
+HSD_TEArg zero_input = { 0, 7, 0xFF, 0, NULL };
+#endif
 
 /* Simplifies the stages that feed this one, then replaces an input that only passes on a value (a stage that adds
  * nothing to its fourth input, or that computes nothing) by that value. Returns 1 if anything changed. */
