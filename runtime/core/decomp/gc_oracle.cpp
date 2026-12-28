@@ -2077,7 +2077,9 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
             std::snprintf(s_call_diffs.back().what, sizeof(what), "%s", what);
         }
     }
-    // What the callee used of the original's frame outside every object paired above (one difference per call).
+    // What the callee used of the original's frame outside every object it has a way to (one difference per call).
+    if (!k.frame.bytes.empty())
+        s_frame_pairs.reach(k.frame, k.before.gpr[1], s_entry_r1, slot_of, &read_byte);
     if (const oracle::frame_overrun o =
             oracle::find_overrun(k.frame, k.callee_writes, k.before.gpr[1], s_entry_r1, s_frame_pairs);
         o.address) {
