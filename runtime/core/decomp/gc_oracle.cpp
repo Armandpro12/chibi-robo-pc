@@ -367,6 +367,7 @@ bool s_original_no_return = false;                 // the original of the curren
 std::unordered_set<u32> s_file_starts;
 oracle::write_set* s_callee_writes = nullptr;     // journal segment of the running callee
 std::vector<std::size_t> s_call_ends;             // writes of the original journaled when each recorded call ended
+bool s_frame_given = false;                       // a recorded call was given an address in the original's frame
 std::vector<difference> s_call_diffs;             // differences found at the calls of the decompiled version
 u32 s_entry_r1 = 0, s_compare_dead_stack = 0;     // r1 at the entry of the compared run and its dead stack
 // LR the original of the compared run was entered with (the nested run's return address, oracle_bypassed_entry; 0
@@ -696,7 +697,8 @@ void check_history(GcrtCpu* g, function_state& f, u32 from, u32 to) {
 cpu_snapshot take(const CPUState* c);
 
 // Arguments in a guest frame (gc_oracle_compare.h): each argument register of the call that points into the
-// original's own frame [r1, entry r1), and that frame.
+// original's own frame [r1, entry r1), and that frame. The later calls of the run keep the frame too, with or without
+// such an argument: a callee may have kept the address it was given.
 void record_pointees(call_record& rec, u32 r1) {
     const u32 low = oracle::canonical_address(r1), high = oracle::canonical_address(s_entry_r1);
     for (unsigned r = 3; r <= 10; r++) {
@@ -704,7 +706,8 @@ void record_pointees(call_record& rec, u32 r1) {
         if (a >= low && a < high)
             rec.pointees.push_back(oracle::frame_pointee{static_cast<u8>(r), a});
     }
-    if (rec.pointees.empty())
+    s_frame_given |= !rec.pointees.empty();
+    if (!s_frame_given)
         return;
     oracle::frame_snapshot& s = rec.frame;
     s.start = low;
@@ -831,7 +834,7 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
         const u32 msr_fp_before = c->msr & k_msr_fp;
         // Restores pc and lr (= return_to for a call); the callee runs with the game's EE, which it may change.
         c->msr = (c->msr & ~k_msr_ee) | (s_original_ee ? k_msr_ee : 0u);
-        const bool watched = !rec.pointees.empty();
+        const bool watched = !rec.frame.bytes.empty();
         if (watched)
             watch_callee(g, rec.frame);
         gcrt_guest_call_interruptible(g, target);
@@ -1389,6 +1392,7 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     s_original_writes.clear();
     s_calls.clear();
     s_call_ends.clear();
+    s_frame_given = false;
     s_synthetic_call_missing = false;
     s_original_no_return = false;
     s_fpu_switch_in_original = false;
