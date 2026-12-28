@@ -217,63 +217,68 @@ PTR(HSD_MemoryEntry) GetMemoryEntry(s32 idx)
  * size, split the same way. */
 PTR(void) hsdAllocMemPiece(s32 size)
 {
-    s32 size_class;
+    s32 idx = PIECE_SIZE_CLASS(size);
     PTR(HSD_MemoryEntry) entry;
     PTR(HSD_MemoryEntry) larger;
-    s32 rest_class;
-    PTR(HSD_MemoryEntry) rest;
+    PTR(HSD_MemoryEntry) tail_entry;
     PTR(HSD_FreeList) piece;
     PTR(HSD_FreeList) tail;
+    s32 tail_idx;
 
-    size_class = PIECE_SIZE_CLASS(size);
-    entry = GC_CALL(GetMemoryEntry)(size_class);
+    entry = GC_CALL(GetMemoryEntry)(idx);
     if (GC_FALLS_THROUGH(entry == NULL)) {
         return NULL;
     }
-    if (GC_FALLS_THROUGH((piece = entry->free_list) != NULL)) {
+
+    if (GC_FALLS_THROUGH(entry->free_list != NULL)) {
+        piece = entry->free_list;
         entry->free_list = piece->next;
         entry->nb_free -= 1;
         return piece;
     }
 
+    /* Split a free piece of a larger class. */
     for (larger = entry->next; GC_TAKEN(larger != NULL); larger = larger->next) { /* tested at the bottom only */
         if (GC_FALLS_THROUGH(larger->free_list != NULL)) {
-            rest = GC_CALL(GetMemoryEntry)(PIECE_SIZE_CLASS((s32)(larger->size - entry->size)));
-            if (GC_FALLS_THROUGH(rest == NULL)) {
+            tail_entry = GC_CALL(GetMemoryEntry)(PIECE_SIZE_CLASS((s32)(larger->size - entry->size)));
+            if (GC_FALLS_THROUGH(tail_entry == NULL)) {
                 return NULL;
             }
             piece = larger->free_list;
-            larger->free_list = larger->free_list->next;
+            larger->free_list = piece->next;
             larger->nb_free -= 1;
             larger->nb_alloc -= 1;
-            tail = GC_PTR_CAST(HSD_FreeList, GC_PTR_CAST(u8, piece) + entry->size);
-            tail->next = rest->free_list;
-            rest->free_list = tail;
-            rest->nb_alloc += 1;
-            rest->nb_free += 1;
+
+            tail = GC_PTR_CAST(HSD_FreeList, GC_PTR_CAST(BE(u8), piece) + entry->size);
+            tail->next = tail_entry->free_list;
+            tail_entry->free_list = tail;
+            tail_entry->nb_alloc += 1;
+            tail_entry->nb_free += 1;
+
             entry->nb_alloc += 1;
             return piece;
         }
     }
 
-    /* A new block as large as the largest class: the piece, then the rest (absent when the piece takes it all). */
-    rest_class = nb_memory_list - size_class - 2;
-    if (GC_FALLS_THROUGH(rest_class >= 0)) {
-        rest = GC_CALL(GetMemoryEntry)(rest_class);
-        if (GC_FALLS_THROUGH(rest == NULL)) {
+    /* Split a new block of nb_memory_list * 32 bytes; a negative tail class means that nothing is left over. */
+    tail_idx = nb_memory_list - idx - 2;
+    if (GC_FALLS_THROUGH(tail_idx >= 0)) {
+        tail_entry = GC_CALL(GetMemoryEntry)(tail_idx);
+        if (GC_FALLS_THROUGH(tail_entry == NULL)) {
             return NULL;
         }
     }
-    piece = GC_PTR_CAST(HSD_FreeList, HSD_MemAlloc(nb_memory_list * 32, CLASS_MEMORY_ALIGNMENT, CLASS_MEMORY_HEAP));
+    piece = GC_PTR_CAST(HSD_FreeList,
+                        HSD_MemAlloc(nb_memory_list * 32, CLASS_MEMORY_ALIGNMENT, CLASS_MEMORY_HEAP));
     if (GC_FALLS_THROUGH(piece == NULL)) {
         return NULL;
     }
-    if (GC_FALLS_THROUGH(rest_class >= 0)) {
-        tail = GC_PTR_CAST(HSD_FreeList, GC_PTR_CAST(u8, piece) + entry->size);
-        tail->next = rest->free_list;
-        rest->free_list = tail;
-        rest->nb_alloc += 1;
-        rest->nb_free += 1;
+    if (GC_FALLS_THROUGH(tail_idx >= 0)) {
+        tail = GC_PTR_CAST(HSD_FreeList, GC_PTR_CAST(BE(u8), piece) + entry->size);
+        tail->next = tail_entry->free_list;
+        tail_entry->free_list = tail;
+        tail_entry->nb_alloc += 1;
+        tail_entry->nb_free += 1;
     }
     entry->nb_alloc += 1;
     return piece;
@@ -282,13 +287,13 @@ PTR(void) hsdAllocMemPiece(s32 size)
 /* Gives back a piece of `size` bytes (null: nothing) to the free list of its size class. */
 void hsdFreeMemPiece(PTR(void) piece, s32 size)
 {
+    PTR(HSD_FreeList) freed = GC_PTR_CAST(HSD_FreeList, piece);
     PTR(HSD_MemoryEntry) entry;
-    PTR(HSD_FreeList) free_piece = GC_PTR_CAST(HSD_FreeList, piece);
 
-    if (GC_FALLS_THROUGH(piece != NULL)) {
+    if (GC_FALLS_THROUGH(freed != NULL)) {
         entry = GC_CALL(GetMemoryEntry)(PIECE_SIZE_CLASS(size));
-        free_piece->next = entry->free_list;
-        entry->free_list = free_piece;
+        freed->next = entry->free_list;
+        entry->free_list = freed;
         entry->nb_free += 1;
     }
 }
@@ -341,8 +346,9 @@ void _hsdClassAmnesia(PTR(HSD_ClassInfo) info)
 /* hsdClass's info_init: the base class of every HSD class, with the functions above. */
 void _hsdClassInfoInit(void)
 {
-    hsdInitClassInfo(GC_ADDRESS_OF(hsdClass), NULL, GC_TEXT(class_library_name, "sysdolphin_base_library"),
-                     GC_TEXT(class_class_name, "hsd_class"), sizeof(HSD_ClassInfo), sizeof(HSD_Class));
+    hsdInitClassInfo(GC_ADDRESS_OF(hsdClass), NULL,
+                     GC_PTR_CAST(char, GC_ADDRESS_OF(*GC_TEXT(library_name_text, "sysdolphin_base_library"))),
+                     GC_PTR_CAST(char, GC_ADDRESS_OF(*GC_TEXT(class_name_text, "hsd_class"))), sizeof(HSD_ClassInfo), sizeof(HSD_Class));
     hsdClass.alloc = GC_GUEST_FUNCTION(class_alloc_function, _hsdClassAlloc);
     hsdClass.init = GC_GUEST_FUNCTION(class_init_function, _hsdClassInit);
     hsdClass.release = GC_GUEST_FUNCTION(class_release_function, _hsdClassRelease);
@@ -361,7 +367,8 @@ PTR(HSD_Class) hsdNew(PTR(HSD_ClassInfo) info)
     if (GC_FALLS_THROUGH(object == NULL)) {
         return NULL;
     }
-    ClassInfoInit(info);
+
+    ClassInfoInit(info); /* tested again after the allocation, as in the original */
     memset(object, 0, info->head.obj_size);
     object->class_info = info;
     if (GC_FALLS_THROUGH(info->init(object) < 0)) {
