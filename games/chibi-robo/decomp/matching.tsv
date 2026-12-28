@@ -350,7 +350,7 @@ HSD_TExpSimplify2	GGTP01	801DF8B0	70.9%	GC/1.3.2	base
 HSD_SaveContext	GGTP01	801DFAAC	matched	GC/1.3.2	base
 __assert	GGTP01	801DFB44	matched	GC/1.3.2	base
 HSD_Panic	GGTP01	801DFBA0	matched	GC/1.3.2	base
-HSD_ByteCodeEval	GGTE01	801D466C	85.8%	GC/1.3.2	base
+HSD_ByteCodeEval	GGTE01	801D466C	matched	GC/1.3.2	base
 hsdInitClassInfo	GGTE01	801D5C34	matched	GC/1.3.2	base
 GetMemoryEntry	GGTE01	801D5D1C	matched	GC/1.3.2	base
 hsdAllocMemPiece	GGTE01	801D5F80	matched	GC/1.3.2	base
@@ -365,7 +365,7 @@ hsdNew	GGTE01	801D6338	matched	GC/1.3.2	base
 hsdIsDescendantOf	GGTE01	801D6400	matched	GC/1.3.2	base
 hsdSearchClassInfo	GGTE01	801D64A0	matched	GC/1.3.2	base
 HSD_HashSearch	GGTE01	801D64E0	matched	GC/1.3.2	base
-HSD_ByteCodeEval	GGTP01	801D6F68	85.8%	GC/1.3.2	base
+HSD_ByteCodeEval	GGTP01	801D6F68	matched	GC/1.3.2	base
 hsdInitClassInfo	GGTP01	801D8530	matched	GC/1.3.2	base
 GetMemoryEntry	GGTP01	801D8618	matched	GC/1.3.2	base
 hsdAllocMemPiece	GGTP01	801D887C	matched	GC/1.3.2	base
