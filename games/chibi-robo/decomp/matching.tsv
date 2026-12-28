@@ -91,7 +91,7 @@ HSD_DObjSetCurrent	GGTP01	801BA284	matched	GC/1.3.2	base
 HSD_DObjModifyFlags	GGTP01	801BA28C	matched	GC/1.3.2	base
 HSD_DObjRemoveAnimAllByFlags	GGTP01	801BA2AC	matched	GC/1.3.2	base
 HSD_MObjUnset	GGTE01	801BA30C	matched	GC/1.3.2	base
-HSD_MObjSetToonTextureImage	GGTE01	801BA330	22.6%	GC/1.3.2	base
+HSD_MObjSetToonTextureImage	GGTE01	801BA330	matched	GC/1.3.2	base
 HSD_DObjAddAnimAll	GGTP01	801BA344	matched	GC/1.3.2	base
 HSD_MObjSetAmbientColor	GGTE01	801BA3AC	matched	GC/1.3.2	base
 HSD_MObjSetDiffuseColor	GGTE01	801BA3DC	matched	GC/1.3.2	base
@@ -110,7 +110,7 @@ MObjRelease	GGTE01	801BA618	matched	GC/1.3.2	base
 HSD_DObjRemoveAll	GGTP01	801BA688	matched	GC/1.3.2	base
 MObjAmnesia	GGTE01	801BA6B4	matched	GC/1.3.2	base
 HSD_DObjAlloc	GGTP01	801BA6FC	matched	GC/1.3.2	base
-MObjInfoInit	GGTE01	801BA718	15.9%	GC/1.3.2	base
+MObjInfoInit	GGTE01	801BA718	matched	GC/1.3.2	base
 HSD_DObjResolveRefsAll	GGTP01	801BA758	matched	GC/1.3.2	base
 HSD_DObjCountVertices	GGTP01	801BA7C4	matched	GC/1.3.2	base
 HSD_AObjInitAllocData	GGTE01	801BA7C8	matched	GC/1.3.2	base
@@ -173,7 +173,7 @@ HSD_MObjCompileTev	GGTP01	801BC92C	matched	GC/1.3.2	base
 MObjSetupTev	GGTP01	801BCA4C	matched	GC/1.3.2	base
 HSD_MObjSetup	GGTP01	801BCAC4	matched	GC/1.3.2	base
 HSD_MObjUnset	GGTP01	801BCC08	matched	GC/1.3.2	base
-HSD_MObjSetToonTextureImage	GGTP01	801BCC2C	22.6%	GC/1.3.2	base
+HSD_MObjSetToonTextureImage	GGTP01	801BCC2C	matched	GC/1.3.2	base
 HSD_MObjSetAmbientColor	GGTP01	801BCCA8	matched	GC/1.3.2	base
 HSD_MObjSetDiffuseColor	GGTP01	801BCCD8	matched	GC/1.3.2	base
 HSD_MObjSetAlpha	GGTP01	801BCD08	matched	GC/1.3.2	base
@@ -186,7 +186,7 @@ HSD_MObjDeleteShadowTexture	GGTP01	801BCEB0	matched	GC/1.3.2	base
 MObjRelease	GGTP01	801BCF14	matched	GC/1.3.2	base
 MObjAmnesia	GGTP01	801BCFB0	matched	GC/1.3.2	base
 HSD_AObjSetRate	GGTE01	801BD010	matched	GC/1.3.2	base
-MObjInfoInit	GGTP01	801BD014	15.9%	GC/1.3.2	base
+MObjInfoInit	GGTP01	801BD014	matched	GC/1.3.2	base
 HSD_AObjSetRewindFrame	GGTE01	801BD020	matched	GC/1.3.2	base
 HSD_AObjSetEndFrame	GGTE01	801BD030	matched	GC/1.3.2	base
 HSD_LObjSetFlags	GGTE01	801BD040	matched	GC/1.3.2	base
