@@ -195,6 +195,7 @@ hsd_is_descendant_of	32.5095	32.5095
 hsd_texp_free_list	130.3395	130.3364
 hsd_texp_color_in_sub	65.4407	65.4407
 hsd_texp_setup_tev	51.2064	50.8192
+hsd_texp_compile	224.5596	224.5132
 texpdag_assign_reg	352.8848	352.8795
 texpdag_calc_distance	203.2591	203.2591
 hsd_texp_make_dag	837.3035	837.2360
@@ -315,6 +316,8 @@ hsd_texp_make_dag	837.3035	837.2360
 #   hsd_texp_color_in_sub GGTE01: 48..102 cycles per call, mean 65.4407 over 202032 calls
 #   hsd_texp_setup_tev GGTP01: 34..80 cycles per call, mean 51.2064 over 3456898 calls
 #   hsd_texp_setup_tev GGTE01: 34..80 cycles per call, mean 50.8192 over 3281930 calls
+#   hsd_texp_compile GGTP01: 144..354 cycles per call, mean 224.5596 over 12507 calls
+#   hsd_texp_compile GGTE01: 144..354 cycles per call, mean 224.5132 over 12493 calls
 #   texpdag_assign_reg GGTP01: 123..796 cycles per call, mean 352.8848 over 26819 calls
 #   texpdag_assign_reg GGTE01: 123..796 cycles per call, mean 352.8795 over 26820 calls
 #   texpdag_calc_distance GGTP01: 71..402 cycles per call, mean 203.2591 over 25024 calls
