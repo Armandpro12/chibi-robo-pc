@@ -186,20 +186,34 @@ def library_differences(old: Path, new: Path) -> list[str]:
 
 
 LEXEME = re.compile(rb"""(?P<comment>//[^\n]*|/\*.*?\*/)|(?P<text>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(?P<space>\s+)""", re.S)
-DIRECTIVE = re.compile(rb"^[ \t]*#(?:\\\n|[^\n])*", re.M)
-UNSURE = re.compile(rb"""R"|//[^\n]*\\[ \t\f\v\r]*\n|\?\?/|[0-9]'[0-9]""")
+DIRECTIVE = re.compile(rb"^[ \t]*#[^\n]*", re.M)
+SPLICE = re.compile(rb"\\\n")
+# Forms that two compilers, or a compiler and this file, may read differently: a byte order mark, control characters and a
+# carriage return alone, a backslash and spaces at the end of a line, trigraphs and digraphs, raw strings, a header
+# name with a comment mark, and the line number, which a comment on several lines changes.
+UNSURE = re.compile(rb"""\A\xef\xbb\xbf|[\x00-\x08\x0b-\x1f\x7f]|\\[ \t]+\n|\?\?[=/'()!<>-]|%:|R"|include[^\n]*<[^>\n]*/[/*]"""
+                    rb"""|__LINE__""")
 
 
 def code_only(content: bytes) -> bytes:
     """`content` with each comment and each run of spacing as one space; literals are kept, and the preprocessor
-    directives, which end with their line, are listed again after the code. A file with a form this does not read for
-    certain (raw string, `//` comment continued on the next line, trigraph, digit separator) is returned as it is."""
-    if UNSURE.search(content):
-        return content.replace(b"\r\n", b"\n")
+    directives, which end with their line, are listed again after the code. Lines continued by a backslash are joined
+    first, as a compiler does: that is what decides where a comment starts and ends. A file with a form this does not
+    read for certain is returned as it is, marked, so that it equals only itself: UNSURE, a quote without its pair or
+    right after a word (digit separator), a comment mark between quotes of a character, a backslash out of a literal."""
     content = content.replace(b"\r\n", b"\n")
-    bare = LEXEME.sub(lambda m: b" " if m.lastgroup == "comment" else m.group(), content)
+    as_it_is = b"\0as it is\n" + content
+    joined = SPLICE.sub(b"", content)
+    if UNSURE.search(content) or UNSURE.search(joined) or SPLICE.search(joined):
+        return as_it_is
+    if re.search(rb"""['"\\]|/\*""", LEXEME.sub(b" ", joined)):
+        return as_it_is
+    for m in LEXEME.finditer(joined):
+        if m.group()[:1] == b"'" and (re.search(rb"/[/*]", m.group()) or re.match(rb"\w", joined[m.start() - 1:m.start()])):
+            return as_it_is
+    bare = LEXEME.sub(lambda m: b" " if m.lastgroup == "comment" else m.group(), joined)
     directives = [b" ".join(x.split()) for x in DIRECTIVE.findall(bare)]
-    out = LEXEME.sub(lambda m: m.group() if m.lastgroup == "text" else b" ", content)
+    out = LEXEME.sub(lambda m: m.group() if m.lastgroup == "text" else b" ", joined)
     # A comment beside spacing gives several spaces, but a literal may hold some: only those outside are joined.
     code = LEXEME.sub(lambda m: m.group() if m.lastgroup == "text" else b" ", out).strip()
     return b"\n".join([code, *directives])
@@ -329,6 +343,8 @@ def twin(game_cfg: dict, commit: str, build_dir: Path, like: Path, out: Path) ->
     registry, info = build_dir / "decomp" / "decomp_registry.cpp", build_dir / "gcrt_build_info.c"
     exe = build_dir / "bin" / like.name
     missing = [p.name for p in (registry, info, exe, like) if not p.is_file()]
+    if like.resolve() == exe:
+        raise Refused([f"--like is the executable of {build_dir.name} itself: give the one that ran"])
     if missing:
         raise Refused([f"{', '.join(missing)} missing: build with tools/build.py --oracle --build-dir-key first"])
     name = embedded_commit(like.read_bytes())
@@ -373,10 +389,10 @@ def twin(game_cfg: dict, commit: str, build_dir: Path, like: Path, out: Path) ->
         (out / RECORD).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")  # first: it marks the folder
         shutil.copytree(build_dir / "bin", out, ignore=shutil.ignore_patterns("*.pdb"), dirs_exist_ok=True)
     finally:
-        if texts:
-            exe.unlink(missing_ok=True)
         for path, content in texts.items():
             path.write_bytes(content)
+        if texts:
+            exe.unlink(missing_ok=True)
     return record
 
 
