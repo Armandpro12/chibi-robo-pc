@@ -2469,8 +2469,14 @@ def gate_cases_of(name: str, words: list[int], start: int, results: dict, no_ret
             g.status = f"unsafe: {why}"
             continue
         g.paths = safe.paths
-        if not model.run(safe.assign, target).reached:
+        final = model.run(safe.assign, target)
+        if not final.reached:
             g.status = "unsafe: the pointers the walk made change the path"
+            continue
+        if final.end not in ("return", "no_return"):
+            # The walk gives up a path after SAFETY_VISITS passes: it does not prove that the loop ends (a count of
+            # 2^31 - 1 turns kept the executable busy and its journal growing until the memory ran out).
+            g.status = f"unsafe: the run of the case does not end ({final.end})"
             continue
         lines = gate_case(name, g.label(), safe)
         if lines is None:
