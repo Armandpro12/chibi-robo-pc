@@ -235,6 +235,34 @@ public:
             }
         return nullptr;
     }
+    // Marks as used by the call being compared every pair its callee can reach from the arguments, by pointers held in
+    // the paired objects (`s`: the frame at the call); a word the callee wrote before reading it leads nowhere.
+    void reach(const frame_snapshot& s) const noexcept {
+        for (bool more = true; more;) {
+            more = false;
+            for (const pointee_pair& from : pairs_)
+                for (u32 a = (from.original + 3u) & ~3u;
+                     from.used == call && a + 4u <= from.original + from.size; a += 4) {
+                    if (!s.written(a, 4) || s.overwritten(a, 4))
+                        continue;
+                    u32 word = 0;
+                    for (u32 k = 0; k < 4; k++)
+                        word = (word << 8) | s.byte(a + k);
+                    for (const pointee_pair& to : pairs_)
+                        if (to.used != call && word - to.original < to.size) {
+                            to.used = call;
+                            more = true;
+                        }
+                }
+        }
+    }
+    // The byte is in an object the call being compared uses. An older pair says nothing: the original may have had that
+    // object in the same place as the end of the array it passes now.
+    bool reached(u32 address) const noexcept {
+        return std::any_of(pairs_.begin(), pairs_.end(), [&](const pointee_pair& p) {
+            return p.used == call && address - p.original < p.size;
+        });
+    }
     // A pointer into a paired object of the original's frame: the same place in the decompiled version's slot. False
     // if `value` points into none, or is not a cached-memory address (0x8xxxxxxx, as a stack pointer; a float such as
     // 3.6f = 0x4066F889 would otherwise canonicalize into the frame, as seen on a real case).
@@ -318,12 +346,15 @@ inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee
     }
     return first;
 }
-// The first byte of the original's frame that its callee used outside every object the decompiled version stands for: a
-// local smaller than the original's, or none at all. `address` 0: none. Used: written (the store would be dropped by
-// the replay and the decompiled version would never miss it), or read before it was written while it held something the
-// original had put there. Left out: the two words at the call's r1 (back chain, and the word where the callee saves its
-// return address), and any byte the callee left alone (a local too small then changes nothing in this run). The
-// arguments a function gets on the stack would be there too; gc_abi.h refuses such calls when they are compiled.
+// The first byte of the original's frame that its callee used outside every object the decompiled version gives it at
+// this call (frame_pairs::reached): a local smaller than the original's, or none at all. `address` 0: none. Used:
+// written (the store would be dropped by the replay and the decompiled version would never miss it), or read before it
+// was written while it held something the original had put there. Left out: the two words at the call's r1 (back chain,
+// and the word where the callee saves its return address), and any byte the callee left alone (a local too small then
+// changes nothing in this run). The arguments a function gets on the stack would be there too; gc_abi.h refuses such
+// calls when they are compiled. Not seen: an array the decompiled version splits into locals that are all given to the
+// callee, and what a native replacement reads, or writes without the journal. Reported though right: a local the callee
+// reaches by a pointer kept outside the frame by an earlier callee.
 struct frame_overrun {
     u32 address = 0;
     u8 value = 0; // what the callee wrote or read there
@@ -332,13 +363,15 @@ inline frame_overrun find_overrun(const frame_snapshot& s, const std::vector<byt
                                   u32 entry_r1, const frame_pairs& pairs) {
     const u32 low = canonical_address(call_r1) + 8u, high = canonical_address(entry_r1);
     frame_overrun out;
+    if (!s.bytes.empty())
+        pairs.reach(s);
     for (const byte_write& b : callee_writes)
-        if (b.address >= low && b.address < high && !pairs.containing(b.address, 1)) {
+        if (b.address >= low && b.address < high && !pairs.reached(b.address)) {
             out = frame_overrun{b.address, b.after};
             break;
         }
     for (u32 a = low; a < high && (!out.address || a < out.address); a++)
-        if (s.access(a) == access_read && s.written(a, 1) && !pairs.containing(a, 1))
+        if (s.access(a) == access_read && s.written(a, 1) && !pairs.reached(a))
             return frame_overrun{a, s.byte(a)};
     return out;
 }
