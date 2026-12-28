@@ -5,7 +5,3 @@
 # code), hand-asm (written in assembly). Only causes shown by a side-by-side disassembly in both versions.
 # Columns: symbol, version, reason, detail. Never an input of the oracle's proofs.
 symbol	version	reason	detail
-TExp2TevDesc	GGTE01	extern-data	the unit's static tables are addressed from the base of its .data; they are extern data
-TExp2TevDesc	GGTP01	extern-data	the unit's static tables are addressed from the base of its .data; they are extern data
-HSD_TExpSetReg	GGTE01	extern-data	the unit's static tables are addressed from the base of its .data; they are extern data
-HSD_TExpSetReg	GGTP01	extern-data	the unit's static tables are addressed from the base of its .data; they are extern data
