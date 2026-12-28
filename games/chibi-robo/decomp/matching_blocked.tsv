@@ -5,8 +5,6 @@
 # code), hand-asm (written in assembly). Only causes shown by a side-by-side disassembly in both versions.
 # Columns: symbol, version, reason, detail. Never an input of the oracle's proofs.
 symbol	version	reason	detail
-DObjInfoInit	GGTE01	extern-data	the class names are reached as hsdDObj + offset, from the base of the unit's .data; hsdDObj is extern data
-DObjInfoInit	GGTP01	extern-data	the class names are reached as hsdDObj + offset, from the base of the unit's .data; hsdDObj is extern data
 MObjInfoInit	GGTE01	extern-data	the class names are reached as hsdMObj + 0x148 and + 0x160, from the base of the unit's .data; hsdMObj is extern data
 MObjInfoInit	GGTP01	extern-data	the class names are reached as hsdMObj + 0x148 and + 0x160, from the base of the unit's .data; hsdMObj is extern data
 HSD_MObjSetToonTextureImage	GGTE01	extern-data	tobj_toon_desc is reached as hsdMObj + 0xC0, from the base of the unit's .data; it is extern data

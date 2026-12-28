@@ -70,12 +70,15 @@ functions = { HSD_DObjSetCurrent = [0x801B7988, 0x801BA284], HSD_DObjModifyFlags
 # and doldecomp/melee (names only), and the register save and restore helpers of the Metrowerks runtime (neighbours of
 # _savegpr_24/_restgpr_24 at 4-byte steps; PAL = US + 0x28B0). Already in the version maps (not listed): OSReport,
 # HSD_Panic, __assert, hsdInitClassInfo.
-externals = { hsdDObj = [0x80259200, 0x8025FD20], hsdClass = [0x8025AB00, 0x80261620], default_class = [0x8065B970, 0x80662810], current_dobj = [0x8065B974, 0x80662814], HSD_PObjCountVertices = [0x801AE0FC, 0x801B09F8], HSD_PObjResolveRefsAll = [0x801AE388, 0x801B0C84], HSD_PObjRemoveAll = [0x801AE554, 0x801B0E50], HSD_PObjLoadDesc = [0x801AE5C8, 0x801B0EC4], HSD_PObjAnimAll = [0x801AE950, 0x801B124C], HSD_PObjReqAnimAllByFlags = [0x801AE9F8, 0x801B12F4], HSD_PObjAddAnimAll = [0x801AEA6C, 0x801B1368], HSD_PObjRemoveAnimAllByFlags = [0x801AEAFC, 0x801B13F8], HSD_MObjSetCurrent = [0x801B8E54, 0x801BB750], HSD_MObjRemoveAnimByFlags = [0x801B8EA4, 0x801BB7A0], HSD_MObjAddAnim = [0x801B8F04, 0x801BB800], HSD_MObjReqAnimByFlags = [0x801B8F6C, 0x801BB868], HSD_MObjAnim = [0x801B946C, 0x801BBD68], HSD_MObjLoadDesc = [0x801B95C4, 0x801BBEC0], HSD_MObjRemove = [0x801BA444, 0x801BCD40], HSD_AObjInterpretAnim = [0x801BA8D8, 0x801BD1D4], HSD_AObjRemove = [0x801BABB8, 0x801BD4B4], hsdNew = [0x801D6338, 0x801D8C34], hsdSearchClassInfo = [0x801D64A0, 0x801D8D9C], _savegpr_26 = [0x801515EC, 0x80153E9C], _savegpr_27 = [0x801515F0, 0x80153EA0], _restgpr_26 = [0x80151638, 0x80153EE8], _restgpr_27 = [0x8015163C, 0x80153EEC] }
-# Where the original placed the data our object defines itself -> [GGTE01, GGTP01]: the OSReport format of DObjLoad
-# right after hsdDObj (.data; the strings of functions the linker removed follow it, then the two class names), the
+externals = { hsdClass = [0x8025AB00, 0x80261620], default_class = [0x8065B970, 0x80662810], current_dobj = [0x8065B974, 0x80662814], HSD_PObjCountVertices = [0x801AE0FC, 0x801B09F8], HSD_PObjResolveRefsAll = [0x801AE388, 0x801B0C84], HSD_PObjRemoveAll = [0x801AE554, 0x801B0E50], HSD_PObjLoadDesc = [0x801AE5C8, 0x801B0EC4], HSD_PObjAnimAll = [0x801AE950, 0x801B124C], HSD_PObjReqAnimAllByFlags = [0x801AE9F8, 0x801B12F4], HSD_PObjAddAnimAll = [0x801AEA6C, 0x801B1368], HSD_PObjRemoveAnimAllByFlags = [0x801AEAFC, 0x801B13F8], HSD_MObjSetCurrent = [0x801B8E54, 0x801BB750], HSD_MObjRemoveAnimByFlags = [0x801B8EA4, 0x801BB7A0], HSD_MObjAddAnim = [0x801B8F04, 0x801BB800], HSD_MObjReqAnimByFlags = [0x801B8F6C, 0x801BB868], HSD_MObjAnim = [0x801B946C, 0x801BBD68], HSD_MObjLoadDesc = [0x801B95C4, 0x801BBEC0], HSD_MObjRemove = [0x801BA444, 0x801BCD40], HSD_AObjInterpretAnim = [0x801BA8D8, 0x801BD1D4], HSD_AObjRemove = [0x801BABB8, 0x801BD4B4], hsdNew = [0x801D6338, 0x801D8C34], hsdSearchClassInfo = [0x801D64A0, 0x801D8D9C], _savegpr_26 = [0x801515EC, 0x80153E9C], _savegpr_27 = [0x801515F0, 0x80153EA0], _restgpr_26 = [0x80151638, 0x80153EE8], _restgpr_27 = [0x8015163C, 0x80153EEC] }
+# Where the original placed the data our object defines itself -> [GGTE01, GGTP01]: hsdDObj, the OSReport format
+# of DObjLoad, the strings of the functions the linker removed, then the two class names (.data), the
 # three short strings "dobj.c", "" and "dobj" (.sdata, up to tev.c's 0x8065AE28 / 0x80661CC0). No .sdata2, no jump
 # table (the blending switch is a compare tree).
-sections = { ".data" = [0x80259248, 0x8025FD68], ".sdata" = [0x8065AE10, 0x80661CA8] }
+sections = { ".data" = [0x80259200, 0x8025FD20], ".sdata" = [0x8065AE10, 0x80661CA8] }
+# Functions the original linker removed, rebuilt for their strings (decisions.md, 2026-12-16; checked by
+# tools/mwcc_match.py stripped).
+stripped = ["HSD_DObjSetDefaultClass", "HSD_DObjCheckPObjInList", "HSD_DObjCheckMObj"]
 
 [[unit]]
 name = "sysdolphin/baselib/tev.c"
