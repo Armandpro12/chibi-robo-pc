@@ -283,7 +283,7 @@ s32 MObjLoad(PTR(HSD_MObj) mobj, PTR(HSD_MObjDesc) desc)
     mobj->mat = GC_CALL(HSD_MaterialAlloc)();
     memcpy(mobj->mat, desc->mat, sizeof(HSD_Material));
     mobj->rendermode |= RENDER_TOON;
-    if (desc->pedesc != NULL) {
+    if (GC_FALLS_THROUGH(desc->pedesc != NULL)) {
         mobj->pe = GC_PTR_CAST(HSD_PEDesc, hsdAllocMemPiece(sizeof(HSD_PEDesc)));
         memcpy(mobj->pe, desc->pedesc, sizeof(HSD_PEDesc));
     }
@@ -341,207 +341,220 @@ PTR(HSD_MObj) HSD_MObjLoadDesc(PTR(HSD_MObjDesc) desc)
  * - a last stage that brings the colour and the alpha together when they are not already the same TEV stage. */
 PTR(HSD_TExp) MObjMakeTExp(PTR(HSD_MObj) mobj, PTR(HSD_TObj) tobj_top, PTR(PTR(HSD_TExp)) list)
 {
-    PTR(HSD_TExp) diffuse;
+    PTR(HSD_TExp) colour;
     PTR(HSD_TExp) specular;
-    PTR(HSD_TExp) extension;
+    PTR(HSD_TExp) extended;
     PTR(HSD_TExp) alpha;
-    PTR(HSD_TExp) exp;
-    PTR(HSD_TExp) constant;
+    PTR(HSD_TExp) stage;
     PTR(HSD_TObj) tobj;
     PTR(HSD_TObj) toon = NULL;
-    u32 done = 0;
-    u32 diffuse_mode;
-    u32 alpha_mode;
+    PTR(HSD_TExp) constant;
+    u32 done = 0; /* the lightmaps already added */
+    u32 diffuse_source;
+    u32 alpha_source;
 
-    if (list == NULL)
+    if (GC_FALLS_THROUGH(list == NULL))
         MOBJ_ASSERT_FAILED(395, GC_TEXT(mobj_assert_list, "list"));
     *list = NULL;
 
-    for (tobj = tobj_top; tobj != NULL; tobj = tobj->next) {
-        if ((tobj->flags & TOBJ_COORD_MASK) == TEX_COORD_TOON)
+    for (tobj = tobj_top; GC_TAKEN(tobj != NULL); tobj = tobj->next) { /* tested at the bottom only */
+        if (GC_FALLS_THROUGH((tobj->flags & TOBJ_COORD_MASK) == TEX_COORD_TOON))
             toon = tobj;
     }
 
-    diffuse_mode = mobj->rendermode & RENDER_DIFFUSE_BITS;
-    if (diffuse_mode == 0)
-        diffuse_mode = RENDER_DIFFUSE_MAT;
-    alpha_mode = mobj->rendermode & RENDER_ALPHA_BITS;
-    if (alpha_mode == 0)
-        alpha_mode = diffuse_mode << RENDER_ALPHA_SHIFT;
+    diffuse_source = mobj->rendermode & RENDER_DIFFUSE_BITS;
+    if (GC_FALLS_THROUGH(diffuse_source == 0))
+        diffuse_source = RENDER_DIFFUSE_MAT;
+    alpha_source = mobj->rendermode & RENDER_ALPHA_BITS;
+    if (GC_FALLS_THROUGH(alpha_source == 0))
+        alpha_source = diffuse_source << RENDER_ALPHA_SHIFT;
 
-    /* The colour and alpha inputs. */
-    exp = HSD_TExpTev(list);
-    if (mobj->rendermode & RENDER_DIFFUSE) {
-        /* Lit later: the input is the material colour, or white for the vertex colour. */
-        switch (diffuse_mode) {
+    /* First stage: the colour and alpha inputs. The branches of each switch are marked just before it. */
+    stage = HSD_TExpTev(list);
+    if (GC_FALLS_THROUGH(mobj->rendermode & RENDER_DIFFUSE)) {
+        /* Lit: the vertex colours come with the lighting, below; until then they count as one. */
+        GC_TAKEN(diffuse_source == RENDER_DIFFUSE_VTX);
+        switch (diffuse_source) {
         case RENDER_DIFFUSE_VTX:
-            HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpColorIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_1,
-                            HSD_TEXP_ZERO);
+            HSD_TExpColorOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpColorIn(stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_1, HSD_TEXP_ZERO);
             break;
         default:
             constant = HSD_TExpCnst(GC_ADDRESS_OF(mobj->mat->diffuse), HSD_TE_RGB, HSD_TE_U8, list);
-            HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpColorIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+            HSD_TExpColorOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpColorIn(stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
                             HSD_TE_RGB, constant);
             break;
         }
-        switch (alpha_mode) {
+
+        GC_TAKEN(alpha_source == RENDER_ALPHA_VTX);
+        switch (alpha_source) {
         case RENDER_ALPHA_VTX:
             constant = HSD_TExpCnst(GC_ADDRESS_OF(alpha_one), HSD_TE_X, HSD_TE_U8, list);
-            HSD_TExpAlphaOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpAlphaIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_X,
-                            constant);
+            HSD_TExpAlphaOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpAlphaIn(stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_X, constant);
             break;
         default:
             constant = HSD_TExpCnst(GC_ADDRESS_OF(mobj->mat->alpha), HSD_TE_X, HSD_TE_F32, list);
-            HSD_TExpAlphaOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpAlphaIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_X,
-                            constant);
+            HSD_TExpAlphaOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpAlphaIn(stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_X, constant);
             break;
         }
     } else {
-        /* Unlit: the material colour, the vertex colour (or the toon texture), or both added. */
-        switch (diffuse_mode) {
+        GC_TAKEN(diffuse_source == RENDER_DIFFUSE_VTX) || GC_TAKEN(diffuse_source > RENDER_DIFFUSE_VTX) ||
+            GC_TAKEN(diffuse_source >= RENDER_DIFFUSE_MAT);
+        switch (diffuse_source) {
         case RENDER_DIFFUSE_MAT:
             constant = HSD_TExpCnst(GC_ADDRESS_OF(mobj->mat->diffuse), HSD_TE_RGB, HSD_TE_U8, list);
-            HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpColorIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+            HSD_TExpColorOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpColorIn(stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
                             HSD_TE_RGB, constant);
             break;
         case RENDER_DIFFUSE_VTX:
-            HSD_TExpOrder(exp, toon, GX_COLOR0A0);
-            HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpColorIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
-                            HSD_TE_RGB, toon != NULL ? HSD_TEXP_TEX : HSD_TEXP_RAS);
+            HSD_TExpOrder(stage, toon, GX_COLOR0A0);
+            HSD_TExpColorOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpColorIn(stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_RGB, GC_FALLS_THROUGH(toon != NULL) ? HSD_TEXP_TEX : HSD_TEXP_RAS);
             break;
-        default:
+        default: /* both: the vertex colour (or the toon texture) plus the material's */
             constant = HSD_TExpCnst(GC_ADDRESS_OF(mobj->mat->diffuse), HSD_TE_RGB, HSD_TE_U8, list);
-            HSD_TExpOrder(exp, toon, GX_COLOR0A0);
-            HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpColorIn(exp, HSD_TE_RGB, toon != NULL ? HSD_TEXP_TEX : HSD_TEXP_RAS, HSD_TE_0, HSD_TEXP_ZERO,
-                            HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB, constant);
+            HSD_TExpOrder(stage, toon, GX_COLOR0A0);
+            HSD_TExpColorOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpColorIn(stage, HSD_TE_RGB, GC_FALLS_THROUGH(toon != NULL) ? HSD_TEXP_TEX : HSD_TEXP_RAS,
+                            HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB, constant);
             break;
         }
-        switch (alpha_mode) {
+
+        GC_TAKEN(alpha_source == RENDER_ALPHA_VTX) || GC_TAKEN(alpha_source > RENDER_ALPHA_VTX) ||
+            GC_TAKEN(alpha_source == RENDER_ALPHA_MAT);
+        switch (alpha_source) {
         case RENDER_ALPHA_MAT:
             constant = HSD_TExpCnst(GC_ADDRESS_OF(mobj->mat->alpha), HSD_TE_X, HSD_TE_F32, list);
-            HSD_TExpAlphaOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpAlphaIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_X,
-                            constant);
+            HSD_TExpAlphaOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpAlphaIn(stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_X, constant);
             break;
         case RENDER_ALPHA_VTX:
-            HSD_TExpOrder(exp, toon, GX_COLOR0A0);
-            HSD_TExpAlphaOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpAlphaIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A,
-                            HSD_TEXP_RAS);
+            HSD_TExpOrder(stage, toon, GX_COLOR0A0);
+            HSD_TExpAlphaOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpAlphaIn(stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_A, HSD_TEXP_RAS);
             break;
-        default:
-            /* Both: the material alpha times the vertex alpha. */
+        default: /* both: the vertex alpha times the material's */
             constant = HSD_TExpCnst(GC_ADDRESS_OF(mobj->mat->alpha), HSD_TE_X, HSD_TE_F32, list);
-            HSD_TExpOrder(exp, toon, GX_COLOR0A0);
-            HSD_TExpAlphaOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpAlphaIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A, HSD_TEXP_RAS, HSD_TE_X, constant, HSD_TE_0,
-                            HSD_TEXP_ZERO);
+            HSD_TExpOrder(stage, toon, GX_COLOR0A0);
+            HSD_TExpAlphaOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpAlphaIn(stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A, HSD_TEXP_RAS, HSD_TE_X, constant,
+                            HSD_TE_0, HSD_TEXP_ZERO);
             break;
         }
     }
-    diffuse = exp;
-    alpha = exp;
+    colour = stage;
+    alpha = stage;
 
-    /* The diffuse and ambient lightmaps. */
-    for (tobj = tobj_top; tobj != NULL; tobj = tobj->next) {
-        if ((tobj->flags & (TEX_LIGHTMAP_DIFFUSE | TEX_LIGHTMAP_AMBIENT)) && tobj->id != TOBJ_TEXMAP_NULL)
-            tobj_make_texp(tobj, TEX_LIGHTMAP_DIFFUSE | TEX_LIGHTMAP_AMBIENT, done, &diffuse, &alpha, list);
+    for (tobj = tobj_top; GC_TAKEN(tobj != NULL); tobj = tobj->next) { /* tested at the bottom only */
+        if (GC_FALLS_THROUGH(tobj->flags & (TEX_LIGHTMAP_DIFFUSE | TEX_LIGHTMAP_AMBIENT)) &&
+            GC_FALLS_THROUGH(tobj->id != TOBJ_TEXMAP_NULL))
+            tobj_make_texp(tobj, TEX_LIGHTMAP_DIFFUSE | TEX_LIGHTMAP_AMBIENT, 0, &colour, &alpha, list);
     }
     done |= TEX_LIGHTMAP_DIFFUSE | TEX_LIGHTMAP_AMBIENT;
 
-    /* Lighting: the colour (and the vertex alpha) times the lit colour of channel 0, or the toon texture. */
-    if (mobj->rendermode & RENDER_DIFFUSE) {
-        if (alpha_mode & RENDER_ALPHA_VTX) {
-            exp = HSD_TExpTev(list);
-            HSD_TExpOrder(exp, NULL, GX_COLOR1A1);
-            HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpColorIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
-                            HSD_TE_RGB, diffuse);
-            HSD_TExpAlphaOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpAlphaIn(exp, HSD_TE_A, alpha, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A, HSD_TEXP_RAS, HSD_TE_0,
+    if (GC_FALLS_THROUGH(mobj->rendermode & RENDER_DIFFUSE)) {
+        PTR(HSD_TExp) lit;
+
+        if (GC_FALLS_THROUGH(alpha_source & RENDER_ALPHA_VTX)) {
+            /* alpha * (1 - the second channel's alpha) */
+            lit = HSD_TExpTev(list);
+            HSD_TExpOrder(lit, NULL, GX_COLOR1A1);
+            HSD_TExpColorOp(lit, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpColorIn(lit, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_RGB, colour);
+            HSD_TExpAlphaOp(lit, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpAlphaIn(lit, HSD_TE_A, alpha, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A, HSD_TEXP_RAS, HSD_TE_0,
                             HSD_TEXP_ZERO);
-            diffuse = exp;
-            alpha = exp;
+            colour = lit;
+            alpha = lit;
         }
-        exp = HSD_TExpTev(list);
-        if (toon != NULL) {
-            HSD_TExpOrder(exp, toon, GX_COLOR0A0);
-            HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpColorIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB, diffuse, HSD_TE_RGB, HSD_TEXP_TEX, HSD_TE_0,
+
+        /* The colour times the first channel's, or times the toon texture. */
+        lit = HSD_TExpTev(list);
+        if (GC_FALLS_THROUGH(toon != NULL)) {
+            HSD_TExpOrder(lit, toon, GX_COLOR0A0);
+            HSD_TExpColorOp(lit, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpColorIn(lit, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB, colour, HSD_TE_RGB, HSD_TEXP_TEX, HSD_TE_0,
                             HSD_TEXP_ZERO);
         } else {
-            HSD_TExpOrder(exp, NULL, GX_COLOR0A0);
-            HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpColorIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB, diffuse, HSD_TE_RGB, HSD_TEXP_RAS, HSD_TE_0,
+            HSD_TExpOrder(lit, NULL, GX_COLOR0A0);
+            HSD_TExpColorOp(lit, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpColorIn(lit, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB, colour, HSD_TE_RGB, HSD_TEXP_RAS, HSD_TE_0,
                             HSD_TEXP_ZERO);
         }
-        diffuse = exp;
-        if (alpha_mode & RENDER_ALPHA_VTX) {
-            HSD_TExpAlphaOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpAlphaIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A, alpha, HSD_TE_A, HSD_TEXP_RAS, HSD_TE_0,
+        colour = lit;
+
+        if (GC_FALLS_THROUGH(alpha_source & RENDER_ALPHA_VTX)) { /* alpha * the channel's */
+            HSD_TExpAlphaOp(lit, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpAlphaIn(lit, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A, alpha, HSD_TE_A, HSD_TEXP_RAS, HSD_TE_0,
                             HSD_TEXP_ZERO);
-        } else {
-            HSD_TExpAlphaOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-            HSD_TExpAlphaIn(exp, HSD_TE_A, alpha, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A, HSD_TEXP_RAS, HSD_TE_0,
+        } else { /* alpha * (1 - the channel's) */
+            HSD_TExpAlphaOp(lit, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+            HSD_TExpAlphaIn(lit, HSD_TE_A, alpha, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A, HSD_TEXP_RAS, HSD_TE_0,
                             HSD_TEXP_ZERO);
         }
-        alpha = exp;
+        alpha = lit;
     }
 
-    /* The specular colour, its lightmaps, lit by channel 1, added to the colour. */
-    if (mobj->rendermode & RENDER_SPECULAR) {
-        constant = HSD_TExpCnst(GC_ADDRESS_OF(mobj->mat->specular), HSD_TE_RGB, HSD_TE_U8, list);
-        exp = HSD_TExpTev(list);
-        HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-        HSD_TExpColorIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB,
-                        constant);
-        specular = exp;
+    if (GC_FALLS_THROUGH(mobj->rendermode & RENDER_SPECULAR)) {
+        PTR(HSD_TExp) specular_colour = HSD_TExpCnst(GC_ADDRESS_OF(mobj->mat->specular), HSD_TE_RGB, HSD_TE_U8, list);
+        PTR(HSD_TExp) specular_stage = HSD_TExpTev(list);
 
-        for (tobj = tobj_top; tobj != NULL; tobj = tobj->next) {
-            if ((tobj->flags & TEX_LIGHTMAP_SPECULAR) && tobj->id != TOBJ_TEXMAP_NULL)
+        HSD_TExpColorOp(specular_stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+        HSD_TExpColorIn(specular_stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                        HSD_TE_RGB, specular_colour);
+        specular = specular_stage;
+        for (tobj = tobj_top; GC_TAKEN(tobj != NULL); tobj = tobj->next) { /* tested at the bottom only */
+            if (GC_FALLS_THROUGH(tobj->flags & TEX_LIGHTMAP_SPECULAR) &&
+                GC_FALLS_THROUGH(tobj->id != TOBJ_TEXMAP_NULL))
                 tobj_make_texp(tobj, TEX_LIGHTMAP_SPECULAR, done, &specular, &alpha, list);
         }
         done |= TEX_LIGHTMAP_SPECULAR;
 
-        exp = HSD_TExpTev(list);
-        HSD_TExpOrder(exp, NULL, GX_COLOR1A1);
-        HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-        HSD_TExpColorIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB, specular, HSD_TE_RGB, HSD_TEXP_RAS, HSD_TE_0,
-                        HSD_TEXP_ZERO);
-        specular = exp;
+        /* Times the second channel's colour, then added to the diffuse colour. */
+        specular_stage = HSD_TExpTev(list);
+        HSD_TExpOrder(specular_stage, NULL, GX_COLOR1A1);
+        HSD_TExpColorOp(specular_stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+        HSD_TExpColorIn(specular_stage, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB, specular, HSD_TE_RGB, HSD_TEXP_RAS,
+                        HSD_TE_0, HSD_TEXP_ZERO);
+        specular = specular_stage;
 
-        exp = HSD_TExpTev(list);
-        HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-        HSD_TExpColorIn(exp, HSD_TE_RGB, specular, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB,
-                        diffuse);
-        diffuse = exp;
+        specular_stage = HSD_TExpTev(list);
+        HSD_TExpColorOp(specular_stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+        HSD_TExpColorIn(specular_stage, HSD_TE_RGB, specular, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                        HSD_TE_RGB, colour);
+        colour = specular_stage;
     }
 
-    /* The extension lightmaps. */
-    extension = diffuse;
-    for (tobj = tobj_top; tobj != NULL; tobj = tobj->next) {
-        if ((tobj->flags & TEX_LIGHTMAP_EXT) && tobj->id != TOBJ_TEXMAP_NULL)
-            tobj_make_texp(tobj, TEX_LIGHTMAP_EXT, done, &extension, &alpha, list);
+    extended = colour;
+    for (tobj = tobj_top; GC_TAKEN(tobj != NULL); tobj = tobj->next) { /* tested at the bottom only */
+        if (GC_FALLS_THROUGH(tobj->flags & TEX_LIGHTMAP_EXT) && GC_FALLS_THROUGH(tobj->id != TOBJ_TEXMAP_NULL))
+            tobj_make_texp(tobj, TEX_LIGHTMAP_EXT, done, &extended, &alpha, list);
     }
 
-    if (extension != alpha || HSD_TExpGetType(extension) != HSD_TE_TEV || HSD_TExpGetType(alpha) != HSD_TE_TEV) {
-        exp = HSD_TExpTev(list);
-        HSD_TExpColorOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-        HSD_TExpColorIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB,
-                        extension);
-        HSD_TExpAlphaOp(exp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
-        HSD_TExpAlphaIn(exp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A,
+    if (GC_TAKEN(extended != alpha) || GC_TAKEN(HSD_TExpGetType(extended) != HSD_TE_TEV) ||
+        GC_FALLS_THROUGH(HSD_TExpGetType(alpha) != HSD_TE_TEV)) {
+        PTR(HSD_TExp) last = HSD_TExpTev(list);
+
+        HSD_TExpColorOp(last, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+        HSD_TExpColorIn(last, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB,
+                        extended);
+        HSD_TExpAlphaOp(last, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_ENABLE);
+        HSD_TExpAlphaIn(last, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A,
                         alpha);
-        return exp;
+        return last;
     }
-    return extension;
+    return extended;
 }
 
 /* Compiles the material's TEV expression into its TEV stages (the previous ones freed), with the shared shadow
@@ -550,34 +563,37 @@ PTR(HSD_TExp) MObjMakeTExp(PTR(HSD_MObj) mobj, PTR(HSD_TObj) tobj_top, PTR(PTR(H
 void HSD_MObjCompileTev(PTR(HSD_MObj) mobj)
 {
     PTR(HSD_TObj) tobj;
-    PTR(HSD_TObj)* tail = NULL;
-    PTR(HSD_TExp) texp;
+    PTR(HSD_TObj)* shadow_link = NULL; /* where the shadow textures are linked, null if they are not */
 
-    if (mobj == NULL)
+    if (GC_TAKEN(mobj == NULL))
         return;
-    if (mobj->tevdesc != NULL) {
+
+    if (GC_FALLS_THROUGH(mobj->tevdesc != NULL)) {
         HSD_TExpFreeTevDesc(mobj->tevdesc);
         mobj->tevdesc = NULL;
     }
-    if (mobj->texp != NULL) {
+    if (GC_FALLS_THROUGH(mobj->texp != NULL)) {
         HSD_TExpFreeList(mobj->texp, HSD_TE_ALL, 1);
         mobj->texp = NULL;
     }
+
     tobj = mobj->tobj;
-    if ((mobj->rendermode & RENDER_SHADOW) && tobj_shadows != NULL) {
-        for (tail = &tobj; *tail != NULL; tail = &(*tail)->next)
-            ;
-        *tail = tobj_shadows;
+    if (GC_FALLS_THROUGH(mobj->rendermode & RENDER_SHADOW) && GC_FALLS_THROUGH(tobj_shadows != NULL)) {
+        for (shadow_link = &tobj; GC_TAKEN(*shadow_link != NULL); shadow_link = &(*shadow_link)->next) {
+        }
+        *shadow_link = tobj_shadows;
     }
-    if ((mobj->rendermode & RENDER_TOON) && tobj_toon != NULL && tobj_toon->imagedesc != NULL) {
+    if (GC_FALLS_THROUGH(mobj->rendermode & RENDER_TOON) && GC_FALLS_THROUGH(tobj_toon != NULL) &&
+        GC_FALLS_THROUGH(tobj_toon->imagedesc != NULL)) {
         tobj_toon->next = tobj;
         tobj = tobj_toon;
     }
+
     HSD_TObjAssignResources(tobj);
-    texp = HSD_MObjGetInfo(mobj)->make_texp(mobj, tobj, GC_ADDRESS_OF(mobj->texp));
-    HSD_TExpCompile(texp, GC_ADDRESS_OF(mobj->tevdesc), GC_ADDRESS_OF(mobj->texp));
-    if (tail != NULL)
-        *tail = NULL;
+    HSD_TExpCompile(HSD_MObjGetInfo(mobj)->make_texp(mobj, tobj, GC_ADDRESS_OF(mobj->texp)),
+                    GC_ADDRESS_OF(mobj->tevdesc), GC_ADDRESS_OF(mobj->texp));
+    if (GC_FALLS_THROUGH(shadow_link != NULL))
+        *shadow_link = NULL;
 }
 
 /* Sets up the material's compiled TEV stages, then the textures' own stage settings (the material class's
@@ -596,31 +612,33 @@ void MObjSetupTev(PTR(HSD_MObj) mobj, PTR(HSD_TObj) tobj, u32 rendermode)
 void HSD_MObjSetup(PTR(HSD_MObj) mobj, u32 rendermode)
 {
     PTR(HSD_TObj) tobj;
-    PTR(HSD_TObj)* tail;
+    PTR(HSD_TObj)* shadow_link; /* where the shadow textures are linked, null if they are not */
 
     HSD_StateInitTev();
     rendermode = mobj->rendermode;
     HSD_SetMaterialColor(mobj->mat->ambient, mobj->mat->diffuse, mobj->mat->specular, mobj->mat->alpha);
-    if (rendermode & RENDER_SPECULAR)
+    if (GC_FALLS_THROUGH(rendermode & RENDER_SPECULAR))
         HSD_SetMaterialShininess(mobj->mat->shininess);
 
     tobj = mobj->tobj;
-    tail = NULL;
-    if ((rendermode & RENDER_SHADOW) && tobj_shadows != NULL) {
-        for (tail = &tobj; *tail != NULL; tail = &(*tail)->next)
-            ;
-        *tail = tobj_shadows;
+    shadow_link = NULL;
+    if (GC_FALLS_THROUGH(rendermode & RENDER_SHADOW) && GC_FALLS_THROUGH(tobj_shadows != NULL)) {
+        for (shadow_link = &tobj; GC_TAKEN(*shadow_link != NULL); shadow_link = &(*shadow_link)->next) {
+        }
+        *shadow_link = tobj_shadows;
     }
-    if ((rendermode & RENDER_TOON) && tobj_toon != NULL && tobj_toon->imagedesc != NULL) {
+    if (GC_FALLS_THROUGH(rendermode & RENDER_TOON) && GC_FALLS_THROUGH(tobj_toon != NULL) &&
+        GC_FALLS_THROUGH(tobj_toon->imagedesc != NULL)) {
         tobj_toon->next = tobj;
         tobj = tobj_toon;
     }
+
     HSD_TObjSetup(tobj);
     HSD_TObjSetupTextureCoordGen(tobj);
     HSD_MObjGetInfo(mobj)->setup_tev(mobj, tobj, rendermode);
     HSD_SetupRenderModeWithCustomPE(rendermode, mobj->pe);
-    if (tail != NULL)
-        *tail = NULL;
+    if (GC_FALLS_THROUGH(shadow_link != NULL))
+        *shadow_link = NULL;
 }
 
 /* Undoes the texture set-up after drawing with the material (the material class's `unset`). */
@@ -639,9 +657,9 @@ HSD_TObjDesc tobj_toon_desc = { NULL, NULL, 7, 0x13, { 0 }, { 0 }, { 0 }, 0, 0, 
  * time. */
 void HSD_MObjSetToonTextureImage(PTR(HSD_ImageDesc) imagedesc)
 {
-    if (tobj_toon == NULL) {
+    if (GC_FALLS_THROUGH(tobj_toon == NULL)) {
         tobj_toon = HSD_TObjLoadDesc(GC_ADDRESS_OF(tobj_toon_desc));
-        if (tobj_toon == NULL) {
+        if (GC_FALLS_THROUGH(tobj_toon == NULL)) {
             OSReport(GC_TEXT(mobj_toon_report, "cannot allocate tobj for toon."));
             MOBJ_ASSERT_FAILED(918, GC_TEXT(mobj_assert_toon, "tobj_toon"));
         }

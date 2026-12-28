@@ -89,24 +89,22 @@ static int HSD_RecordChannelColor(s32 chan, HSD_ChanColor* recorded, HSD_ChanCol
  * invalidation (HSD_StateInvalidateColorChannel), the colours are given whole to the channel pair. */
 void HSD_SetupChannel(PTR(HSD_Chan) ch)
 {
-    s32 chan;
-    s32 record;    /* record of the channel's lighting control: chan & 3 */
-    s32 pair;      /* record of the channel pair's colours: chan & 1 */
+    u32 chan;
+    s32 record; /* the channel's own record in prev_ch */
+    s32 pair;   /* the channel pair it belongs to: 0 or 1 */
 
-    if (GC_TAKEN(ch == NULL))
-        return;
-    if (GC_FALLS_THROUGH(ch->chan == GX_COLOR_NULL))
+    if (GC_TAKEN(ch == NULL) || GC_FALLS_THROUGH(ch->chan == GX_COLOR_NULL))
         return;
     chan = ch->chan;
-    record = chan & 3;
-    pair = chan & 1;
+    record = ch->chan & 3;
+    pair = ch->chan & 1;
 
     if (GC_FALLS_THROUGH(ch->enable != 0) && GC_FALLS_THROUGH(ch->amb_src == GX_SRC_REG)) {
         if (GC_FALLS_THROUGH(prev_amb_invalid[pair] != 0)) {
             prev_amb_invalid[pair] = 0;
-            GXSetChanAmbColor(GX_COLOR0A0 + pair, ch->amb_color.color);
-            prev_ch[pair].amb_color.rgba = ch->amb_color.rgba;
-        } else if (HSD_RecordChannelColor(chan, &prev_ch[pair].amb_color, &ch->amb_color)) {
+            GXSetChanAmbColor(pair + GX_COLOR0A0, ch->amb_color.color);
+            prev_ch[pair].amb_color.color = ch->amb_color.color;
+        } else if (HSD_RecordChannelColor(ch->chan, &prev_ch[pair].amb_color, &ch->amb_color)) {
             GXSetChanAmbColor(chan, ch->amb_color.color);
         }
     }
@@ -114,17 +112,17 @@ void HSD_SetupChannel(PTR(HSD_Chan) ch)
     if (GC_FALLS_THROUGH(ch->mat_src == GX_SRC_REG)) {
         if (GC_FALLS_THROUGH(prev_mat_invalid[pair] != 0)) {
             prev_mat_invalid[pair] = 0;
-            GXSetChanMatColor(GX_COLOR0A0 + pair, ch->mat_color.color);
-            prev_ch[pair].mat_color.rgba = ch->mat_color.rgba;
+            GXSetChanMatColor(pair + GX_COLOR0A0, ch->mat_color.color);
+            prev_ch[pair].mat_color.color = ch->mat_color.color;
         } else if (HSD_RecordChannelColor(chan, &prev_ch[pair].mat_color, &ch->mat_color)) {
             GXSetChanMatColor(chan, ch->mat_color.color);
         }
     }
 
-    if (GC_TAKEN(ch->enable != prev_ch[record].enable) || GC_TAKEN(ch->amb_src != prev_ch[record].amb_src)
-        || GC_TAKEN(ch->mat_src != prev_ch[record].mat_src) || GC_TAKEN(ch->light_mask != prev_ch[record].light_mask)
-        || GC_TAKEN(ch->diff_fn != prev_ch[record].diff_fn)
-        || GC_FALLS_THROUGH(ch->attn_fn != prev_ch[record].attn_fn)) {
+    if (GC_TAKEN(ch->enable != prev_ch[record].enable) || GC_TAKEN(ch->amb_src != prev_ch[record].amb_src) ||
+        GC_TAKEN(ch->mat_src != prev_ch[record].mat_src) || GC_TAKEN(ch->light_mask != prev_ch[record].light_mask) ||
+        GC_TAKEN(ch->diff_fn != prev_ch[record].diff_fn) ||
+        GC_FALLS_THROUGH(ch->attn_fn != prev_ch[record].attn_fn)) {
         GXSetChanCtrl(chan, ch->enable, ch->amb_src, ch->mat_src, ch->light_mask, ch->diff_fn, ch->attn_fn);
         prev_ch[record].enable = ch->enable;
         prev_ch[record].amb_src = ch->amb_src;
@@ -133,7 +131,7 @@ void HSD_SetupChannel(PTR(HSD_Chan) ch)
         prev_ch[record].diff_fn = ch->diff_fn;
         prev_ch[record].attn_fn = ch->attn_fn;
         if (GC_TAKEN(chan == GX_COLOR0A0) || GC_FALLS_THROUGH(chan == GX_COLOR1A1)) {
-            /* the pair also sets the alpha channel's control (records 2 and 3) */
+            /* a channel pair sets its alpha channel too */
             prev_ch[record + 2].enable = ch->enable;
             prev_ch[record + 2].amb_src = ch->amb_src;
             prev_ch[record + 2].mat_src = ch->mat_src;

@@ -39,11 +39,10 @@ static_assert(offsetof(ObjAllocData, free_head) == 4 && offsetof(ObjAllocData, u
 // Gives `block` back to the pool: it becomes the head of the free list, one more free, one less used. Every access in
 // the original's order (a block that overlaps the bookkeeping, never expected, gives the same bytes).
 void obj_alloc_free(ptr<ObjAllocData> pool, ptr<FreeBlock> block) {
-    const ptr<FreeBlock> previous_head = pool->free_head;
-    block->next = previous_head;
+    block->next = pool->free_head;
     pool->free_head = block;
-    pool->free_count += 1u;
-    pool->used_count -= 1u;
+    pool->free_count += 1;
+    pool->used_count -= 1;
 }
 
 } // namespace hsd

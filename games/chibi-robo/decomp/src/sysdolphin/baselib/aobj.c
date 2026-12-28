@@ -435,13 +435,13 @@ static void JObjForeachAnim(PTR(HSD_JObj) jobj, s32 mask, PTR(void) func, AObj_A
  * get the address of `arg`, a local of guest memory in the clang companion. */
 void HSD_ForeachAnim(PTR(void) object, HSD_Type type, s32 mask, PTR(void) func, AObj_Arg_Type arg_type, GC_VARIADIC)
 {
-    GC_VA_LIST(list);
+    GC_VA_LIST(arguments);
     GC_GUEST_LOCAL(callbackArg, arg);
 
     if (GC_TAKEN(object == NULL))
         return;
 
-    GC_VA_START(list, arg_type);
+    GC_VA_START(arguments, arg_type);
     switch (GC_PATH_JUMP_TABLE(arg_type, AOBJ_ARG_COUNT)) {
     case AOBJ_ARG_A:
     case AOBJ_ARG_AO:
@@ -450,22 +450,23 @@ void HSD_ForeachAnim(PTR(void) object, HSD_Type type, s32 mask, PTR(void) func, 
     case AOBJ_ARG_AF:
     case AOBJ_ARG_AOF:
     case AOBJ_ARG_AOTF:
-        arg.f = GC_FRSP(GC_VA_ARG(list, f64));
+        arg.f = GC_FRSP(GC_VA_ARG(arguments, f64));
         break;
     case AOBJ_ARG_AV:
     case AOBJ_ARG_AOV:
     case AOBJ_ARG_AOTV:
-        arg.v = GC_VA_ARG(list, void*);
+        arg.v = GC_VA_ARG(arguments, void*);
         break;
     case AOBJ_ARG_AU:
     case AOBJ_ARG_AOU:
     case AOBJ_ARG_AOTU:
-        arg.d = GC_VA_ARG(list, u32);
+        arg.d = GC_VA_ARG(arguments, u32);
         break;
     default:
         HSD_Panic(AOBJ_FILE, 826, GC_TEXT(aobj_panic_argument, "unexpected argument format.\n"));
         break;
     }
+    GC_VA_END(arguments);
 
     switch (GC_PATH_JUMP_TABLE(type, WOBJ_TYPE + 1)) {
     case JOBJ_TYPE:
@@ -502,7 +503,6 @@ void HSD_ForeachAnim(PTR(void) object, HSD_Type type, s32 mask, PTR(void) func, 
         HSD_Panic(AOBJ_FILE, 862, GC_TEXT(aobj_panic_type, "unexpected type of object.\n"));
         break;
     }
-    GC_VA_END(list);
 }
 
 /* The setters of the frame rate, the rewind frame and the end frame; nothing without an animation. */
