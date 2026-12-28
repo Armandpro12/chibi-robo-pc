@@ -29,7 +29,7 @@ Columns (tab-separated; header line first, `#` lines are comments):
                       (size: 4, its first instruction). Lot 2 (D2-7a): the first decompiled functions that call
                       recompiled or native code need its address in each version, never written in the code.
   used_by   functions whose ORIGINAL code references the global: names of the functions table, or reference-version
-            addresses (hexadecimal) of functions known to the symbol sources; "," separated; "-" for none
+            addresses (hexadecimal) of functions known to the symbol sources; "," separated; "-" for none (rule 5)
   status    verified (role and name cross-checked in both versions) or hypothesis (name or role not certain); both
             are built: the address checks below are applied to every row
   evidence  free text
@@ -45,7 +45,14 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
      (r13/r2 + displacement, an absolute address built by lis then a D-form instruction, as the code scanner below
      finds them), and the references fall at the same instruction offsets in every version (so the two addresses
      are the same global of the same function, the displacements compared per version); for a row of kind
-     function, the references are the branches (bl, b, bc with or without link) whose target is the row's address.
+     function, the references are the branches (bl, b, bc with or without link) whose target is the row's address;
+  5. a row whose used_by is "-" must still be referenced by the original: some instruction of that version's code forms
+     or branches to the row's START address, or a data word holds it (referenced_addresses; issue #86). An address
+     inside the row is not enough: a row shifted by a few bytes nearly always covers the start of the next object.
+     What this rule still accepts: a row moved onto the start of ANOTHER referenced object of the same section whose
+     contents pass rule 3 and that no other row covers. Moved by the same amount in every version, that is common;
+     moved in one version only, rare (identical bytes, or a pointer that rule 3 masks). The rule proves that an object
+     starts there, not that it is the one the row names: only used_by ties the row to a use (rule 4); prefer it.
   A row with an address that fails a check refuses the version; a row without an address in a version ("-") is
   absent there (address 0 in the array: gc::global faults if it is used). tools/build.py also refuses a version where
   an enabled function of the functions table lists, in used_by, a row absent there, or where a built source names an
@@ -373,6 +380,16 @@ def references(lay: Layout, address: int, size: int) -> list[Ref]:
     return out
 
 
+def _branch_target(w: int, at: int) -> int:
+    """Target of the branch `w` (b, bl: opcode 18; bc, bcl: opcode 16; relative or absolute) found at `at`."""
+    if w >> 26 == 18:
+        off = w & 0x03FFFFFC
+        off = off - (1 << 26) if off & 0x02000000 else off
+    else:
+        off = _sext16(w & 0xFFFC)
+    return (off if w & 2 else at + off) & 0xFFFFFFFF
+
+
 def branch_references(lay: Layout, address: int, size: int) -> list[Ref]:
     """Branches of the code [address, address + size) out of it or inside it (b, bl, bc, bcl; absolute or relative):
     one Ref per branch, its target as the address (rule 4 of a row of kind function)."""
@@ -382,17 +399,58 @@ def branch_references(lay: Layout, address: int, size: int) -> list[Ref]:
     out: list[Ref] = []
     for i, w in enumerate(words):
         op = w >> 26
-        if op == 18:
-            off = w & 0x03FFFFFC
-            off = off - (1 << 26) if off & 0x02000000 else off
-        elif op == 16:
-            off = _sext16(w & 0xFFFC)
-        else:
+        if op not in (16, 18):
             continue
-        at = address + 4 * i
-        target = (off if w & 2 else at + off) & 0xFFFFFFFF
+        target = _branch_target(w, address + 4 * i)
         mnem = ("bl" if w & 1 else "b") if op == 18 else ("bcl" if w & 1 else "bc")
         out.append(Ref(4 * i, target, "branch", f"{mnem} {target:08X}", -1, 4))
+    return out
+
+
+CALL_CLOBBERED = (0, *range(3, 13))  # the volatile registers of the PowerPC EABI (r2 and r13 are the bases)
+BLR = 0x4E800020
+
+
+def referenced_addresses(lay: Layout, starts: set[int]) -> set[int]:
+    """Every address the original refers to (rule 5): the effective address of each D-form instruction whose base is
+    known (r13, r2, or a register built by lis and followed through addi and the update forms: the strings of a unit
+    are often reached as pool base + offset, which `references` does not follow), the target of each branch, and each
+    aligned word of the initialized data sections. The scan is linear, so what a register holds is forgotten where it
+    could be another function's: at each function start (`starts`) and after each blr; a call drops the volatile
+    registers. The high half alone (lis) is not a reference."""
+    out: set[int] = set()
+    texts = {base for base, _ in lay.text}
+    for base, blob in lay.text:
+        known: dict[int, int] = {}
+        for i, (w,) in enumerate(struct.iter_unpack(">I", blob[:len(blob) & ~3])):
+            at = base + 4 * i
+            if at in starts:
+                known.clear()
+            op, rd, ra, imm = w >> 26, (w >> 21) & 31, (w >> 16) & 31, _sext16(w & 0xFFFF)
+            if op == 15 and ra == 0:  # lis rD, imm
+                known[rd] = (imm << 16) & 0xFFFFFFFF
+                continue
+            target = None
+            if op in DFORM and ra != 0:
+                held = {13: lay.r13, 2: lay.r2}.get(ra, known.get(ra))
+                if held is not None:
+                    target = (held + imm) & 0xFFFFFFFF
+                    out.add(target)
+            elif op in (16, 18):
+                out.add(_branch_target(w, at))
+            if w & 1 and (op in (16, 18) or (op == 19 and (w >> 1) & 0x3FF in (16, 528))):  # bl, bcl, bclrl, bcctrl
+                for r in CALL_CLOBBERED:
+                    known.pop(r, None)
+            if w == BLR:
+                known.clear()
+            for r in gpr_written(w):
+                known.pop(r, None)
+            if target is not None and (op == 14 or op in UPDATE_FORMS):
+                known[rd if op == 14 else ra] = target
+    for lo, _, blob in lay.sections.values():
+        if blob is not None and lo not in texts:
+            skip = -lo % 4
+            out.update(w for (w,) in struct.iter_unpack(">I", blob[skip:skip + ((len(blob) - skip) & ~3)]))
     return out
 
 
@@ -520,7 +578,7 @@ def _check_contents(row: Row, version: str, lays: dict[str, Layout], rows: list[
 def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Path | None = None,
                   rows: list[Row] | None = None, fns: Functions | None = None,
                   compare_reference: bool = True) -> Result:
-    """Rules 1 to 4 of the header for `version`. `ref_dol_path`: the reference version's DOL (contents and
+    """Rules 1 to 5 of the header for `version`. `ref_dol_path`: the reference version's DOL (contents and
     instruction positions are compared with it); None when `version` is the reference. `compare_reference` False
     (build without the reference disc, check_build): the comparisons with the reference (rule 3 and the instruction
     positions of rule 4) are skipped, the other rules still apply."""
@@ -539,6 +597,7 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
     addresses: dict[str, int] = {}
     absent: set[str] = set()
     placed: list[tuple[int, int, Row]] = []
+    referenced: set[int] | None = None  # rule 5, computed for the first row that needs it
     for row in rows:
         where = f"{row.id or row.name} (line {row.line})"
         a = row.addresses.get(version)
@@ -599,6 +658,12 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                         continue
                     notes.append(f"{where}: {user} {version} {', '.join(r.text for r in refs)} = {ref} "
                                  f"{', '.join(r.text for r in ref_refs)} (same instruction offsets)")
+        if not reasons and not row.used_by:
+            if referenced is None:
+                referenced = referenced_addresses(lay, {x for m, x in fns.known(version).sizes if m == "dol"})
+            if a not in referenced:
+                reasons.append(f"no used_by, and nothing in the original {version} references {a:08X} (no "
+                               f"instruction forms it or branches to it, no data word holds it)")
         if reasons:
             errors.append(f"{where} {version} {a:08X}: " + "; ".join(reasons))
             continue
@@ -614,7 +679,7 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
 
 
 def check_build(game_cfg: dict, version: str, disc_root: Path, enabled: list, sources: list[Path]) -> Result:
-    """Checks of one version for tools/build.py: rules 1-4, plus every used_by function enabled in this build
+    """Checks of one version for tools/build.py: rules 1-5, plus every used_by function enabled in this build
     (rows of the functions table, `enabled`) and every identifier named by a built source (`global_id::<id>` in
     `sources`) must have an address in this version. Refuses the build (SystemExit) otherwise."""
     rows = read_table(game_cfg)
