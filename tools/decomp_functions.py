@@ -2068,12 +2068,10 @@ def _class_table_argument(index: ProgramIndex, f: int, register: int, tables) ->
     """None when every call of the function `f`, over the whole program, passes in `register` a registered class table
     (`tables`: what _class_tables found) or 0 (the read of a word of the table at 0 faults: no target); otherwise the
     reason. As `constant_argument`: no function on the way has its address taken or is entered by a jump, and an
-    argument passed on is followed to the calls of the function that received it. A global word may be passed when
-    every value the program stores there is one of these too (the default class of a kind of object)."""
+    argument passed on is followed to the calls of the function that received it (one at least). A global word may be
+    passed when every value the program stores there is one of these too (the default class of a kind of object)."""
     if not isinstance(tables, tuple):
         return tables
-    if not index.calls.get(f):
-        return f"no call of {f:08X}, which receives the table in r{register}, is known"
 
     def registered(v: int) -> bool:
         return v == 0 or v in tables[0]
@@ -2084,9 +2082,11 @@ def _class_table_argument(index: ProgramIndex, f: int, register: int, tables) ->
         if (h, r) in seen:
             continue
         seen.add((h, r))
+        if not index.calls.get(h):
+            return f"no call of {h:08X}, which receives the table in r{r}, is known"
         if index.address_taken(h) or index.tail_jumps(h):
             return f"{h:08X}, which receives the table in r{r}, may be called otherwise than by a bl"
-        for site in index.calls.get(h, []):
+        for site in index.calls[h]:
             g = index.function_of(site)
             if g is None:
                 v = _straight_value(index, site, r)
@@ -2097,6 +2097,8 @@ def _class_table_argument(index: ProgramIndex, f: int, register: int, tables) ->
             where = f"r{r} passed to {h:08X} at {site:08X}"
             if isinstance(values, str):
                 return f"{where}: {values}"
+            if not values and site in live:                      # no proof; a site outside `live` never runs
+                return f"{where}: no value is known"
             for v in sorted(values):
                 if v[0] == "in" and v[2] == 0:
                     todo.append((g, v[1]))
