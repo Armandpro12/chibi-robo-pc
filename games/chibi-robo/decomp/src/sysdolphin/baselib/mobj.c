@@ -4,8 +4,9 @@
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
- * mobj_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's data are never
- * defined here: declared extern, they are the game's, in its memory.
+ * mobj_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's own data
+ * (class record, toon texture description, strings) are program data, defined for the original compiler only; clang
+ * reads the game's, in its memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names from cbr_decomp's mobj.c
  * (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src, CC0 1.0), TeamOrre/xd-decomp's symbols (CC0 1.0:
@@ -26,10 +27,12 @@
 #include "mobj.h"
 
 #if GC_ORIGINAL_COMPILER
-/* The unit's data (the game's, in its memory). */
-extern HSD_MObjInfo hsdMObj;
+/* The material class: its info_init, every other field zero until MObjInfoInit fills them. */
+void MObjInfoInit(void);
+HSD_MObjInfo hsdMObj = { { { MObjInfoInit } } };
+
+/* Zero-initialised data of the unit, the parent class (class.c), and a constant. */
 extern HSD_ClassInfo hsdClass;
-extern HSD_TObjDesc tobj_toon_desc;
 extern PTR(HSD_ClassInfo) default_class;
 extern PTR(HSD_MObj) current_mobj;
 extern PTR(HSD_TObj) tobj_toon;
@@ -626,9 +629,12 @@ void HSD_MObjUnset(PTR(HSD_MObj) mobj, u32 rendermode)
     HSD_TObjSetup(NULL);
 }
 
-/* NonMatching (CodeWarrior): tobj_toon_desc and hsdMObj are extern (the unit's data are the game's), so the
- * description and the two texts are reached by their own relocations, where the original adds 0xC0, 0x11C and 0x13C to
- * the address of hsdMObj. */
+#if GC_ORIGINAL_COMPILER
+/* The toon texture: texture map 7, coordinates made from the first light channel's colour, blend flags 4 at full
+ * strength, linear magnification; its image is given at run time by HSD_MObjSetToonTextureImage. */
+HSD_TObjDesc tobj_toon_desc = { NULL, NULL, 7, 0x13, { 0 }, { 0 }, { 0 }, 0, 0, 0, 0, 4, 1.0F, 1 };
+#endif
+
 /* Gives the toon texture shared by every material its image, the texture loaded from its description the first
  * time. */
 void HSD_MObjSetToonTextureImage(PTR(HSD_ImageDesc) imagedesc)
@@ -779,8 +785,6 @@ void MObjAmnesia(PTR(HSD_ClassInfo) info)
     hsdMObj.parent.head.parent->amnesia(info);
 }
 
-/* NonMatching (CodeWarrior): hsdMObj is extern, so the two names are reached by their own relocations, where the
- * original adds 0x148 and 0x160 to the address of hsdMObj (as LObjInfoInit of lobj.c). */
 /* Sets up the material class: a child of the class of classes, and its functions. */
 void MObjInfoInit(void)
 {

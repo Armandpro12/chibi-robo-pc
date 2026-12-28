@@ -68,6 +68,29 @@ typedef struct HSD_TObjDesc HSD_TObjDesc;
 typedef struct HSD_TExpTevDesc HSD_TExpTevDesc;
 typedef struct HSD_TExp HSD_TExp;
 
+/* Description of a texture (0x5C bytes; field names from doldecomp/melee, names only [hypothesis]: this unit only gives
+ * the toon texture's description to HSD_TObjLoadDesc). */
+struct HSD_TObjDesc {
+    PTR(char) class_name;
+    PTR(HSD_TObjDesc) next;
+    BE(u32) id;  /* texture map */
+    BE(u32) src; /* source of the texture coordinates (GXTexGenSrc) */
+    BE(f32) rotate[3];
+    BE(f32) scale[3];
+    BE(f32) translate[3];
+    BE(u32) wrap_s;
+    BE(u32) wrap_t;
+    BE(u8) repeat_s;
+    BE(u8) repeat_t;
+    BE(u32) blend_flags;
+    BE(f32) blending;
+    BE(u32) mag_filter;
+    PTR(HSD_ImageDesc) imagedesc;
+    PTR(void) tlutdesc;
+    PTR(void) lod;
+    PTR(void) tev;
+};
+
 /* Value given by an animation to an object's update function (HSD_ObjData: a float here). */
 typedef struct HSD_ObjData {
     BE(f32) fv;

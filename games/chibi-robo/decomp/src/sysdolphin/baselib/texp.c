@@ -4,8 +4,9 @@
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
- * texp_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's data (its
- * lookup tables, its texts) are never defined here: declared extern, they are the game's, in its memory.
+ * texp_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's own data
+ * (its lookup tables, its texts) are program data, defined for the original compiler only; clang reads the game's, in
+ * its memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Function names, logic and the order of the
  * unit from cbr_decomp's texp.c (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src/sysdolphin/baselib,
@@ -25,19 +26,6 @@
 #include "texp.h"
 
 #if GC_ORIGINAL_COMPILER
-/* The unit's lookup tables (the game's, in its memory): the GX arguments of the alpha and the colour of colour
- * registers 4-7 for a colour input, the GX arguments of their alpha for an alpha input, the constant colour selections of one component of constant registers 0-3 and of a whole register,
- * the constant alpha selections of one component, the output register of a stage by its destination, and the
- * registers HSD_TExpSetReg loads (constant colours 0-3, colour registers 4-6). */
-extern u32 register_alpha_args[4];
-extern u32 register_colour_args[4];
-extern u32 register_alpha_input_args[4];
-extern u32 konst_component_colour_sel[4][4];
-extern u32 konst_colour_sel[4];
-extern u32 konst_component_alpha_sel[4][4];
-extern u32 stage_output_register[4];
-extern u32 colour_register_id[7];
-
 /* Functions of other units and libraries this unit calls. */
 void* hsdAllocMemPiece(s32 size);
 void hsdFreeMemPiece(void* piece, s32 size);
@@ -148,8 +136,9 @@ void HSD_TExpUnref(PTR(HSD_TExp) texp, u8 sel)
     }
 }
 
-/* A new stage node, from the memory pieces. */
-static inline PTR(HSD_TExp) TevAlloc(void)
+/* A new stage node, from the memory pieces. (Not `inline`: the original's strings follow the order of a plain static
+ * function.) */
+static PTR(HSD_TExp) TevAlloc(void)
 {
     PTR(HSD_TExp) texp = GC_PTR_CAST(HSD_TExp, hsdAllocMemPiece(sizeof(HSD_TETev)));
     TEXP_ASSERT(63, texp_assert_texp, texp);
@@ -628,6 +617,24 @@ void HSD_TExpOrder(PTR(HSD_TExp) texp, PTR(HSD_TObj) tex, s32 chan)
     texp->tev.chan = (u8)chan;
 }
 
+#if GC_ORIGINAL_COMPILER
+/* The GX arguments of the alpha, then of the colour, of colour registers 4-7 for a colour input (GX_CC_A0, _A1, _A2,
+ * _APREV; GX_CC_C0...), and of their alpha for an alpha input (GX_CA_A0...). */
+u32 register_alpha_args[4] = { 3, 5, 7, 1 };
+u32 register_colour_args[4] = { 2, 4, 6, 0 };
+u32 register_alpha_input_args[4] = { 1, 2, 3, 0 };
+/* The constant colour selections of constant registers 0-3: one component (red, green, blue, alpha:
+ * GX_TEV_KCSEL_K0_R...), then the whole colour (GX_TEV_KCSEL_K0...); then the constant alpha selections of one
+ * component (GX_TEV_KASEL_K0_R...). */
+u32 konst_component_colour_sel[4][4] = {
+    { 0x10, 0x14, 0x18, 0x1C }, { 0x11, 0x15, 0x19, 0x1D }, { 0x12, 0x16, 0x1A, 0x1E }, { 0x13, 0x17, 0x1B, 0x1F }
+};
+u32 konst_colour_sel[4] = { 0x0C, 0x0D, 0x0E, 0x0F };
+u32 konst_component_alpha_sel[4][4] = {
+    { 0x10, 0x14, 0x18, 0x1C }, { 0x11, 0x15, 0x19, 0x1D }, { 0x12, 0x16, 0x1A, 0x1E }, { 0x13, 0x17, 0x1B, 0x1F }
+};
+#endif
+
 /* Feeds colour input `idx` of the stage from a colour register (4-7): the one its constant is assigned to, or the
  * first free one, then reserved in `res` (its alpha for a one-component constant, its colour otherwise). 0 on
  * success, -1 if the constant is assigned to a constant register (0-3) or no colour register is free. */
@@ -938,6 +945,11 @@ s32 TExpAssignReg(PTR(HSD_TExp) texp, PTR(HSD_TExpRes) res)
     return 0;
 }
 
+#if GC_ORIGINAL_COMPILER
+/* The output register of a stage by its destination: GX_TEVREG0, GX_TEVREG1, GX_TEVREG2, GX_TEVPREV. */
+u32 stage_output_register[4] = { 1, 2, 3, 0 };
+#endif
+
 /* A stage setting, or `undefined_value` when it was never set (HSD_TE_UNDEF). */
 static inline u32 TExpSetting(u8 value, u32 undefined_value)
 {
@@ -1038,6 +1050,11 @@ void TExp2TevDesc(PTR(HSD_TExp) texp, PTR(HSD_TExpTevDesc) desc, PTR(BE(s32)) in
     }
     tevdesc->tevconf.mode = GX_TC_LINEAR;
 }
+
+#if GC_ORIGINAL_COMPILER
+/* The registers HSD_TExpSetReg loads: constant colours 0-3 (GX_KCOLOR0...), colour registers 4-6 (GX_TEVREG0...). */
+u32 colour_register_id[7] = { 0, 1, 2, 3, 1, 2, 3 };
+#endif
 
 /* A colour component computed from a constant's value, clamped to [0, 255]. */
 static inline s32 HSD_ClampColorByte(s32 value)

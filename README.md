@@ -29,8 +29,8 @@
   replaced by native PC code. **Nothing is emulated at the hardware level**: no hardware registers, no cycle-driven
   devices, no interpreter.
 - Both the **US** (GGTE01) and **PAL** (GGTP01) versions are supported.
-- **You provide your own disc image.** No game data (disc image, textures, sounds, levels) is in this repository or
-  in the installer.
+- **You provide your own disc image.** No disc image, disc file or asset (textures, sounds, models, levels) is in this
+  repository or in the installer; the decompiled source may contain the program's own strings and constant tables.
 - Next steps: a fully decompiled C++ game (started: a first dozen functions are rewritten and checked against the
   recompiled ones, in the source but not yet in release 0.1.1), then multiplayer, a technical remaster (unlimited frame rate, widescreen), mods, a PS Vita port, an Android port and a remaster of models and textures ([ROADMAP.md](ROADMAP.md)).
 

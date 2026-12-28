@@ -3,8 +3,9 @@
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
- * lobj_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's data are never
- * defined here: declared extern, they are the game's, in its memory.
+ * lobj_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's own data
+ * (class record, strings) are program data, defined for the original compiler only; clang reads the game's, in its
+ * memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names from cbr_decomp's lobj.c
  * (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src, CC0 1.0) and doldecomp/melee's sysdolphin (names
@@ -12,12 +13,20 @@
  * (identical in US and PAL, the addresses aside). This game's lobj.c differs from melee's: the colour tracks of an
  * animation are clamped, light vectors are normalized with a check, the set-up of the active lights is simpler, and
  * the light class has an update function. Assertion lines are the original's, read in its code. */
+
+#ifdef __MWERKS__
+/* The HSD C units save and restore registers through _savegpr_NN/_restgpr_NN (as dobj.c; clang never sees it). */
+#pragma use_lmw_stmw off
+#endif
 #include "decomp/gcsrc.h"
 #include "lobj.h"
 
 #if GC_ORIGINAL_COMPILER
-/* The unit's data (the game's, in its memory). */
-extern HSD_LObjInfo hsdLObj;
+/* The light class: its info_init, every other field zero until LObjInfoInit fills them. */
+void LObjInfoInit(void);
+HSD_LObjInfo hsdLObj = { { { LObjInfoInit } } };
+
+/* Zero-initialised data of the unit, and the parent class (object.c). */
 extern HSD_ClassInfo hsdObj;
 extern HSD_LObjInfo* default_class;
 extern HSD_SList* current_lights;
@@ -313,7 +322,6 @@ void HSD_LObjGetLightVector(PTR(HSD_LObj) lobj, Vec3* direction)
     }
 }
 
-/* NonMatching (CodeWarrior): one instruction, the operand order of the shininess product (three tries). */
 /* Gives the GX library a light's colour and specular shininess when they changed, then loads its light objects
  * that are out of date. A hidden or ambient light is not given. */
 void HSD_LObjSetup(PTR(HSD_LObj) lobj, GXColor color, f32 shininess)
@@ -338,7 +346,8 @@ void HSD_LObjSetup(PTR(HSD_LObj) lobj, GXColor color, f32 shininess)
 
     if (GC_FALLS_THROUGH(lobj->spec_id != GX_LIGHT_NULL)) {
         if (GC_FALLS_THROUGH(lobj->shininess != shininess)) {
-            f32 half_shininess = GC_FMULS(shininess, 0.5F);
+            f32 one_half = 0.5F; /* a variable: the original's operand order */
+            f32 half_shininess = GC_FMULS(shininess, one_half);
             lobj->shininess = shininess;
             GXInitLightAttn(&lobj->spec_lightobj, 0.0F, 0.0F, 1.0F, half_shininess, 0.0F,
                             GC_FSUBS(1.0F, half_shininess));
@@ -460,8 +469,9 @@ static inline void setup_diffuse_lightobj(PTR(HSD_LObj) lobj)
 }
 
 /* The specular part of a light, on GX light `spec_id` (none if 0): colour, shininess 50, and its position (point and
- * spot) or direction (infinite) in view space. */
-static inline void setup_spec_lightobj(PTR(HSD_LObj) lobj, MtxPtr view, s32 spec_id)
+ * spot) or direction (infinite) in view space. (Not `inline`, as HSD_LObjAlloc: the original's constants and strings
+ * follow the order of plain static functions.) */
+static void setup_spec_lightobj(PTR(HSD_LObj) lobj, MtxPtr view, s32 spec_id)
 {
     f32 half_shininess;
 
@@ -573,8 +583,7 @@ static inline void setup_spot_lightobj(PTR(HSD_LObj) lobj, MtxPtr view)
     }
 }
 
-/* NonMatching (CodeWarrior): the original saves its registers with a call to _savegpr_24, the frozen options give
- * stmw [hypothesis: the original object was built with another setting for this]; the rest is not compared. */
+/* NonMatching (CodeWarrior): same prologue as the original, then other registers and 0x18 bytes more. */
 /* Chooses the active lights of the frame from the current light list, for the camera `cobj`: the visible lights that
  * light something take the GX lights in list order (at most eight), then the first visible ambient light if none is
  * active; the remaining GX lights go to the specular parts of the active lights that have both a specular and a
@@ -910,13 +919,26 @@ s32 HSD_LObjGetInterest(PTR(HSD_LObj) lobj, Vec3* interest)
     return 0;
 }
 
+#if GC_ORIGINAL_COMPILER
+s32 hsdIsDescendantOf(PTR(void) info, PTR(void) ancestor_info);
+
+/* RECONSTRUCTED_STRIPPED: removed by the original linker; rebuilt for the original compiler only, body limited to the
+ * assertion its string imposes [hypothesis] (same string in GGTE01 and GGTP01; the line is not known). Name from
+ * doldecomp/melee (names only). */
+void HSD_LObjSetDefaultClass(PTR(HSD_LObjInfo) info)
+{
+    if (!hsdIsDescendantOf(info, &hsdLObj))
+        LOBJ_ASSERT_FAILED(0, "hsdIsDescendantOf(info, &hsdLObj)");
+}
+#endif
+
 /* Class of the new lights: the default class if one is set, else the light class. */
 static inline PTR(HSD_LObjInfo) HSD_LObjGetDefaultClass(void)
 {
     return default_class ? default_class : GC_ADDRESS_OF(hsdLObj);
 }
 
-static inline PTR(HSD_LObj) HSD_LObjAlloc(void)
+static PTR(HSD_LObj) HSD_LObjAlloc(void)
 {
     PTR(HSD_LObj) lobj = GC_PTR_CAST(HSD_LObj, hsdNew(GC_PTR_CAST(HSD_ClassInfo, HSD_LObjGetDefaultClass())));
     if (lobj == NULL)
@@ -1061,9 +1083,6 @@ void LObjAmnesia(PTR(HSD_ClassInfo) info)
     hsdLObj.parent.head.parent->amnesia(info);
 }
 
-/* NonMatching (CodeWarrior): hsdLObj is extern (the unit's data are the game's), so the two names are reached by
- * their own relocations, where the original adds 0x13C and 0x154 to the address of hsdLObj; with hsdLObj defined in
- * the object (test only) the function is at 87.5 %. */
 /* Sets up the light class: a child of the object class, and its functions. */
 void LObjInfoInit(void)
 {

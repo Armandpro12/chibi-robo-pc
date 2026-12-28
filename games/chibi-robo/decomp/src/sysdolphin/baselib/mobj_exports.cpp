@@ -19,11 +19,7 @@ namespace hsd_mobj {
 // GC_FMULS/GC_FSUBS are computed as the console does in that mode.
 #define GC_FP_MODE ::gc::fp::mode::non_ieee
 
-// The description of the shared toon texture: only its address is used here (tobj.c reads it).
-struct HSD_TObjDesc {
-    gc::array<BE(u8), 0x5C> fields_not_used_here;
-};
-
+static_assert(sizeof(HSD_TObjDesc) == 0x5C, "guest layout of a texture description");
 static_assert(sizeof(GXColor) == 4 && sizeof(HSD_ClassInfo) == 0x3C && sizeof(HSD_MObjInfo) == 0x54,
               "guest layout of the class records (sizes given to hsdInitClassInfo)");
 static_assert(sizeof(HSD_MObj) == 0x20 && sizeof(HSD_Material) == 0x14 && sizeof(HSD_PEDesc) == 0xC,
