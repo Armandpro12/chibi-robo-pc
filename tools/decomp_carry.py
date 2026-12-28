@@ -17,7 +17,9 @@ What is checked, for every label and every version of the report:
   program   the executable built from the current sources embeds the current hash, and equals the old one byte for byte
             except: the time stamps and the checksum the linker writes (header, debug directory, identity of the PDB),
             the embedded hash (once in each file, at the same offset), and the commit name of the build (once, at the same
-            offset, a commit of this repository in both). The libraries beside it are equal without exception
+            offset, a commit of this repository in both). The libraries beside it are equal, but for the same stamps
+  folder    follows from the program check: the compiler names anonymous namespaces after the full path of the source, so
+            only a build in the folder of the results, with the same --build-dir-key, can be identical
   build     the changed files were stamped by `prepare` after their last change, and every new executable is younger: a
             build that kept an old object of a changed file (a source put back with an old date) cannot pass for an
             identical one. The build itself must not be older than that stamp
@@ -53,6 +55,7 @@ import toolchain as tc  # noqa: E402
 CARRIED_SUFFIXES = {".c", ".cpp", ".h"}
 STAMP = Path("build") / "decomp-carry.json"
 COMMIT_NAME = re.compile(rb"(?<![0-9a-f])[0-9a-f]{12}(?=(?:-dirty)?\0)")
+FOLDER_MARK = re.compile(rb"\?A0x[0-9A-F]{8}(?=@)")
 SHOWN = 8  # differences printed
 
 
@@ -143,8 +146,12 @@ def program_differences(old: bytes, new: bytes, old_hash: str, new_hash: str, co
             return [f"the {what} executable embeds the hash {value} more than once"]
         places.append(at)
         image[at:at + len(needle)] = bytes(len(needle))
+    folders = [set(FOLDER_MARK.findall(image)) for image in (a, b)]
+    elsewhere = [] if folders[0] == folders[1] else [
+        "built in another folder or with another --build-dir-key (names of anonymous namespaces, which the compiler takes "
+        "from the full path of the source): build in the folder of the results"]
     if places[0] != places[1]:
-        return [f"the hash of the sources is at {places[0]:X} in one and {places[1]:X} in the other"]
+        return elsewhere + [f"the hash of the sources is at {places[0]:X} in one and {places[1]:X} in the other"]
     a, b = bytes(a), bytes(b)
     left = ranges_that_differ(a, b)
     if len(left) == 1:
@@ -154,32 +161,46 @@ def program_differences(old: bytes, new: bytes, old_hash: str, new_hash: str, co
             x, y = COMMIT_NAME.match(a, at), COMMIT_NAME.match(b, at)
             if x and y and a.count(x.group()) == 1 == b.count(y.group()) and commit(x.group()) and commit(y.group()):
                 return []
-    return [f"{end - start} bytes differ at {start:X}" for start, end in left[:SHOWN]] + (
+    return elsewhere + [f"{end - start} bytes differ at {start:X}" for start, end in left[:SHOWN]] + (
         [f"and {len(left) - SHOWN} more places"] if len(left) > SHOWN else [])
+
+
+def same_library(old: bytes, new: bytes) -> bool:
+    """Equal but for what the linker writes about itself: a library built with the program is linked again in each folder."""
+    try:
+        return old == new or without_stamps(old) == without_stamps(new)
+    except ValueError:
+        return False
 
 
 def library_differences(old: Path, new: Path) -> list[str]:
     a, b = ({p.name.lower(): p for p in x.parent.glob("*.dll")} for x in (old, new))
     out = [f"{name} is beside one executable only" for name in sorted(a.keys() ^ b.keys())]
-    return out + [f"{name} differs" for name in sorted(a.keys() & b.keys()) if a[name].read_bytes() != b[name].read_bytes()]
+    return out + [f"{name} differs" for name in sorted(a.keys() & b.keys())
+                  if not same_library(a[name].read_bytes(), b[name].read_bytes())]
 
 
 # Sources: what changed since the commit of the results
 
 
 LEXEME = re.compile(rb"""(?P<comment>//[^\n]*|/\*.*?\*/)|(?P<text>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(?P<space>\s+)""", re.S)
+DIRECTIVE = re.compile(rb"^[ \t]*#(?:\\\n|[^\n])*", re.M)
 UNSURE = re.compile(rb"""R"|//[^\n]*\\\r?\n|\?\?/|[0-9]'[0-9]""")
 
 
 def code_only(content: bytes) -> bytes:
-    """`content` with each comment and each run of spacing as one space; literals are kept. A file with a form this does
-    not read for certain (raw string, `//` comment continued on the next line, trigraph, digit separator) is returned
-    as it is."""
+    """`content` with each comment and each run of spacing as one space; literals are kept, and the preprocessor
+    directives, which end with their line, are listed again after the code. A file with a form this does not read for
+    certain (raw string, `//` comment continued on the next line, trigraph, digit separator) is returned as it is."""
     if UNSURE.search(content):
         return content.replace(b"\r\n", b"\n")
+    content = content.replace(b"\r\n", b"\n")
+    bare = LEXEME.sub(lambda m: b" " if m.lastgroup == "comment" else m.group(), content)
+    directives = [b" ".join(x.split()) for x in DIRECTIVE.findall(bare)]
     out = LEXEME.sub(lambda m: m.group() if m.lastgroup == "text" else b" ", content)
     # A comment beside spacing gives several spaces, but a literal may hold some: only those outside are joined.
-    return LEXEME.sub(lambda m: m.group() if m.lastgroup == "text" else b" ", out).strip()
+    code = LEXEME.sub(lambda m: m.group() if m.lastgroup == "text" else b" ", out).strip()
+    return b"\n".join([code, *directives])
 
 
 def git_bytes(*args: str) -> bytes:
