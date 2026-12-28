@@ -33,7 +33,8 @@ Columns (tab-separated; header line first, `#` lines are comments):
                       (size: 4, its first instruction). Lot 2 (D2-7a): the first decompiled functions that call
                       recompiled or native code need its address in each version, never written in the code.
   used_by   functions whose ORIGINAL code references the global: names of the functions table, or reference-version
-            addresses (hexadecimal) of functions known to the symbol sources; "," separated; "-" for none (rule 5).
+            addresses (hexadecimal) of functions known to the symbol sources; "," separated; "-" for none (only
+            rule 5 then ties the row to the original).
             A function of a REL module: its name in the functions table, or "<module>:<8 hex digits>" (reference
             version's offset in the module's code) when both <ID>-rel.tsv maps name it
   status    verified (role and name cross-checked in both versions) or hypothesis (name or role not certain); both
@@ -52,8 +53,9 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
      finds them), and the references fall at the same instruction offsets in every version (so the two addresses
      are the same global of the same function, the displacements compared per version); for a row of kind
      function, the references are the branches (bl, b, bc with or without link) whose target is the row's address;
-  5. a row whose used_by is "-" must still be referenced by the original: some instruction of that version's code forms
-     or branches to the row's START address, or a data word holds it (referenced_addresses; issue #86). An address
+  5. every row, with or without used_by, must be referenced by the original at its start: some instruction of that
+     version's code forms or branches to the row's START address, or a data word holds it (referenced_addresses; issue
+     #86). An address
      inside the row is not enough: a row shifted by a few bytes nearly always covers the start of the next object.
      What this rule still accepts: a row moved onto the start of ANOTHER referenced object of the same section whose
      contents pass rule 3 and that no other row covers. Moved by the same amount in every version, that is common;
@@ -61,9 +63,8 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
      starts there, not that it is the one the row names: only used_by ties the row to a use (rule 4); prefer it.
   The rules are the same for a REL global, on the module's image as OSLink leaves it (sections at their rel_layout
   addresses, relocations applied): its references are looked for in its own module, whose code alone can reach it (a
-  module that imports another one is refused: its relocations to it are not applied here). Three rules are stricter:
-  rule 5 applies with a used_by too; a word that points into the module is compared as a pointer even when it is the
-  same number in both versions; and a code pointer pairs through the names of the <ID>-rel.tsv maps, so a pointer to a
+  module that imports another one is refused: its relocations to it are not applied here). Two rules are stricter:
+  a word that points into the module is compared as a pointer even when it is the same number in both versions; and a code pointer pairs through the names of the <ID>-rel.tsv maps, so a pointer to a
   function without a name there is refused.
   A row with an address that fails a check refuses the version; a row without an address in a version ("-") is
   absent there (address 0 in the array: gc::global faults if it is used). tools/build.py also refuses a version where
@@ -843,7 +844,7 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                         continue
                     notes.append(f"{where}: {user} {version} {', '.join(r.text for r in refs)} = {ref} "
                                  f"{', '.join(r.text for r in ref_refs)} (same instruction offsets)")
-        if not reasons and (not row.used_by or source.module is not None):
+        if not reasons:
             module = source.module
             if module not in referenced:
                 first = 0 if module is None else lay.sections[f"{module}:.text"][0]
