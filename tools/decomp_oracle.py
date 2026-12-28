@@ -638,6 +638,9 @@ def cmd_hash(args) -> int:
 
 # --- report and promotion --------------------------------------------------------------------------------------------
 
+FRAME_COUNTERS = ("frame_pointer_words", "frame_objects_by_pointer")
+
+
 def new_aggregate(rec: dict) -> dict:
     return {"calls": 0, "compared": 0, "mismatches": 0, "not_compared": 0, "fingerprints": set(), "bad": set(),
             "leaf": set(), "reasons": set(), "runs": 0, "address": rec.get("address"), "examples": [],
@@ -645,7 +648,8 @@ def new_aggregate(rec: dict) -> dict:
             "synthetic_not_compared": 0, "synthetic_no_return": 0, "blocks": None, "block_hits": {}, "dead_blocks": None,
             "dead_block_hits": {}, "results": set(), "results_count": 0, "path_count": 0, "synthetic_labels": set(),
             "journal_reattached": 0, "restore_errors": 0, "fpu_declined": 0, "fmadds_dolphin_divergent": 0,
-            "fpu_reclaimed_in_original": 0, "parked_in_original": 0, "label_compared": {}}
+            "fpu_reclaimed_in_original": 0, "parked_in_original": 0, "label_compared": {},
+            **dict.fromkeys(FRAME_COUNTERS, 0), "frame_counters_unknown": 0}
 
 
 def new_seen() -> dict[str, dict]:
@@ -786,6 +790,11 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                               "synthetic_mismatches", "synthetic_not_compared", "synthetic_no_return",
                               "journal_reattached", "fpu_declined",
                               "fmadds_dolphin_divergent", "fpu_reclaimed_in_original", "parked_in_original"):
+                        a[k] += int(rec.get(k, 0))
+                    # Information only, never part of a verdict (gc_oracle_compare.h frame_pairs). A record of an
+                    # older executable says nothing about them: unknown, not 0.
+                    a["frame_counters_unknown"] += any(k not in rec for k in FRAME_COUNTERS)
+                    for k in FRAME_COUNTERS:
                         a[k] += int(rec.get(k, 0))
                     # Real calls whose original took "FPU unavailable" in its own code (gc_oracle.cpp
                     # fpu_reclaimed_in_original, anomaly A24): the executable counts them in not_compared too. They are
@@ -1270,6 +1279,14 @@ def cmd_report(args) -> int:
                 if a["parked_in_original"]:
                     print(f"{'':44}parked in a callee of the original (guest fibers: other threads ran during the "
                           f"call; counted apart, neither compared nor not compared): {a['parked_in_original']}")
+                if a["frame_counters_unknown"] or any(a[k] for k in FRAME_COUNTERS):
+                    words, objects = (a[k] for k in FRAME_COUNTERS)
+                    known = (f"{words} words compared as pointers (translated), {objects} objects known only by a "
+                             f"pointer to them (contents and first offset not checked)")
+                    old = a["frame_counters_unknown"]
+                    print(f"{'':44}original's stack frame, information only: "
+                          + (f"unknown in {old} of {a['runs']} runs (oracle executable older than these counters)"
+                             if old else "") + ("; " if 0 < old < a["runs"] else "") + (known if old < a["runs"] else ""))
                 print(f"{'':44}paths of the stored cases: {', '.join(sorted(a['paths'])) or '-'}")
                 if a.get("path_checked") or a.get("path_mismatches") or a.get("synthetic_path_checked"):
                     print(f"{'':44}cost by path: {a.get('path_checked', 0)} calls checked against the original's "

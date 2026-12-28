@@ -145,25 +145,41 @@ struct frame_snapshot {
 struct pointee_pair {
     u32 original = 0, decompiled = 0, size = 0;
     u64 frame = 0;
+    bool argument = false; // given to a callee in an argument register: compared by content over the whole slot
 };
 // The objects paired so far in the compared call. A pair holds as long as its slot is open: a local in guest memory
 // (gcsrc.h GC_GUEST_LOCAL, GC_VA_LIST) until the end of its scope, a slot opened for one call during that call.
 class frame_pairs {
 public:
-    void clear() noexcept { pairs_.clear(); }
+    // What the comparison of the call accepts with less than a comparison by value (information for the report):
+    u64 pointer_words = 0; // words of an argument's object compared as pointers (compare_pointee)
+    u64 by_pointer = 0;    // objects paired by a pointer to them and never an argument while paired: neither their
+                           // contents nor the offset of that first pointer are checked
+    void clear() noexcept { *this = {}; }
     // Keeps the pairs for which `open(pair)` is true.
     template <class Open> void keep(Open open) {
         std::erase_if(pairs_, [&](const pointee_pair& p) { return !open(p); });
     }
-    // False if `p` contradicts a pair already known: one side the same object, the other not (not added then).
+    // False if `p` contradicts any of the pairs already known: one side the same object, the other not (nothing changes
+    // then).
     bool add(const pointee_pair& p) {
-        for (const pointee_pair& k : pairs_) {
+        pointee_pair* known = nullptr;
+        for (pointee_pair& k : pairs_) {
             const bool original = p.original < k.original + k.size && k.original < p.original + p.size;
             const bool decompiled = p.decompiled < k.decompiled + k.size && k.decompiled < p.decompiled + p.size;
-            if (original || decompiled)
-                return p.decompiled - p.original == k.decompiled - k.original;
+            if (!original && !decompiled)
+                continue;
+            if (p.decompiled - p.original != k.decompiled - k.original)
+                return false;
+            known = &k;
         }
-        pairs_.push_back(p);
+        if (!known) {
+            by_pointer += !p.argument;
+            pairs_.push_back(p);
+        } else if (p.argument && !known->argument) {
+            known->argument = true;
+            by_pointer--;
+        }
         return true;
     }
     // The pair whose original object holds the `size` bytes at `address`, or nullptr.
@@ -200,8 +216,16 @@ struct pointee_difference {
 //     slot of an open guest frame that holds it): the two are paired (a va_list record holds the address of its
 //     register save area, gcsrc.h GC_VA_LIST), a difference if that contradicts a known pair;
 //   * otherwise by value, as any other word.
-// Nothing tells a pointer from an integer of the same value: an integer equal to an address of a paired object is
-// taken for one. The comparison can then only report a difference that is not one, never miss one.
+// Nothing tells a pointer from an integer (or a float) of the same value: a word equal to an address of a paired object
+// is taken for a pointer. That reports a difference that is not one when the decompiled version rightly holds the same
+// integer. It also MISSES a difference in these cases:
+//   * the original holds an integer X equal to an address of a paired object, and the decompiled version wrongly holds
+//     exactly the translation of X instead of X;
+//   * the first pointer to an object not seen yet is taken at its word: a wrong offset into the right slot, a pointer to
+//     the wrong slot, or an integer that happens to point into a slot is accepted as long as no other pair contradicts
+//     it;
+//   * the contents of an object only pointed to are not compared at this call (never, if it is never an argument).
+// `pairs` counts the words and the objects concerned (frame_pairs), for the report.
 template <class SlotOf, class ReadByte>
 inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee_pair& p, u32 call_r1, u32 entry_r1,
                                           SlotOf slot_of, ReadByte read_byte, frame_pairs& pairs) {
@@ -221,6 +245,7 @@ inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee
             }
             pointee_pair slot;
             if (pairs.translate(original, &expected)) {
+                pairs.pointer_words++;
                 if (decompiled != expected)
                     differs(a, original, decompiled);
                 i += 4;
@@ -229,6 +254,7 @@ inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee
             if (original >= low && original < high && (decompiled & 0xC0000000u) == 0x80000000u &&
                 slot_of(decompiled, slot)) {
                 const u32 offset = decompiled - slot.decompiled;
+                pairs.pointer_words++;
                 slot.original = original - offset;
                 if (original - low < offset || high - slot.original < slot.size || !pairs.add(slot))
                     differs(a, original, decompiled);

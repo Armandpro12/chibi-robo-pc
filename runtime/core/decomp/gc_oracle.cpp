@@ -215,6 +215,10 @@ struct function_state {
     // Dolphin's interpreter would flush to zero and DolRecomp's ppc_fma does not (gc_float.h): information only, the
     // reference of the comparison is the recompiled original.
     u64 fmadds_dolphin_divergent = 0;
+    // Compared calls (real and synthetic): what was accepted in the original's frame with less than a comparison by value
+    // (gc_oracle_compare.h frame_pairs): words compared as pointers, objects known only by a pointer to them.
+    // Information only.
+    u64 frame_pointer_words = 0, frame_objects_by_pointer = 0;
     u64 stored = 0;        // cases written
     u64 printed = 0;       // differences printed on stderr
     std::unordered_set<u64> fingerprints;     // distinct starting states
@@ -1011,7 +1015,8 @@ void report_at_exit() {
                      "\"cost_exclusive\":true,\"cost_callee_cycles\":%llu,\"cost_unmeasured\":%llu,"
                      "\"cost_nested_calls\":%llu,\"cost_nested_cycles\":%llu,\"path_checked\":%llu,"
                      "\"path_mismatches\":%llu,\"synthetic_path_checked\":%llu,\"synthetic_path_mismatches\":%llu,"
-                     "\"prefix_checked\":%llu,\"prefix_mismatches\":%llu,",
+                     "\"prefix_checked\":%llu,\"prefix_mismatches\":%llu,"
+                     "\"frame_pointer_words\":%llu,\"frame_objects_by_pointer\":%llu,",
                      f.name, s_version, static_cast<unsigned>(f.address), static_cast<unsigned>(f.size),
                      static_cast<unsigned long long>(f.calls), static_cast<unsigned long long>(f.compared),
                      static_cast<unsigned long long>(f.mismatches), f.fingerprints.size(), f.bad_fingerprints.size(),
@@ -1040,7 +1045,9 @@ void report_at_exit() {
                      static_cast<unsigned long long>(f.synthetic_path_checked),
                      static_cast<unsigned long long>(f.synthetic_path_mismatches),
                      static_cast<unsigned long long>(f.prefix_checked),
-                     static_cast<unsigned long long>(f.prefix_mismatches));
+                     static_cast<unsigned long long>(f.prefix_mismatches),
+                     static_cast<unsigned long long>(f.frame_pointer_words),
+                     static_cast<unsigned long long>(f.frame_objects_by_pointer));
         print_block_list(s_out, "blocks", f.blocks, nullptr);
         print_u64_list(s_out, "block_hits", f.block_hits);
         print_u64_list(s_out, "synthetic_block_hits", f.synthetic_block_hits);
@@ -1541,6 +1548,8 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
 
     // Coverage and results (compared calls only).
     f.fmadds_dolphin_divergent += fmadds_divergent;
+    f.frame_pointer_words += s_frame_pairs.pointer_words;
+    f.frame_objects_by_pointer += s_frame_pairs.by_pointer;
     for (std::size_t i = 0; i < f.call_blocks.size(); i++) {
         f.block_hits[i] += f.call_blocks[i];
         if (synthetic)
@@ -1962,6 +1971,7 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
             continue;
         slot_of(c->gpr[p.reg], a);
         a.original = p.address;
+        a.argument = true;
         a.size = std::min(a.size, oracle::canonical_address(s_entry_r1) - p.address);
         if (!s_frame_pairs.add(a))
             a.size = 0; // not the object the same pointer stood for before: the two addresses are the difference
