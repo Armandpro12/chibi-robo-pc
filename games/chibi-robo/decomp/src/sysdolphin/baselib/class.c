@@ -3,8 +3,9 @@
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
- * class_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's data are
- * never defined here: declared extern, they are the game's, in its memory.
+ * class_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's own data
+ * (class record, strings) are program data, defined for the original compiler only; clang reads the game's, in its
+ * memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names from cbr_decomp's class.c and class.h
  * (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src, CC0 1.0) and doldecomp/melee's sysdolphin (names
@@ -22,8 +23,11 @@
 #include "class.h"
 
 #if GC_ORIGINAL_COMPILER
-/* The unit's data (the game's, in its memory). */
-extern HSD_ClassInfo hsdClass;
+/* The base class: its info_init, every other field zero until _hsdClassInfoInit fills them. */
+void _hsdClassInfoInit(void);
+HSD_ClassInfo hsdClass = { { _hsdClassInfoInit } };
+
+/* Zero-initialised data of the unit. */
 extern HSD_MemoryEntry** memory_list; /* one entry per size class, null until a piece of that size is asked */
 extern s32 nb_memory_list;            /* number of entries of memory_list (0: not allocated yet) */
 extern HSD_Hash* class_info_hash;     /* classes by name for hsdSearchClassInfo; never built in this game */
@@ -88,13 +92,38 @@ void hsdInitClassInfo(PTR(HSD_ClassInfo) info, PTR(HSD_ClassInfo) parent, PTR(ch
     }
 }
 
+#if GC_ORIGINAL_COMPILER
+void OSReport(const char* format, ...);
+
+/* RECONSTRUCTED_STRIPPED: removed by the original linker; rebuilt for the original compiler only, body limited to what
+ * its four formats impose: the size and counts of an entry, a null entry, a run of null entries [hypothesis] (same
+ * strings in GGTE01 and GGTP01). Descriptive name, none known. */
+void hsdDumpMemoryList(void)
+{
+    s32 i;
+    s32 first;
+
+    for (i = 0; i < nb_memory_list; i++) {
+        if (memory_list[i] == NULL) {
+            for (first = i; i + 1 < nb_memory_list && memory_list[i + 1] == NULL; i++) {
+            }
+            if (first == i)
+                OSReport("entry %d <null>\n", i);
+            else
+                OSReport("entry %d - %d <null>\n", first, i);
+        } else {
+            OSReport("entry %d(%d)", i, memory_list[i]->size);
+            OSReport("  nb_alloc %d nb_free %d\n", memory_list[i]->nb_alloc, memory_list[i]->nb_free);
+        }
+    }
+}
+#endif
+
 /* The size class `idx` of the allocator, made if needed (null when memory runs out). memory_list grows to the next
  * power of two that holds `idx` (32 entries at first); a new class is linked after the next smaller class that
  * exists, or before the next larger one.
  * Branch markers: the two searches at the end test their bound once, then count their turns down in CTR (bdnz):
- * one marker before each loop for the bound, one at the end of a turn for the count.
- * NonMatching (CodeWarrior, three tries): the original keeps old_size in r28, a fourth saved register; ours shares
- * r29 with new_list (same instructions otherwise). */
+ * one marker before each loop for the bound, one at the end of a turn for the count. */
 PTR(HSD_MemoryEntry) GetMemoryEntry(s32 idx)
 {
     s32 new_nb;
@@ -120,6 +149,7 @@ PTR(HSD_MemoryEntry) GetMemoryEntry(s32 idx)
             PTR(PTR(HSD_MemoryEntry)) new_list;
             PTR(PTR(HSD_MemoryEntry)) old_list;
             u32 old_size;
+            s32 old_bytes; /* a variable of its own: the original's registers */
 
             new_nb = nb_memory_list * 2;
             while (GC_TAKEN(idx >= new_nb)) { /* tested at the bottom only */
@@ -137,7 +167,8 @@ PTR(HSD_MemoryEntry) GetMemoryEntry(s32 idx)
             /* The old list becomes free pieces of the allocator itself: its size rounded down to whole 32-byte
              * blocks, counted as one piece carved in that size class. */
             old_list = memory_list;
-            old_size = (nb_memory_list * sizeof(PTR(HSD_MemoryEntry))) & ~31;
+            old_bytes = nb_memory_list * sizeof(PTR(HSD_MemoryEntry));
+            old_size = old_bytes & ~31;
             nb_memory_list = new_nb;
             memory_list = new_list;
             GC_CALL(hsdFreeMemPiece)(old_list, old_size);
@@ -307,9 +338,7 @@ void _hsdClassAmnesia(PTR(HSD_ClassInfo) info)
     }
 }
 
-/* hsdClass's info_init: the base class of every HSD class, with the functions above.
- * NonMatching (CodeWarrior): hsdClass is extern, so the two names are reached by their own relocations, where the
- * original adds 0x114 and 0x12C to the address of hsdClass (as DObjInfoInit of dobj.c). */
+/* hsdClass's info_init: the base class of every HSD class, with the functions above. */
 void _hsdClassInfoInit(void)
 {
     hsdInitClassInfo(GC_ADDRESS_OF(hsdClass), NULL, GC_TEXT(class_library_name, "sysdolphin_base_library"),

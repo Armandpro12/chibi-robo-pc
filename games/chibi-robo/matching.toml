@@ -256,15 +256,17 @@ flags = ["base"]
 # class.c, reverse mission L6-R1; PAL = US + 0x28FC).
 text = { GGTE01 = [0x801D5C34, 0x801D64E0], GGTP01 = [0x801D8530, 0x801D8DDC] }
 functions = { hsdInitClassInfo = [0x801D5C34, 0x801D8530], GetMemoryEntry = [0x801D5D1C, 0x801D8618], hsdAllocMemPiece = [0x801D5F80, 0x801D887C], hsdFreeMemPiece = [0x801D6148, 0x801D8A44], _hsdClassAlloc = [0x801D61A0, 0x801D8A9C], _hsdClassInit = [0x801D61F8, 0x801D8AF4], _hsdClassRelease = [0x801D6200, 0x801D8AFC], _hsdClassDestroy = [0x801D6204, 0x801D8B00], _hsdClassAmnesia = [0x801D6270, 0x801D8B6C], _hsdClassInfoInit = [0x801D629C, 0x801D8B98], hsdNew = [0x801D6338, 0x801D8C34], hsdIsDescendantOf = [0x801D6400, 0x801D8CFC], hsdSearchClassInfo = [0x801D64A0, 0x801D8D9C] }
-# Names of the source that are not in the version's map -> [GGTE01, GGTP01]: hsdClass (0x3C bytes, first word
-# _hsdClassInfoInit) is initialised game data, extern, never defined here; the three .sbss words (memory_list and
-# nb_memory_list: cbr_decomp's names, CC0 1.0; class_info_hash: this project's [hypothesis], only 0 is ever stored
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01]: the three .sbss words (memory_list
+# and nb_memory_list: cbr_decomp's names, CC0 1.0; class_info_hash: this project's [hypothesis], only 0 is ever stored
 # there); HSD_MemAlloc (doldecomp/melee memory.c name, names only [hypothesis]; three arguments here: size, 4, 1).
-externals = { hsdClass = [0x8025AB00, 0x80261620], memory_list = [0x8065BA68, 0x80662908], nb_memory_list = [0x8065BA6C, 0x8066290C], class_info_hash = [0x8065BA70, 0x80662910], HSD_MemAlloc = [0x801D426C, 0x801D6B68] }
-# Where the original placed the data our object defines itself -> [GGTE01, GGTP01]: the assertion strings after
-# hsdClass (.data, up to hash.c's string at 0x8025AC90 / 0x802617B0) and "class.c" (.sdata, up to 0x8065B030 /
+externals = { memory_list = [0x8065BA68, 0x80662908], nb_memory_list = [0x8065BA6C, 0x8066290C], class_info_hash = [0x8065BA70, 0x80662910], HSD_MemAlloc = [0x801D426C, 0x801D6B68] }
+# Where the original placed the data our object defines itself -> [GGTE01, GGTP01]: hsdClass (0x3C bytes, first word
+# _hsdClassInfoInit) then the assertion strings (.data, up to hash.c's string at 0x8025AC90 / 0x802617B0) and "class.c" (.sdata, up to 0x8065B030 /
 # 0x80661EC8).
-sections = { ".data" = [0x8025AB3C, 0x8026165C], ".sdata" = [0x8065B028, 0x80661EC0] }
+sections = { ".data" = [0x8025AB00, 0x80261620], ".sdata" = [0x8065B028, 0x80661EC0] }
+# Functions the original linker removed, rebuilt for their strings (decisions.md, 2026-12-16; checked by
+# tools/mwcc_match.py stripped).
+stripped = ["hsdDumpMemoryList"]
 
 [[unit]]
 name = "sysdolphin/baselib/hash.c"
