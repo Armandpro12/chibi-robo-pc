@@ -1754,6 +1754,8 @@ class ProgramIndex:
         self.sizes = sizes
         self.flows: dict[tuple, Flow] = {}
         self.formed_sorted: list[int] = []
+        self.preds: dict[int, dict[int, list[int]] | str] = {}
+        self.live: dict[tuple[int, int], set[int]] = {}         # _live_code
         self.jumps: dict[int, list[int]] | None = None
 
     def function_of(self, at: int) -> int | None:
@@ -1786,6 +1788,27 @@ class ProgramIndex:
                     if w >> 26 in (16, 18):
                         self._entries.add(_branch_target(w, s.addr + i))
         return self._entries
+
+    def predecessors(self, f: int) -> dict[int, list[int]] | str:
+        """{instruction of the function at `f`: the instructions of it control may come from}, or why not known."""
+        if f not in self.preds:
+            end = f + self.sizes[f]
+            out: dict[int, list[int]] | str = {}
+            try:
+                jumps = jump_analysis(self.prog, f, self.sizes[f])
+            except ValueError as e:
+                self.preds[f] = str(e)
+                return self.preds[f]
+            for at in range(f, end, 4):
+                w = self.prog.word(at)
+                nexts = _successors(w, at, f, end, jumps) if w is not None else f"{at:08X} is not readable code"
+                if isinstance(nexts, str):
+                    out = nexts
+                    break
+                for t in nexts:
+                    out.setdefault(t, []).append(at)
+            self.preds[f] = out
+        return self.preds[f]
 
     def flow(self, f: int, entry: dict | None = None, prune: Callable | None = None, key=None) -> Flow:
         k = (f, key)
@@ -1888,7 +1911,8 @@ def _class_tables(index: ProgramIndex, game_cfg: dict, version: str, register: s
 def _class_table_shape(index: ProgramIndex, site: int, base: int, tables) -> str | None:
     """None when the table pointer of the `class_table` call at `site` (register `base` of its `lwz r12`) is the first
     word of an object, read in the block of the call (`lwz rB,0(rX)`: an object starts with its class table), an
-    argument of the function still holding its entry value (a function given the table), or the constant address of
+    argument of the function still holding its entry value when every caller passes a registered table
+    (_class_table_argument), or the constant address of
     a registered table (`tables`: what _class_tables found), or the parent word of a registered table (the word where
     the registering function stores the parent it is given); otherwise the reason."""
     load = _site_load_address(index.prog, site)
@@ -1913,10 +1937,180 @@ def _class_table_shape(index: ProgramIndex, site: int, base: int, tables) -> str
     fl = index.flow(f) if f is not None else None
     state = fl.bases.get(load) if fl is not None and not fl.refused else None
     if state is not None and state[0] == "in" and state[1] in range(3, 11) and state[2] == 0:
-        return None
+        return _class_table_argument(index, f, state[1], tables)
     if state is not None and state[0] == "c" and isinstance(tables, tuple) and state[1] in tables[0]:
         return None
     return f"r{base} is neither the first word of an object read before the call nor an argument ({state})"
+
+
+def _values_before(index: ProgramIndex, f: int, at: int, r: int, calls: int, live: set[int] | None = None
+                   ) -> set[tuple] | str:
+    """Every value register r may hold just before the instruction at `at` of the function `f`, one per definition that
+    reaches it (function_flow keeps one value per register and loses it where two paths meet), or why they are not
+    known: ("c", v), ("in", rA, k) (argument rA + k), ("g", cell) (a small-data word). The value a direct call returns
+    is read in the callee, `calls` levels down at most. `live`: the instructions that may run (_live_code); the others
+    define nothing."""
+    end = f + index.sizes[f]
+    preds = index.predecessors(f)
+    if isinstance(preds, str):
+        return preds
+    out: set[tuple] = set()
+    seen = {(at, r, 0)}
+    todo = [(at, r, 0)]                                          # the value of r before `at`, plus k, is wanted
+    while todo:
+        at, r, k = todo.pop()
+        if at == f:                                             # a path from the entry (a loop may come back to it too)
+            if not 3 <= r <= 10:
+                return f"r{r} at the entry of {f:08X}"
+            out.add(("in", r, k))
+        for p in preds.get(at, ()):
+            if live is not None and p not in live:
+                continue
+            w = index.prog.word(p)
+            op, rs, ra, rb = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31
+            simm = (w & 0xFFFF) - (0x10000 if w & 0x8000 else 0)
+            follow = None
+            if _is_branch(w) and op != 17:
+                t = _branch_target(w, p) if op == 18 and w & 1 else None
+                ladder = register_ladder(index.prog, t) if t is not None else None
+                if not w & 1 or r not in (_FLOW_VOLATILE if ladder is None else ladder):
+                    follow = (p, r, k)
+                elif r != 3 or t is None or ladder is not None:
+                    return f"r{r} is written by the call at {p:08X}"
+                else:
+                    found = _returned_values(index, t, calls - 1)
+                    if isinstance(found, str) or any(v[0] == "in" or v[0] == "g" and k for v in found):
+                        return f"r3 is what {t:08X}, called at {p:08X}, returns: {found}"
+                    out |= {("c", (v[1] + k) & 0xFFFFFFFF) if v[0] == "c" else v for v in found}
+            else:
+                written = _gpr_written(w)
+                if written is None:
+                    return f"instruction {w:08X} at {p:08X} is not modelled"
+                if r not in written:
+                    follow = (p, r, k)
+                elif op in (14, 15):                            # li, addi, lis, addis
+                    step = k + (simm << 16 if op == 15 else simm)
+                    if ra:
+                        follow = (p, ra, step)
+                    else:
+                        out.add(("c", step & 0xFFFFFFFF))
+                elif op == 31 and (w >> 1) & 0x3FF == 444 and rs == rb:  # mr
+                    follow = (p, rs, k)
+                elif op == 32 and ra in index.sda and not k:    # lwz of a small-data word
+                    out.add(("g", (index.sda[ra] + simm) & 0xFFFFFFFF))
+                else:
+                    return f"r{r} is computed at {p:08X} ({w:08X})"
+            if follow is not None and follow not in seen:
+                if len(seen) > 4 * index.sizes[f]:
+                    return f"r{r} is not bounded in {f:08X}"     # a register advanced by a loop
+                seen.add(follow)
+                todo.append(follow)
+    return out
+
+
+def _returned_values(index: ProgramIndex, t: int, calls: int) -> set[tuple] | str:
+    """Values of r3 at every return of the function `t` that may run (_values_before), or why they are not known."""
+    if calls < 0 or t not in index.sizes:
+        return "not followed"
+    live = _live_code(index, t, calls)
+    if isinstance(live, str):
+        return live
+    out: set[tuple] = set()
+    for a in sorted(live):
+        w = index.prog.word(a)
+        op, xo = w >> 26, (w >> 1) & 0x3FF
+        if w & 1 or op not in (16, 18, 19):
+            continue
+        if op == 19 and xo == 528 or op != 19 and not t <= _branch_target(w, a) < t + index.sizes[t]:
+            return f"{t:08X} leaves by the jump at {a:08X}"
+        if op == 19 and xo == 16:
+            found = _values_before(index, t, a, 3, calls, live)
+            if isinstance(found, str):
+                return found
+            out |= found
+    return out
+
+
+def _live_code(index: ProgramIndex, f: int, calls: int) -> set[int] | str:
+    """The instructions of the function `f` that may run: all those reached from its entry, but not by the edge that a
+    guard (_guard) takes when the word it tests is not 0 if that word is always 0 (a constant, a small-data word the
+    program only ever stores 0 to, or what a direct call returns, `calls` levels down at most)."""
+    if (f, calls) in index.live:
+        return index.live[f, calls]
+    preds = index.predecessors(f)
+    if isinstance(preds, str):
+        return preds
+    dead: set[tuple[int, int]] = set()
+    nexts: dict[int, list[int]] = {}
+    for t, sources in preds.items():
+        for at in sources:
+            nexts.setdefault(at, []).append(t)
+    for at in nexts:
+        guard = _guard(index, at, 0, "") if index.prog.word(at) >> 26 == 16 else None
+        if guard is None or guard[0] == guard[1] or preds.get(at) != [at - 4]:
+            continue
+        found = _values_before(index, f, at - 4, (index.prog.word(at - 4) >> 16) & 31, calls)
+        if not isinstance(found, str) and found and all(
+                v == ("c", 0) or v[0] == "g" and _stored_targets(index, v[1]) == () for v in found):
+            dead.add((at, guard[0]))
+    live, work = {f}, [f]
+    while work:
+        at = work.pop()
+        for t in nexts.get(at, ()):
+            if (at, t) not in dead and t not in live:
+                live.add(t)
+                work.append(t)
+    index.live[f, calls] = live
+    return live
+
+
+def _class_table_argument(index: ProgramIndex, f: int, register: int, tables) -> str | None:
+    """None when every call of the function `f`, over the whole program, passes in `register` a registered class table
+    (`tables`: what _class_tables found) or 0 (the read of a word of the table at 0 faults: no target); otherwise the
+    reason. As `constant_argument`: no function on the way has its address taken or is entered by a jump, and an
+    argument passed on is followed to the calls of the function that received it. A global word may be passed when
+    every value the program stores there is one of these too (the default class of a kind of object)."""
+    if not isinstance(tables, tuple):
+        return tables
+    if not index.calls.get(f):
+        return f"no call of {f:08X}, which receives the table in r{register}, is known"
+
+    def registered(v: int) -> bool:
+        return v == 0 or v in tables[0]
+    seen: set[tuple[int, int]] = set()
+    todo = [(f, register)]
+    while todo:
+        h, r = todo.pop()
+        if (h, r) in seen:
+            continue
+        seen.add((h, r))
+        if index.address_taken(h) or index.tail_jumps(h):
+            return f"{h:08X}, which receives the table in r{r}, may be called otherwise than by a bl"
+        for site in index.calls.get(h, []):
+            g = index.function_of(site)
+            if g is None:
+                v = _straight_value(index, site, r)
+                values = {v} if v else "not a constant"
+            else:
+                live = _live_code(index, g, 1)                   # 1: a class search that never finds one
+                values = live if isinstance(live, str) else _values_before(index, g, site, r, 1, live)
+            where = f"r{r} passed to {h:08X} at {site:08X}"
+            if isinstance(values, str):
+                return f"{where}: {values}"
+            for v in sorted(values):
+                if v[0] == "in" and v[2] == 0:
+                    todo.append((g, v[1]))
+                elif v[0] == "g":
+                    stored = _stored_values(index, v[1], registered, "a registered class table")
+                    if isinstance(stored, str):
+                        return f"{where} is the word {v[1]:08X}: {stored}"
+                    for setter, a, k in stored[1]:
+                        if k != -1:
+                            return f"{where} is the word {v[1]:08X}, which {setter:08X} copies from a structure"
+                        todo.append((setter, a))
+                elif v[0] != "c" or not registered(v[1]):
+                    return f"{where} is {f'{v[1]:08X}' if v[0] == 'c' else v}, not a registered class table"
+    return None
 
 
 def _map_address(game_cfg: dict, version: str, name: str) -> int | None:
@@ -1936,6 +2130,24 @@ def _stored_targets(index: ProgramIndex, cell: int) -> tuple[int, ...] | str:
     is followed (function_flow): each store to the cell must be a constant function, or a word of a structure its
     callers pass (_copied_words); none may store an address of `near` to memory, or give one to a direct call (a copy
     or a registration could write the cell)."""
+    found = _stored_values(index, cell, lambda v: _is_function(index, v), "a function")
+    if isinstance(found, str):
+        return found
+    targets, copies = found
+    for f, r, k in sorted(copies):
+        found = _copied_words(index, f, r, k)
+        if isinstance(found, str):
+            return found
+        targets |= found
+    targets.discard(0)
+    return tuple(sorted(targets))
+
+
+def _stored_values(index: ProgramIndex, cell: int, accept: Callable[[int], bool], what: str
+                   ) -> tuple[set[int], set[tuple[int, int, int]]] | str:
+    """(constant values, {(function, argument register, offset)} whose word is stored; -1: the argument itself) of
+    everything the program stores to the global word `cell`, its initial word included, or the reason: see
+    _stored_targets. A constant that is not 0 must pass `accept` (`what` names it in the reason)."""
     import bisect
     if not index.formed_sorted:
         index.formed_sorted = sorted(index.formed)
@@ -1969,25 +2181,19 @@ def _stored_targets(index: ProgramIndex, cell: int) -> tuple[int, ...] | str:
                 return f"{at:08X} stores the address {v[1]:08X} near the cell: it may be written through it"
             if a != ("c", cell):
                 continue
-            if v and v[0] == "c" and (v[1] == 0 or _is_function(index, v[1])):
+            if v and v[0] == "c" and (v[1] == 0 or accept(v[1])):
                 targets.add(v[1])
             elif v and v[0] == "mem" and v[1] in range(3, 11):
                 copies.add((f, v[1], v[2]))
             elif v and v[0] == "in" and v[1] in range(3, 11) and v[2] == 0:
                 copies.add((f, v[1], -1))                # the argument itself
             else:
-                return f"{at:08X} stores {v} to the cell: not a function"
+                return f"{at:08X} stores {v} to the cell: not {what}"
     initial = index.prog.word(cell)
-    if initial and not _is_function(index, initial):
-        return f"the initial word of the cell, {initial:08X}, is not a function"
+    if initial and not accept(initial):
+        return f"the initial word of the cell, {initial:08X}, is not {what}"
     targets.add(initial or 0)
-    for f, r, k in sorted(copies):
-        found = _copied_words(index, f, r, k)
-        if isinstance(found, str):
-            return found
-        targets |= found
-    targets.discard(0)
-    return tuple(sorted(targets))
+    return targets, copies
 
 
 def _copied_words(index: ProgramIndex, f: int, r: int, k: int) -> set[int] | str:
@@ -2472,7 +2678,8 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
       is always null and the call never runs. [hypothesis: an address built another way (ori, a computed offset) is
       not seen by code_references].
     - `class_table` (lot 3 M1): the site reads word D of a class table: the first word of an object (`lwz rB,0(rX)`
-      just before), a table given as argument, the constant address of a table, or a table's parent word. The tables
+      just before), an argument in which every caller passes a table (_class_table_argument), the constant address of
+      a table, or a table's parent word. The tables
       are those the function named in `class` registers ([decomp.class_tables.<name>]: every call of it gives a
       constant table, parent and size; its address is never taken) and their parents; the targets are word D of
       every table that has it: its initial word and every constant the code stores there (function_flow of each
