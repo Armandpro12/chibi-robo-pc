@@ -202,7 +202,8 @@ public:
     // then). One exception, with the frame `s` at the call: the original's compiler gives one place of its frame to two
     // locals that are never alive together, where the decompiled version has two slots open. The old pair ends and `p`
     // takes its place if only the original's side is shared and nothing the object holds dates from the last call that
-    // used the old pair or before (frame_snapshot::renewed_since). The contents are compared as for any other object.
+    // used the old pair or before (frame_snapshot::renewed_since). The contents are compared as for any other object. A
+    // pair the callee of this call has a way to is never replaced: it uses both objects at once.
     bool add(const pointee_pair& p, const frame_snapshot* s = nullptr) {
         auto original = [&](const pointee_pair& k) {
             return p.original < k.original + k.size && k.original < p.original + p.size;
@@ -214,7 +215,8 @@ public:
             return (original(k) || decompiled(k)) && p.decompiled - p.original != k.decompiled - k.original;
         };
         for (const pointee_pair& k : pairs_)
-            if (contradicts(k) && (decompiled(k) || !s || !s->renewed_since(p.original, p.size, k.used)))
+            if (contradicts(k) && (decompiled(k) || !s || k.reached == call + 1u ||
+                                   !s->renewed_since(p.original, p.size, k.used)))
                 return false;
         std::erase_if(pairs_, contradicts);
         for (pointee_pair& k : pairs_) {
@@ -238,7 +240,8 @@ public:
     // slot the decompiled word points into, if both point into a frame. `*known`: false if they do not. Returns false
     // if that contradicts a known pair.
     template <class SlotOf>
-    bool add_target(u32 original, u32 decompiled, u32 low, u32 high, SlotOf slot_of, bool* known) {
+    bool add_target(u32 original, u32 decompiled, u32 low, u32 high, SlotOf slot_of, bool* known,
+                    const frame_snapshot* s = nullptr) {
         pointee_pair slot;
         *known = original >= low && original < high && (decompiled & 0xC0000000u) == 0x80000000u &&
                  slot_of(decompiled, slot);
@@ -246,7 +249,7 @@ public:
             return true;
         const u32 offset = decompiled - slot.decompiled;
         slot.original = original - offset;
-        return original - low >= offset && high - slot.original >= slot.size && add(slot);
+        return original - low >= offset && high - slot.original >= slot.size && add(slot, s);
     }
     // The pair whose original object holds the `size` bytes at `address` (used by the call being compared, then), or
     // nullptr.
@@ -260,8 +263,8 @@ public:
     }
     // Marks as reached every object the callee of the call being compared has a way to: the arguments, then what the
     // pointers held in a reached object lead to, if the callee was seen to read them (`s`: the frame at the call). The
-    // target of such a pointer is paired if it was not yet. A pointer the callee did not read proves nothing: it may be
-    // left from an object that is gone, or be an integer.
+    // decompiled version's word has to point to the same place of the object's slot; if not, the target is paired anew.
+    // A pointer the callee did not read proves nothing: it may be left from an object that is gone.
     template <class SlotOf, class ReadByte>
     void reach(const frame_snapshot& s, u32 call_r1, u32 entry_r1, SlotOf slot_of, ReadByte read_byte) {
         const u32 low = canonical_address(call_r1), high = canonical_address(entry_r1);
@@ -280,11 +283,13 @@ public:
                         decompiled = (decompiled << 8) | read_byte(from.decompiled + (a - from.original) + k);
                     }
                     bool known = false;
-                    if (std::none_of(pairs_.begin(), pairs_.end(),
-                                     [&](const pointee_pair& p) { return holds(p, original); }))
-                        add_target(original, decompiled, low, high, slot_of, &known);
+                    auto agrees = [&](const pointee_pair& p) {
+                        return holds(p, original) && p.decompiled + (original - p.original) == decompiled;
+                    };
+                    if (std::none_of(pairs_.begin(), pairs_.end(), agrees))
+                        add_target(original, decompiled, low, high, slot_of, &known, &s);
                     for (pointee_pair& to : pairs_)
-                        if (to.reached != call + 1u && holds(to, original)) {
+                        if (to.reached != call + 1u && agrees(to)) {
                             to.reached = call + 1u;
                             more = true;
                         }
@@ -387,10 +392,9 @@ inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee
 // and the word where the callee saves its return address), and any byte the callee left alone (a local too small then
 // changes nothing in this run). The arguments a function gets on the stack would be there too; gc_abi.h refuses such
 // calls when they are compiled. Not seen: an array the decompiled version splits into locals that are all given to the
-// callee; an integer the callee reads that equals the address of an older local, over that local; what a native
-// replacement reads, or writes without the journal; what a callee reads through an address the original itself stored
-// outside its frame, when no call was given one before. Reported though right: a local the callee reaches by a pointer
-// kept outside the frame, or copied by a native replacement.
+// callee; what a native replacement reads, or writes without the journal; what a callee reads through an address the
+// original itself stored outside its frame, when no call was given one before. Reported though right: a local the
+// callee reaches by a pointer kept outside the frame, or copied by a native replacement.
 struct frame_overrun {
     u32 address = 0;
     u8 value = 0; // what the callee wrote or read there
