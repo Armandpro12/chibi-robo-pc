@@ -863,11 +863,12 @@ def load_cases(oracle, bench: Path, game: str, label: str, version: str, wanted:
 
 
 def globals_addresses(game_cfg: dict, version: str) -> list[int]:
-    """The address of every global identifier in `version`, in identifier order (0 = absent there)."""
+    """The guest address of every global identifier in `version`, in identifier order (0 = absent there)."""
     import decomp_globals as dg
     if dg.table_path(game_cfg) is None:
         return []
-    return [row.addresses.get(version) or 0 for row in dg.identifiers(dg.read_table(game_cfg))]
+    rows = dg.guest_rows(game_cfg, version, dg.read_table(game_cfg))
+    return [row.addresses.get(version) or 0 for row in dg.identifiers(rows)]
 
 
 # --- the command -------------------------------------------------------------------------------------------------------

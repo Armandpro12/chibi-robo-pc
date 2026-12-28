@@ -1,0 +1,19 @@
+# Synthetic cases of the decompilation oracle for wobj_load (format: runtime/core/decomp/gc_oracle.cpp,
+# "Synthetic cases"). Hand-written starting states with invented values (no game data). In a synthetic case the callees
+# do not run: one `call` line each (HSD_WObjSetPosition, HSD_RObjRemoveAll, HSD_RObjLoadDesc, HSD_RObjResolveRefsAll).
+# World position at S (constraints, robj, at +1C); its description at S+80 (position at +4, constraints' description at
+# +10); constraints at S+40 (the old ones) and S+C0 (the new ones), their description at S+A0.
+
+case wobj_load constraints_replaced
+r3 = S
+r4 = S+80
+mem S+1C 4 S+40
+mem S+84 4 3F800000
+mem S+88 4 C0000000
+mem S+8C 4 40400000
+mem S+90 4 S+A0
+call
+call
+call r3 = S+C0
+call
+end

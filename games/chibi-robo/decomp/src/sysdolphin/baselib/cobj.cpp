@@ -6,7 +6,7 @@
 // by their order in the unit, and cbr_decomp's cobj.c has functions of the same names with the same logic and
 // fields: HSD_CObjSetScissor, HSD_CObjSetViewportf, HSD_CObjGetProjectionType, HSD_CObjSetFlags,
 // HSD_CObjClearFlags]. The code was written from the disassembly of both versions (identical in US and PAL).
-// Structures: cobj.h, wobj.h, object.h. Names are this project's [hypothesis] (notes of the decompilation stage).
+// Structures: cobj.h, wobj_cpp.h, object.h. Names are this project's [hypothesis] (notes of the decompilation stage).
 #include "cobj.h"
 
 #include "decomp/gc_abi.h"

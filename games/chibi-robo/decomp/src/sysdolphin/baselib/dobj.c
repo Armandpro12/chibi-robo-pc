@@ -4,8 +4,9 @@
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
- * dobj_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's data are never
- * defined here: declared extern, they are the game's, in its memory.
+ * dobj_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's own data
+ * (class record, strings) are program data, defined for the original compiler only; clang reads the game's, in its
+ * memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names from cbr_decomp's dobj.c
  * (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src, CC0 1.0), TeamOrre/xd-decomp's symbols (CC0 1.0:
@@ -25,8 +26,11 @@
 #include "dobj.h"
 
 #if GC_ORIGINAL_COMPILER
-/* The unit's data (the game's, in its memory). */
-extern HSD_DObjInfo hsdDObj;
+/* The display object class: its info_init, every other field zero until DObjInfoInit fills them. */
+void DObjInfoInit(void);
+HSD_DObjInfo hsdDObj = { { { DObjInfoInit } } };
+
+/* Zero-initialised data of the unit, and the parent class (class.c). */
 extern HSD_ClassInfo hsdClass;
 extern PTR(HSD_ClassInfo) default_class;
 extern PTR(HSD_DObj) current_dobj;
@@ -337,8 +341,43 @@ void DObjAmnesia(PTR(HSD_ClassInfo) info)
     hsdDObj.parent.head.parent->amnesia(info);
 }
 
-/* NonMatching (CodeWarrior): hsdDObj is extern, so the two names are reached by their own relocations, where the
- * original adds 0xFC and 0x114 to the address of hsdDObj (as MObjInfoInit of mobj.c). */
+#if GC_ORIGINAL_COMPILER
+s32 hsdIsDescendantOf(PTR(void) info, PTR(void) ancestor_info);
+
+/* RECONSTRUCTED_STRIPPED: removed by the original linker; rebuilt for the original compiler only, body limited to the
+ * assertion its string imposes [hypothesis] (same string in GGTE01 and GGTP01; the line is not known). Name from
+ * doldecomp/melee (names only). */
+void HSD_DObjSetDefaultClass(PTR(HSD_DObjInfo) info)
+{
+    if (!hsdIsDescendantOf(info, &hsdDObj))
+        DOBJ_ASSERT_FAILED(0, "hsdIsDescendantOf(info, &hsdDObj)");
+}
+
+/* RECONSTRUCTED_STRIPPED: removed by the original linker; rebuilt for the original compiler only, body limited to the
+ * failed search its two messages impose [hypothesis] (same strings in GGTE01 and GGTP01; the line is not known).
+ * Descriptive name, none known. */
+void HSD_DObjCheckPObjInList(PTR(HSD_DObj) dobj, PTR(HSD_PObj) pobj)
+{
+    PTR(HSD_PObj) link;
+
+    for (link = dobj->pobj; link != NULL; link = link->next) {
+        if (link == pobj)
+            return;
+    }
+    OSReport("can not find specified pobj in link.\n");
+    HSD_Panic("dobj.c", 0, "can not find specified pobj in link.");
+}
+
+/* RECONSTRUCTED_STRIPPED: removed by the original linker; rebuilt for the original compiler only, body limited to the
+ * assertion its string imposes [hypothesis] (same string in GGTE01 and GGTP01; the line is not known). Descriptive
+ * name, none known. */
+void HSD_DObjCheckMObj(PTR(HSD_DObj) dobj, PTR(HSD_MObj) mobj)
+{
+    if (dobj->mobj != mobj)
+        DOBJ_ASSERT_FAILED(0, "dobj->mobj == mobj");
+}
+#endif
+
 /* Sets up the display object class: a child of the class of classes, and its functions. */
 void DObjInfoInit(void)
 {

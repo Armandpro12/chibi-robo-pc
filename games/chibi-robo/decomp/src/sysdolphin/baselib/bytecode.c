@@ -191,12 +191,17 @@ static inline f32 SquareRoot(f32 x)
     return x;
 }
 
+/* The angle of (x, y) in radians: straight up or down when x is zero (atan2 is not called). */
+static inline f32 AngleOfPoint(f32 y, f32 x)
+{
+    if (0.0f == x) {
+        return y >= 0.0f ? BC_HALF_PI : -BC_HALF_PI;
+    }
+    return GC_FRSP(atan2(y, x));
+}
+
 /* Runs the program `pc` with the float arguments `args` (nb_args of them) and returns its result (0 without a
  * program). A float is written into its cell as a whole word: the original reads it back from the local's memory.
- * NonMatching (CodeWarrior, three tries, 85.8 % in US and PAL): same instructions, but pc, operand and command sit in
- * r29, r30 and r28 where the original has r28, r29 and r30 (the order of the declarations does not change it); in
- * BC_ATAN2 the original loads `popped` before the constant 0; the original copies command into r4 for OSReport
- * before the command switch, ours in its default case.
  * Branch markers (gc_path.h) are not written: the function stays disabled (never run by the reference scenarios). */
 f32 HSD_ByteCodeEval(PTR(BE(u8)) pc, PTR(BCValue) args, u32 nb_args)
 {
@@ -204,12 +209,10 @@ f32 HSD_ByteCodeEval(PTR(BE(u8)) pc, PTR(BCValue) args, u32 nb_args)
     PTR(BCStack) cell;
     s32 operand_count = 0; /* bytes of the operand still to read */
     u32 operand;
-    s32 command;           /* the last command read */
+    u8 command;            /* the last command read */
     u32 i;
-    f32 popped;            /* the right operand of a float command, or the program's result */
     f32 result;            /* a float result, written into its cell as a word (BC_WORD_OF) */
-    f32 left_float;        /* the left operand of BC_ATAN2 */
-    f32 angle;
+    f32 popped;            /* the right operand of a float command, or the program's result */
     s32 right;             /* the right operand of an integer command */
     s32 left;
 
@@ -301,7 +304,8 @@ f32 HSD_ByteCodeEval(PTR(BE(u8)) pc, PTR(BCValue) args, u32 nb_args)
             break;
         case BC_INT_TO_FLOAT:
             BC_ASSERT_STACK(381);
-            result = (f32)stack->value.i;
+            left = stack->value.i; /* the integer, then its conversion: the original converts from a register */
+            result = (f32)left;
             stack->value.word = BC_WORD_OF(result);
             break;
         case BC_NEG_FLOAT:
@@ -493,14 +497,7 @@ f32 HSD_ByteCodeEval(PTR(BE(u8)) pc, PTR(BCValue) args, u32 nb_args)
             BC_ASSERT_TWO_VALUES(590);
             popped = stack->value.f;
             stack = HSD_SListRemove(stack);
-            /* Straight up or down when the right operand is zero (atan2 is not called). */
-            left_float = stack->value.f;
-            if (0.0f == popped) {
-                angle = left_float >= 0.0f ? BC_HALF_PI : -BC_HALF_PI;
-            } else {
-                angle = GC_FRSP(atan2(left_float, popped));
-            }
-            result = GC_FRSP(GC_FMUL(BC_RAD_TO_DEG, angle));
+            result = GC_FRSP(GC_FMUL(BC_RAD_TO_DEG, AngleOfPoint(stack->value.f, popped)));
             stack->value.word = BC_WORD_OF(result);
             break;
         case BC_LESS_FLOAT:

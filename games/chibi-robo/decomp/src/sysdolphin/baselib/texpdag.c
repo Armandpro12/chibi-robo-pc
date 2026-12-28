@@ -4,9 +4,9 @@
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
- * texpdag_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's data (its
- * lookup tables, its texts, its empty input) are never defined here: declared extern, they are the game's, in its
- * memory.
+ * texpdag_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's own data
+ * (its lookup tables, its texts, its empty input) are program data, defined for the original compiler only; clang
+ * reads the game's, in its memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. No source of this unit exists in
  * cbr_decomp: written from the disassembly of both versions (identical in US and PAL, the addresses aside). Function
@@ -22,21 +22,21 @@
 #include "decomp/gcsrc.h"
 #include "texp.h"
 
-/* Most stages an expression compiles to (the size of the arrays HSD_TExpCompile gives this unit). */
-#define HSD_TEXP_MAX_NUM 32
-
 #if GC_ORIGINAL_COMPILER
-/* The unit's data (the game's, in its memory): the GX colour argument that reads the colour, then the alpha, of each
- * output register of a stage (registers 0-2, then the previous-stage register), the GX alpha argument that reads its
- * alpha, and the empty input (no node, the constant 0) that replaces an input the simplification removes. */
-extern u32 stage_colour_arg[4];
-extern u32 stage_colour_alpha_arg[4];
-extern u32 stage_alpha_arg[4];
-extern HSD_TEArg zero_input;
-
 /* Functions of other units and libraries this unit calls. */
 void* memset(void* destination, s32 value, u32 size);
 void __assert(const char* file, s32 line, const char* expression);
+
+/* CalcDistance's recursive call. The original inlines two levels of it: the copy at depth 2 makes the call. A plain
+ * call here; the clang companion (texpdag_exports.cpp) follows the depth to mark the original's branches and make its
+ * calls. */
+#define CALC_DISTANCE_INPUT(tevs, dist, tev, num, d) CalcDistance(tevs, dist, tev, num, d)
+
+/* The local arrays HSD_TExpMakeDag gives CalcDistance: the stages found, and their distances from the root. */
+typedef HSD_TExp* DagStages[HSD_TEXP_MAX_NUM];
+typedef s32 DagDistances[HSD_TEXP_MAX_NUM];
+/* Marks the branches of the loop that fills the distances, which the original unrolls by 8 (clang companion). */
+#define DISTANCE_FILL_PATH(num) ((void)0)
 #endif
 
 s32 HSD_TExpSimplify(PTR(HSD_TExp) texp);
@@ -61,40 +61,43 @@ static s32 assign_reg(s32 num, PTR(BE(u32)) dep, PTR(HSD_TExpDag) list, PTR(BE(s
     s32 j;
     PTR(HSD_TETev) tev;
 
-    for (i = num - 1; i >= 0; i--) {
+    for (i = num - 1; GC_TAKEN(i >= 0); i--) { /* tested at the bottom only */
         tev = list[order[i]].tev;
         /* This stage reads the registers of the stages it depends on: one reader less for each. */
         for (j = 0; j < 4; j++) {
-            if (HSD_TExpGetType(tev->c_in[j].exp) == HSD_TE_TEV) {
-                if (tev->c_in[j].sel == HSD_TE_RGB)
+            if (GC_FALLS_THROUGH(HSD_TExpGetType(tev->c_in[j].exp) == HSD_TE_TEV)) {
+                if (GC_FALLS_THROUGH(tev->c_in[j].sel == HSD_TE_RGB))
                     colour_readers[tev->c_in[j].exp->tev.c_dst]--;
                 else
                     alpha_readers[tev->c_in[j].exp->tev.a_dst]--;
             }
-            if (HSD_TExpGetType(tev->a_in[j].exp) == HSD_TE_TEV)
+            if (GC_FALLS_THROUGH(HSD_TExpGetType(tev->a_in[j].exp) == HSD_TE_TEV))
                 alpha_readers[tev->a_in[j].exp->tev.a_dst]--;
+            GC_TAKEN(j + 1 < 4);
         }
         tev = list[order[i]].tev;
-        if (tev->c_ref > 0) {
+        if (GC_FALLS_THROUGH(tev->c_ref > 0)) {
             for (j = 3; j >= 0; j--) {
-                if (colour_readers[j] == 0) {
+                if (GC_FALLS_THROUGH(colour_readers[j] == 0)) {
                     colour_readers[j] = tev->c_ref;
                     tev->c_dst = j;
-                    if (lowest_colour > j)
+                    if (GC_FALLS_THROUGH(lowest_colour > j))
                         lowest_colour = j;
                     break;
                 }
+                GC_TAKEN(j > 0); /* the original counts the turns down in CTR (bdnz) */
             }
         }
-        if (tev->a_ref > 0) {
+        if (GC_FALLS_THROUGH(tev->a_ref > 0)) {
             for (j = 3; j >= 0; j--) {
-                if (alpha_readers[j] == 0) {
+                if (GC_FALLS_THROUGH(alpha_readers[j] == 0)) {
                     alpha_readers[j] = tev->a_ref;
                     tev->a_dst = j;
-                    if (lowest_alpha > j)
+                    if (GC_FALLS_THROUGH(lowest_alpha > j))
                         lowest_alpha = j;
                     break;
                 }
+                GC_TAKEN(j > 0);
             }
         }
     }
@@ -146,25 +149,30 @@ static void order_dag(s32 num, PTR(BE(u32)) dep, PTR(BE(u32)) full_dep, PTR(HSD_
 }
 
 /* Distance of each stage from the root (`dist`, by the stage's index in `tevs`): the longest chain of inputs that
- * leads to it. The original compiler inlines two levels of the recursion. */
+ * leads to it. The original compiler inlines two levels of the recursion (CALC_DISTANCE_INPUT). Branch markers: the
+ * original tests the bound of the search once, then counts its turns down in CTR (bdnz): one marker before the loop,
+ * one at the end of a turn; the loop over the inputs tests its bound at the bottom only. */
 static void CalcDistance(PTR(PTR(HSD_TExp)) tevs, PTR(BE(s32)) dist, PTR(HSD_TExp) tev, s32 num, s32 d)
 {
     s32 i;
-    s32 j;
 
+    GC_FALLS_THROUGH(num > 0); /* the bound, tested once */
     for (i = 0; i < num; i++) {
-        if (tevs[i] == tev) {
-            if (dist[i] < d) {
+        if (GC_FALLS_THROUGH(tevs[i] == tev)) {
+            if (GC_FALLS_THROUGH(dist[i] < d)) {
                 dist[i] = d;
-                for (j = 0; j < 4; j++) {
-                    if (tev->tev.c_in[j].type == HSD_TE_TEV)
-                        CalcDistance(tevs, dist, tev->tev.c_in[j].exp, num, d + 1);
-                    if (tev->tev.a_in[j].type == HSD_TE_TEV)
-                        CalcDistance(tevs, dist, tev->tev.a_in[j].exp, num, d + 1);
+                /* The original reuses the counter for the inputs: the search ends with this stage. */
+                for (i = 0; i < 4; i++) {
+                    if (GC_FALLS_THROUGH(tev->tev.c_in[i].type == HSD_TE_TEV))
+                        CALC_DISTANCE_INPUT(tevs, dist, tev->tev.c_in[i].exp, num, d + 1);
+                    if (GC_FALLS_THROUGH(tev->tev.a_in[i].type == HSD_TE_TEV))
+                        CALC_DISTANCE_INPUT(tevs, dist, tev->tev.a_in[i].exp, num, d + 1);
+                    GC_TAKEN(i + 1 < 4);
                 }
             }
             break;
         }
+        GC_TAKEN(i + 1 < num);
     }
 }
 
@@ -172,8 +180,8 @@ static void CalcDistance(PTR(PTR(HSD_TExp)) tevs, PTR(BE(s32)) dist, PTR(HSD_TEx
  * it, and fills `list` (one node per stage, with the nodes it reads). Returns the number of stages. */
 s32 HSD_TExpMakeDag(PTR(HSD_TExp) root, PTR(HSD_TExpDag) list)
 {
-    PTR(HSD_TExp) tevs[HSD_TEXP_MAX_NUM];
-    BE(s32) dist[HSD_TEXP_MAX_NUM];
+    GC_GUEST_LOCAL(DagStages, tevs);
+    GC_GUEST_LOCAL(DagDistances, dist);
     s32 num;
     s32 i;
     s32 j;
@@ -187,37 +195,45 @@ s32 HSD_TExpMakeDag(PTR(HSD_TExp) root, PTR(HSD_TExpDag) list)
     DAG_ASSERT(238, texpdag_assert_root, "HSD_TExpGetType(root) == HSD_TE_TEV", HSD_TExpGetType(root) == HSD_TE_TEV);
     num = 0;
     tevs[num++] = root;
-    for (j = 0; j < num; j++) {
+    for (j = 0; GC_TAKEN(j < num); j++) { /* tested at the bottom only */
         DAG_ASSERT(246, texpdag_assert_max, "j<HSD_TEXP_MAX_NUM", j < HSD_TEXP_MAX_NUM);
         tev = tevs[j];
         for (i = 0; i < 4; i++) {
-            if (tev->tev.c_in[i].type == HSD_TE_TEV) {
+            if (GC_FALLS_THROUGH(tev->tev.c_in[i].type == HSD_TE_TEV)) {
+                GC_FALLS_THROUGH(num > 0); /* the bound, tested once */
                 for (k = 0; k < num; k++) {
-                    if (tevs[k] == tev->tev.c_in[i].exp)
+                    if (GC_TAKEN(tevs[k] == tev->tev.c_in[i].exp))
                         break;
+                    GC_TAKEN(k + 1 < num);
                 }
-                if (k >= num)
+                if (GC_FALLS_THROUGH(k >= num))
                     tevs[num++] = tev->tev.c_in[i].exp;
             }
+            GC_TAKEN(i + 1 < 4);
         }
         for (i = 0; i < 4; i++) {
-            if (tev->tev.a_in[i].type == HSD_TE_TEV) {
+            if (GC_FALLS_THROUGH(tev->tev.a_in[i].type == HSD_TE_TEV)) {
+                GC_FALLS_THROUGH(num > 0); /* the bound, tested once */
                 for (k = 0; k < num; k++) {
-                    if (tevs[k] == tev->tev.a_in[i].exp)
+                    if (GC_TAKEN(tevs[k] == tev->tev.a_in[i].exp))
                         break;
+                    GC_TAKEN(k + 1 < num);
                 }
-                if (k >= num)
+                if (GC_FALLS_THROUGH(k >= num))
                     tevs[num++] = tev->tev.a_in[i].exp;
             }
+            GC_TAKEN(i + 1 < 4);
         }
     }
 
+    DISTANCE_FILL_PATH(num);
     for (i = 0; i < num; i++)
         dist[i] = -1;
-    CalcDistance(GC_ADDRESS_OF(tevs[0]), GC_ADDRESS_OF(dist[0]), tevs[0], num, 0);
-    for (i = 0; i < num; i++) {
+    GC_CALL(CalcDistance)(GC_ADDRESS_OF(tevs[0]), GC_ADDRESS_OF(dist[0]), tevs[0], num, 0);
+    for (i = 0; GC_TAKEN(i < num); i++) { /* tested at the bottom only */
+        GC_FALLS_THROUGH(i + 1 < num);    /* the bound, tested once */
         for (j = i + 1; j < num; j++) {
-            if (dist[j - 1] > dist[j]) {
+            if (GC_FALLS_THROUGH(dist[j - 1] > dist[j])) {
                 swap = dist[j - 1];
                 dist[j - 1] = dist[j];
                 dist[j] = swap;
@@ -225,10 +241,11 @@ s32 HSD_TExpMakeDag(PTR(HSD_TExp) root, PTR(HSD_TExpDag) list)
                 tevs[j - 1] = tevs[j];
                 tevs[j] = tev;
             }
+            GC_TAKEN(j + 1 < num);
         }
     }
 
-    for (i = num - 1; i >= 0; i--) {
+    for (i = num - 1; GC_TAKEN(i >= 0); i--) { /* tested at the bottom only */
         node = GC_ADDRESS_OF(list[i]);
         node->idx = i;
         node->nb_ref = 0;
@@ -236,42 +253,52 @@ s32 HSD_TExpMakeDag(PTR(HSD_TExp) root, PTR(HSD_TExpDag) list)
         node->tev = GC_ADDRESS_OF(tevs[i]->tev);
         tev = tevs[i];
         for (j = 0; j < 4; j++) {
-            if (tev->tev.c_in[j].type == HSD_TE_TEV) {
+            if (GC_FALLS_THROUGH(tev->tev.c_in[j].type == HSD_TE_TEV)) {
+                GC_FALLS_THROUGH(i < num); /* the bound, tested once */
                 for (l = i; l < num; l++) {
-                    if (tev->tev.c_in[j].exp == tevs[l]) {
+                    if (GC_FALLS_THROUGH(tev->tev.c_in[j].exp == tevs[l])) {
                         input = GC_ADDRESS_OF(list[l]);
+                        GC_FALLS_THROUGH(node->nb_dep > 0); /* the bound, tested once */
                         for (k = 0; k < node->nb_dep; k++) {
-                            if (node->depend[k] == input)
+                            if (GC_TAKEN(node->depend[k] == input))
                                 break;
+                            GC_TAKEN(k + 1 < node->nb_dep);
                         }
-                        if (k >= node->nb_dep) {
+                        if (GC_FALLS_THROUGH(k >= node->nb_dep)) {
                             node->depend[node->nb_dep++] = input;
                             input->nb_ref++;
                         }
                         break;
                     }
+                    GC_TAKEN(l + 1 < num);
                 }
                 DAG_ASSERT(325, texpdag_assert_input, "l < num", l < num);
             }
+            GC_TAKEN(j + 1 < 4);
         }
         for (j = 0; j < 4; j++) {
-            if (tev->tev.a_in[j].type == HSD_TE_TEV) {
+            if (GC_FALLS_THROUGH(tev->tev.a_in[j].type == HSD_TE_TEV)) {
+                GC_FALLS_THROUGH(i < num); /* the bound, tested once */
                 for (l = i; l < num; l++) {
-                    if (tev->tev.a_in[j].exp == tevs[l]) {
+                    if (GC_FALLS_THROUGH(tev->tev.a_in[j].exp == tevs[l])) {
                         input = GC_ADDRESS_OF(list[l]);
+                        GC_FALLS_THROUGH(node->nb_dep > 0); /* the bound, tested once */
                         for (k = 0; k < node->nb_dep; k++) {
-                            if (node->depend[k] == input)
+                            if (GC_TAKEN(node->depend[k] == input))
                                 break;
+                            GC_TAKEN(k + 1 < node->nb_dep);
                         }
-                        if (k >= node->nb_dep) {
+                        if (GC_FALLS_THROUGH(k >= node->nb_dep)) {
                             node->depend[node->nb_dep++] = input;
                             input->nb_ref++;
                         }
                         break;
                     }
+                    GC_TAKEN(l + 1 < num);
                 }
                 DAG_ASSERT(347, texpdag_assert_input, "l < num", l < num);
             }
+            GC_TAKEN(j + 1 < 4);
         }
     }
     return num;
@@ -306,6 +333,15 @@ static inline void make_full_dependancy_mtx(s32 num, PTR(BE(u32)) dep, PTR(BE(u3
         }
     } while (changed);
 }
+
+#if GC_ORIGINAL_COMPILER
+/* The GX argument that reads each output register of a stage (registers 0-2, then the previous-stage register): its
+ * colour, then its alpha, for a colour input (GX_CC_C0, _C1, _C2, _CPREV, then GX_CC_A0...); its alpha for an alpha
+ * input (GX_CA_A0...). */
+u32 stage_colour_arg[4] = { 2, 4, 6, 0 };
+u32 stage_colour_alpha_arg[4] = { 3, 5, 7, 1 };
+u32 stage_alpha_arg[4] = { 1, 2, 3, 0 };
+#endif
 
 /* Order of the stages of a graph (`result`, last stage first) and the colour registers they write: the order that
  * needs the fewest registers. Marks the registers used in `resource` and gives each input read from another stage
@@ -353,6 +389,12 @@ void HSD_TExpSchedule(s32 num, PTR(HSD_TExpDag) list, PTR(PTR(HSD_TExp)) result,
         }
     }
 }
+
+#if GC_ORIGINAL_COMPILER
+/* The empty input that replaces an input the simplification removes: no node, the constant 0 (selection 7), its GX
+ * argument not chosen yet (0xFF). */
+HSD_TEArg zero_input = { 0, 7, 0xFF, 0, NULL };
+#endif
 
 /* Simplifies the stages that feed this one, then replaces an input that only passes on a value (a stage that adds
  * nothing to its fourth input, or that computes nothing) by that value. Returns 1 if anything changed. */

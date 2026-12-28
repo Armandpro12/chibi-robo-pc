@@ -4,8 +4,9 @@
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
- * texp_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's data (its
- * lookup tables, its texts) are never defined here: declared extern, they are the game's, in its memory.
+ * texp_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's own data
+ * (its lookup tables, its texts) are program data, defined for the original compiler only; clang reads the game's, in
+ * its memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Function names, logic and the order of the
  * unit from cbr_decomp's texp.c (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src/sysdolphin/baselib,
@@ -25,19 +26,6 @@
 #include "texp.h"
 
 #if GC_ORIGINAL_COMPILER
-/* The unit's lookup tables (the game's, in its memory): the GX arguments of the alpha and the colour of colour
- * registers 4-7 for a colour input, the GX arguments of their alpha for an alpha input, the constant colour selections of one component of constant registers 0-3 and of a whole register,
- * the constant alpha selections of one component, the output register of a stage by its destination, and the
- * registers HSD_TExpSetReg loads (constant colours 0-3, colour registers 4-6). */
-extern u32 register_alpha_args[4];
-extern u32 register_colour_args[4];
-extern u32 register_alpha_input_args[4];
-extern u32 konst_component_colour_sel[4][4];
-extern u32 konst_colour_sel[4];
-extern u32 konst_component_alpha_sel[4][4];
-extern u32 stage_output_register[4];
-extern u32 colour_register_id[7];
-
 /* Functions of other units and libraries this unit calls. */
 void* hsdAllocMemPiece(s32 size);
 void hsdFreeMemPiece(void* piece, s32 size);
@@ -72,6 +60,16 @@ s32 HSD_TExpSimplify2(HSD_TExp* texp);
  * the clang companion (texp_exports.cpp) follows the depth to mark the original's branches and make its calls. */
 #define TEXP_UNREF_TYPE(texp) HSD_TExpGetType(texp)
 #define TEXP_UNREF_INPUT(texp, sel) HSD_TExpUnref(texp, sel)
+/* HSD_TExpSetupTev's call of HSD_TExpSetReg (the clang companion calls the game's code: HSD_TExpSetReg is not enabled
+ * there, functions.tsv). */
+#define TEXP_SET_REG(texp) HSD_TExpSetReg(texp)
+/* HSD_TExpCompile's references to the root's colour and alpha: HSD_TExpRef inlined with a constant selection, so
+ * without its test of the selection (marked so by the clang companion). */
+#define TEXP_REF_ROOT(texp, sel) HSD_TExpRef(texp, sel)
+
+/* The local arrays HSD_TExpCompile gives HSD_TExpMakeDag and HSD_TExpSchedule. */
+typedef HSD_TExp* TExpOrder[HSD_TEXP_MAX_NUM];
+typedef HSD_TExpDag TExpDagList[HSD_TEXP_MAX_NUM];
 #endif
 
 /* Kind of a node: zero for no node, texture or raster for the two marker pointers, otherwise the node's own type. */
@@ -148,8 +146,9 @@ void HSD_TExpUnref(PTR(HSD_TExp) texp, u8 sel)
     }
 }
 
-/* A new stage node, from the memory pieces. */
-static inline PTR(HSD_TExp) TevAlloc(void)
+/* A new stage node, from the memory pieces. (Not `inline`: the original's strings follow the order of a plain static
+ * function.) */
+static PTR(HSD_TExp) TevAlloc(void)
 {
     PTR(HSD_TExp) texp = GC_PTR_CAST(HSD_TExp, hsdAllocMemPiece(sizeof(HSD_TETev)));
     TEXP_ASSERT(63, texp_assert_texp, texp);
@@ -167,7 +166,7 @@ static inline PTR(HSD_TExp) CnstAlloc(void)
 /* Gives a stage or constant node back to the memory pieces. */
 static inline void HSD_TExpFree(PTR(HSD_TExp) texp)
 {
-    switch (HSD_TExpGetType(texp)) {
+    switch (GC_PATH_SWITCH(HSD_TExpGetType(texp), input_ref_kind_path)) {
     case HSD_TE_TEV:
         hsdFreeMemPiece(texp, sizeof(HSD_TETev));
         break;
@@ -186,10 +185,10 @@ PTR(HSD_TExp) HSD_TExpFreeList(PTR(HSD_TExp) texp_list, s32 type, s32 all)
     PTR(HSD_TExp) next;
 
     handle = &texp_list;
-    if (all != 0) {
-        while (*handle != NULL) {
-            if (type == HSD_TE_ALL || type == (*handle)->type) {
-                switch ((*handle)->type) {
+    if (GC_FALLS_THROUGH(all != 0)) {
+        while (GC_TAKEN(*handle != NULL)) { /* tested at the bottom only */
+            if (GC_TAKEN(type == HSD_TE_ALL) || GC_FALLS_THROUGH(type == (*handle)->type)) {
+                switch (GC_PATH_SWITCH((*handle)->type, input_ref_kind_path)) {
                 case HSD_TE_TEV:
                     next = (*handle)->tev.next;
                     HSD_TExpFree(*handle);
@@ -201,43 +200,43 @@ PTR(HSD_TExp) HSD_TExpFreeList(PTR(HSD_TExp) texp_list, s32 type, s32 all)
                     *handle = next;
                     continue;
                 default:
-                    TEXP_ASSERT(220, texp_assert_zero, 0);
+                    TEXP_FAIL(220, texp_assert_zero);
                 }
             }
             handle = &(*handle)->tev.next;
         }
     } else {
-        if (type == HSD_TE_ALL || type == HSD_TE_TEV) {
-            for (texp = texp_list; texp != NULL; texp = texp->tev.next) {
-                switch (texp->type) {
+        if (GC_TAKEN(type == HSD_TE_ALL) || GC_FALLS_THROUGH(type == HSD_TE_TEV)) {
+            for (texp = texp_list; GC_TAKEN(texp != NULL); texp = texp->tev.next) { /* tested at the bottom only */
+                switch (GC_PATH_SWITCH(texp->type, stage_only_path)) {
                 case HSD_TE_TEV:
-                    if (texp->tev.c_ref == 0 && texp->tev.c_ref == 0) {
-                        HSD_TExpUnref(texp, HSD_TE_RGB);
-                        HSD_TExpUnref(texp, HSD_TE_A);
+                    if (GC_FALLS_THROUGH(texp->tev.c_ref == 0) && GC_FALLS_THROUGH(texp->tev.c_ref == 0)) {
+                        GC_CALL(HSD_TExpUnref)(texp, HSD_TE_RGB);
+                        GC_CALL(HSD_TExpUnref)(texp, HSD_TE_A);
                     }
                     break;
                 }
             }
         }
-        while (*handle != NULL) {
-            if (type == HSD_TE_ALL || type == (*handle)->type) {
-                switch ((*handle)->type) {
+        while (GC_TAKEN(*handle != NULL)) { /* tested at the bottom only */
+            if (GC_TAKEN(type == HSD_TE_ALL) || GC_FALLS_THROUGH(type == (*handle)->type)) {
+                switch (GC_PATH_SWITCH((*handle)->type, input_ref_kind_path)) {
                 case HSD_TE_TEV:
-                    if ((*handle)->tev.c_ref != 0 || (*handle)->tev.a_ref != 0)
+                    if (GC_TAKEN((*handle)->tev.c_ref != 0) || GC_TAKEN((*handle)->tev.a_ref != 0))
                         break;
                     next = (*handle)->tev.next;
                     HSD_TExpFree(*handle);
                     *handle = next;
                     continue;
                 case HSD_TE_CNST:
-                    if ((*handle)->cnst.ref != 0)
+                    if (GC_TAKEN((*handle)->cnst.ref != 0))
                         break;
                     next = (*handle)->tev.next;
                     HSD_TExpFree(*handle);
                     *handle = next;
                     continue;
                 default:
-                    TEXP_ASSERT(268, texp_assert_zero, 0);
+                    TEXP_FAIL(268, texp_assert_zero);
                 }
             }
             handle = &(*handle)->tev.next;
@@ -345,7 +344,7 @@ void HSD_TExpColorInSub(PTR(HSD_TETev) tev, s32 sel, PTR(HSD_TExp) exp, s32 idx)
     tev->c_in[idx].exp = exp;
     tev->c_in[idx].arg = HSD_TE_UNDEF;
 
-    switch (sel) {
+    switch (GC_PATH_SWITCH(sel, colour_selection_path)) {
     case HSD_TE_0:
         tev->c_in[idx].arg = GX_CC_ZERO;
         tev->c_in[idx].type = HSD_TE_ZERO;
@@ -388,37 +387,42 @@ void HSD_TExpColorInSub(PTR(HSD_TETev) tev, s32 sel, PTR(HSD_TExp) exp, s32 idx)
             ksel = GX_TEV_KCSEL_7_8;
             break;
         default:
-            TEXP_ASSERT(500, texp_assert_zero, 0);
+            TEXP_FAIL(500, texp_assert_zero);
             break;
         }
         /* The original stops the game when the stage already selects this same constant (sic). */
-        if (tev->kcsel == HSD_TE_UNDEF)
+        if (GC_FALLS_THROUGH(tev->kcsel == HSD_TE_UNDEF))
             tev->kcsel = ksel;
-        else if (tev->kcsel == ksel)
+        else if (GC_FALLS_THROUGH(tev->kcsel == ksel))
             HSD_Panic(GC_TEXT(texp_file, "texp.c"), 505,
                       GC_TEXT(texp_panic_konst, "tev can't select multiple konst input.\n"));
         tev->c_in[idx].type = HSD_TE_KONST;
         break;
     default:
-        switch (tev->c_in[idx].type) {
+        switch (GC_PATH_SWITCH(tev->c_in[idx].type, input_kind_path)) {
         case HSD_TE_ZERO:
             tev->c_in[idx].type = HSD_TE_ZERO;
             tev->c_in[idx].sel = HSD_TE_0;
             tev->c_in[idx].arg = GX_CC_ZERO;
             break;
         case HSD_TE_TEV:
-            TEXP_ASSERT(521, texp_assert_tev_sel, sel == HSD_TE_RGB || sel == HSD_TE_A);
-            TEXP_ASSERT(523, texp_assert_tev_rgb_clamp, idx == 3 || sel != HSD_TE_RGB || exp->tev.c_clamp);
-            TEXP_ASSERT(524, texp_assert_tev_a_clamp, idx == 3 || sel != HSD_TE_A || exp->tev.a_clamp);
-            HSD_TExpRef(tev->c_in[idx].exp, tev->c_in[idx].sel);
+            TEXP_ASSERT_MSG(521, texp_assert_tev_sel, "sel == HSD_TE_RGB || sel == HSD_TE_A",
+                            GC_TAKEN(sel == HSD_TE_RGB) || GC_FALLS_THROUGH(sel == HSD_TE_A));
+            TEXP_ASSERT_MSG(523, texp_assert_tev_rgb_clamp, "idx == 3 || sel != HSD_TE_RGB || exp->tev.c_clamp",
+                            GC_TAKEN(idx == 3) || GC_TAKEN(sel != HSD_TE_RGB) ||
+                                GC_FALLS_THROUGH(exp->tev.c_clamp != 0));
+            TEXP_ASSERT_MSG(524, texp_assert_tev_a_clamp, "idx == 3 || sel != HSD_TE_A || exp->tev.a_clamp",
+                            GC_TAKEN(idx == 3) || GC_TAKEN(sel != HSD_TE_A) ||
+                                GC_FALLS_THROUGH(exp->tev.a_clamp != 0));
+            TExpRefInput(tev->c_in[idx].exp, tev->c_in[idx].sel);
             break;
         case HSD_TE_CNST:
             tev->c_in[idx].sel = exp->cnst.comp;
-            HSD_TExpRef(tev->c_in[idx].exp, tev->c_in[idx].sel);
+            TExpRefInput(tev->c_in[idx].exp, tev->c_in[idx].sel);
             break;
         case HSD_TE_TEX:
             swap = HSD_TE_UNDEF;
-            switch (sel) {
+            switch (GC_PATH_SWITCH(sel, component_path)) {
             case HSD_TE_RGB:
                 tev->c_in[idx].arg = GX_CC_TEXC;
                 swap = GX_TEV_SWAP0;
@@ -439,17 +443,18 @@ void HSD_TExpColorInSub(PTR(HSD_TETev) tev, s32 sel, PTR(HSD_TExp) exp, s32 idx)
                 tev->c_in[idx].arg = GX_CC_TEXA;
                 break;
             default:
-                TEXP_ASSERT(559, texp_assert_zero, 0);
+                TEXP_FAIL(559, texp_assert_zero);
                 break;
             }
-            if (tev->tex_swap == HSD_TE_UNDEF)
+            if (GC_FALLS_THROUGH(tev->tex_swap == HSD_TE_UNDEF))
                 tev->tex_swap = swap;
             else
-                TEXP_ASSERT(564, texp_assert_tex_swap, swap == HSD_TE_UNDEF || tev->tex_swap == swap);
+                TEXP_ASSERT_MSG(564, texp_assert_tex_swap, "swap == HSD_TE_UNDEF || tev->tex_swap == swap",
+                                GC_TAKEN(swap == HSD_TE_UNDEF) || GC_FALLS_THROUGH(tev->tex_swap == swap));
             break;
         case HSD_TE_RAS:
             swap = HSD_TE_UNDEF;
-            switch (sel) {
+            switch (GC_PATH_SWITCH(sel, component_path)) {
             case HSD_TE_RGB:
                 tev->c_in[idx].arg = GX_CC_RASC;
                 swap = GX_TEV_SWAP0;
@@ -470,20 +475,21 @@ void HSD_TExpColorInSub(PTR(HSD_TETev) tev, s32 sel, PTR(HSD_TExp) exp, s32 idx)
                 tev->c_in[idx].arg = GX_CC_RASA;
                 break;
             default:
-                TEXP_ASSERT(607, texp_assert_zero, 0);
+                TEXP_FAIL(607, texp_assert_zero);
                 break;
             }
-            if (tev->ras_swap == HSD_TE_UNDEF)
+            if (GC_FALLS_THROUGH(tev->ras_swap == HSD_TE_UNDEF))
                 tev->ras_swap = swap;
             else
-                TEXP_ASSERT(612, texp_assert_ras_swap, swap == HSD_TE_UNDEF || tev->ras_swap == swap);
+                TEXP_ASSERT_MSG(612, texp_assert_ras_swap, "swap == HSD_TE_UNDEF || tev->ras_swap == swap",
+                                GC_TAKEN(swap == HSD_TE_UNDEF) || GC_FALLS_THROUGH(tev->ras_swap == swap));
             break;
         default:
-            TEXP_ASSERT(630, texp_assert_zero, 0);
+            TEXP_FAIL(630, texp_assert_zero);
             break;
         }
     }
-    HSD_TExpUnref(prev.exp, prev.sel);
+    GC_CALL(HSD_TExpUnref)(prev.exp, prev.sel);
 }
 
 /* Feeds the four colour inputs of a stage. */
@@ -627,6 +633,24 @@ void HSD_TExpOrder(PTR(HSD_TExp) texp, PTR(HSD_TObj) tex, s32 chan)
     }
     texp->tev.chan = (u8)chan;
 }
+
+#if GC_ORIGINAL_COMPILER
+/* The GX arguments of the alpha, then of the colour, of colour registers 4-7 for a colour input (GX_CC_A0, _A1, _A2,
+ * _APREV; GX_CC_C0...), and of their alpha for an alpha input (GX_CA_A0...). */
+u32 register_alpha_args[4] = { 3, 5, 7, 1 };
+u32 register_colour_args[4] = { 2, 4, 6, 0 };
+u32 register_alpha_input_args[4] = { 1, 2, 3, 0 };
+/* The constant colour selections of constant registers 0-3: one component (red, green, blue, alpha:
+ * GX_TEV_KCSEL_K0_R...), then the whole colour (GX_TEV_KCSEL_K0...); then the constant alpha selections of one
+ * component (GX_TEV_KASEL_K0_R...). */
+u32 konst_component_colour_sel[4][4] = {
+    { 0x10, 0x14, 0x18, 0x1C }, { 0x11, 0x15, 0x19, 0x1D }, { 0x12, 0x16, 0x1A, 0x1E }, { 0x13, 0x17, 0x1B, 0x1F }
+};
+u32 konst_colour_sel[4] = { 0x0C, 0x0D, 0x0E, 0x0F };
+u32 konst_component_alpha_sel[4][4] = {
+    { 0x10, 0x14, 0x18, 0x1C }, { 0x11, 0x15, 0x19, 0x1D }, { 0x12, 0x16, 0x1A, 0x1E }, { 0x13, 0x17, 0x1B, 0x1F }
+};
+#endif
 
 /* Feeds colour input `idx` of the stage from a colour register (4-7): the one its constant is assigned to, or the
  * first free one, then reserved in `res` (its alpha for a one-component constant, its colour otherwise). 0 on
@@ -938,6 +962,11 @@ s32 TExpAssignReg(PTR(HSD_TExp) texp, PTR(HSD_TExpRes) res)
     return 0;
 }
 
+#if GC_ORIGINAL_COMPILER
+/* The output register of a stage by its destination: GX_TEVREG0, GX_TEVREG1, GX_TEVREG2, GX_TEVPREV. */
+u32 stage_output_register[4] = { 1, 2, 3, 0 };
+#endif
+
 /* A stage setting, or `undefined_value` when it was never set (HSD_TE_UNDEF). */
 static inline u32 TExpSetting(u8 value, u32 undefined_value)
 {
@@ -1038,6 +1067,11 @@ void TExp2TevDesc(PTR(HSD_TExp) texp, PTR(HSD_TExpTevDesc) desc, PTR(BE(s32)) in
     }
     tevdesc->tevconf.mode = GX_TC_LINEAR;
 }
+
+#if GC_ORIGINAL_COMPILER
+/* The registers HSD_TExpSetReg loads: constant colours 0-3 (GX_KCOLOR0...), colour registers 4-6 (GX_TEVREG0...). */
+u32 colour_register_id[7] = { 0, 1, 2, 3, 1, 2, 3 };
+#endif
 
 /* A colour component computed from a constant's value, clamped to [0, 255]. */
 static inline s32 HSD_ClampColorByte(s32 value)
@@ -1168,9 +1202,9 @@ void HSD_TExpSetReg(PTR(HSD_TExp) clist)
 /* Loads the constants' registers, then sets up each compiled stage, with the map and coordinates of its texture. */
 void HSD_TExpSetupTev(PTR(HSD_TExpTevDesc) tevdesc, PTR(HSD_TExp) texp)
 {
-    HSD_TExpSetReg(texp);
-    for (; tevdesc != NULL; tevdesc = GC_PTR_CAST(HSD_TExpTevDesc, tevdesc->desc.next)) {
-        if (tevdesc->tobj != NULL) {
+    TEXP_SET_REG(texp);
+    for (; GC_TAKEN(tevdesc != NULL); tevdesc = GC_PTR_CAST(HSD_TExpTevDesc, tevdesc->desc.next)) {
+        if (GC_FALLS_THROUGH(tevdesc->tobj != NULL)) {
             tevdesc->desc.map = tevdesc->tobj->id;
             tevdesc->desc.coord = tevdesc->tobj->coord;
         }
@@ -1187,41 +1221,43 @@ s32 HSD_TExpCompile(PTR(HSD_TExp) texp, PTR(PTR(HSD_TExpTevDesc)) tevdesc, PTR(P
     s32 num;
     s32 i;
     s32 val;
-    HSD_TExpRes res;
-    PTR(HSD_TExp) order[32];
-    HSD_TExpDag list[32];
-    BE(s32) init_cprev = 1;
-    BE(s32) init_aprev = 1;
+    GC_GUEST_LOCAL(HSD_TExpRes, res);
+    GC_GUEST_LOCAL(TExpOrder, order);
+    GC_GUEST_LOCAL(TExpDagList, list);
+    GC_GUEST_LOCAL(BE(s32), init_cprev);
+    GC_GUEST_LOCAL(BE(s32), init_aprev);
     PTR(HSD_TExpTevDesc) tdesc;
 
+    init_cprev = 1;
+    init_aprev = 1;
     TEXP_ASSERT(1616, texp_assert_tevdesc, tevdesc);
     TEXP_ASSERT_MSG(1617, texp_assert_list, "texp_list", texp_list);
-    memset(&res, 0, sizeof(HSD_TExpRes));
-    HSD_TExpRef(texp, HSD_TE_RGB);
-    HSD_TExpRef(texp, HSD_TE_A);
+    memset(GC_ADDRESS_OF(res), 0, sizeof(HSD_TExpRes));
+    TEXP_REF_ROOT(texp, HSD_TE_RGB);
+    TEXP_REF_ROOT(texp, HSD_TE_A);
     HSD_TExpSimplify(texp);
 
-    num = HSD_TExpMakeDag(texp, list);
-    HSD_TExpSchedule(num, list, order, &res);
-    for (i = 0; i < num; i++) {
-        val = TExpAssignReg(order[i], GC_ADDRESS_OF(res));
+    num = HSD_TExpMakeDag(texp, GC_ADDRESS_OF(list[0]));
+    HSD_TExpSchedule(num, GC_ADDRESS_OF(list[0]), GC_ADDRESS_OF(order[0]), GC_ADDRESS_OF(res));
+    for (i = 0; GC_TAKEN(i < num); i++) { /* tested at the bottom only, as the next two loops */
+        val = GC_CALL(TExpAssignReg)(order[i], GC_ADDRESS_OF(res));
         TEXP_ASSERT_MSG(1649, texp_assert_val, "val >= 0", val >= 0);
     }
-    for (i = num - 1; i >= 0; i--)
+    for (i = num - 1; GC_TAKEN(i >= 0); i--)
         HSD_TExpSimplify2(order[i]);
 
-    num = HSD_TExpMakeDag(texp, list);
-    HSD_TExpSchedule(num, list, order, &res);
+    num = HSD_TExpMakeDag(texp, GC_ADDRESS_OF(list[0]));
+    HSD_TExpSchedule(num, GC_ADDRESS_OF(list[0]), GC_ADDRESS_OF(order[0]), GC_ADDRESS_OF(res));
     *tevdesc = NULL;
-    for (i = 0; i < num; i++) {
+    for (i = 0; GC_TAKEN(i < num); i++) {
         tdesc = GC_PTR_CAST(HSD_TExpTevDesc, hsdAllocMemPiece(sizeof(HSD_TExpTevDesc)));
         tdesc->desc.stage = HSD_Index2TevStage(i);
-        TExp2TevDesc(order[num - i - 1], tdesc, GC_ADDRESS_OF(init_cprev), GC_ADDRESS_OF(init_aprev));
-        tdesc->desc.next = GC_ADDRESS_OF((*tevdesc)->desc);
+        GC_CALL(TExp2TevDesc)(order[num - i - 1], tdesc, GC_ADDRESS_OF(init_cprev), GC_ADDRESS_OF(init_aprev));
+        tdesc->desc.next = GC_PTR_CAST(HSD_TevDesc, *tevdesc);
         *tevdesc = tdesc;
     }
-    *texp_list = HSD_TExpFreeList(*texp_list, HSD_TE_TEV, 1);
-    *texp_list = HSD_TExpFreeList(*texp_list, HSD_TE_CNST, 0);
+    *texp_list = GC_CALL(HSD_TExpFreeList)(*texp_list, HSD_TE_TEV, 1);
+    *texp_list = GC_CALL(HSD_TExpFreeList)(*texp_list, HSD_TE_CNST, 0);
     return num;
 }
 

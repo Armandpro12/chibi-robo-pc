@@ -319,25 +319,41 @@ s32 HSD_Channel2Num(s32 channel)
 u32 HSD_Index2TevStage(u32 index)
 {
     switch (GC_PATH_JUMP_TABLE(index, GX_MAX_TEVSTAGE)) {
-    case 0: return 0;
-    case 1: return 1;
-    case 2: return 2;
-    case 3: return 3;
-    case 4: return 4;
-    case 5: return 5;
-    case 6: return 6;
-    case 7: return 7;
-    case 8: return 8;
-    case 9: return 9;
-    case 10: return 10;
-    case 11: return 11;
-    case 12: return 12;
-    case 13: return 13;
-    case 14: return 14;
-    case 15: return 15;
+    case 0:
+        return 0;
+    case 1:
+        return 1;
+    case 2:
+        return 2;
+    case 3:
+        return 3;
+    case 4:
+        return 4;
+    case 5:
+        return 5;
+    case 6:
+        return 6;
+    case 7:
+        return 7;
+    case 8:
+        return 8;
+    case 9:
+        return 9;
+    case 10:
+        return 10;
+    case 11:
+        return 11;
+    case 12:
+        return 12;
+    case 13:
+        return 13;
+    case 14:
+        return 14;
+    case 15:
+        return 15;
     }
     HSD_ASSERT_FAILED(775);
-    return 15;
+    return GX_MAX_TEVSTAGE - 1; /* the last stage */
 }
 
 /* Number of TEV stages up to and including a stage identifier (1 to 16). An identifier past the last stage fails an
@@ -345,22 +361,38 @@ u32 HSD_Index2TevStage(u32 index)
 u32 HSD_TevStage2Num(u32 stage)
 {
     switch (GC_PATH_JUMP_TABLE(stage, GX_MAX_TEVSTAGE)) {
-    case 0: return 1;
-    case 1: return 2;
-    case 2: return 3;
-    case 3: return 4;
-    case 4: return 5;
-    case 5: return 6;
-    case 6: return 7;
-    case 7: return 8;
-    case 8: return 9;
-    case 9: return 10;
-    case 10: return 11;
-    case 11: return 12;
-    case 12: return 13;
-    case 13: return 14;
-    case 14: return 15;
-    case 15: return 16;
+    case 0:
+        return 1;
+    case 1:
+        return 2;
+    case 2:
+        return 3;
+    case 3:
+        return 4;
+    case 4:
+        return 5;
+    case 5:
+        return 6;
+    case 6:
+        return 7;
+    case 7:
+        return 8;
+    case 8:
+        return 9;
+    case 9:
+        return 10;
+    case 10:
+        return 11;
+    case 11:
+        return 12;
+    case 12:
+        return 13;
+    case 13:
+        return 14;
+    case 14:
+        return 15;
+    case 15:
+        return 16;
     }
     HSD_ASSERT_FAILED(859);
     return 0;
@@ -428,7 +460,8 @@ s32 HSD_TexCoordID2Num(s32 coord)
  * the "unknown" settings over the recorded ones, the ambient and material colours unknown, the channel count -1. */
 void HSD_StateInvalidateColorChannel(void)
 {
-    memcpy(prev_ch, invalid_prev_ch, sizeof(prev_ch));
+    /* one record per channel: colour 0, colour 1, alpha 0, alpha 1 */
+    memcpy(prev_ch, invalid_prev_ch, 4 * sizeof(HSD_Chan));
     prev_amb_invalid[0] = 1;
     prev_amb_invalid[1] = 1;
     prev_mat_invalid[0] = 1;

@@ -84,20 +84,40 @@ hsd_jobj_sort_anim	dol	801C4B10	801C740C	0x58	verified	yes
 hsd_jobj_get_dobj	dol	801C7014	801C9910	0x2C	verified	yes
 hsd_end_render	dol	801CAFC0	801CD8BC	0x4	verified	yes
 hsd_robj_get_by_type	dol	801D0CC4	801D35C0	0x58	verified	yes
+hsd_wobj_req_anim	dol	801D2F08	801D5804	0x4C	disabled	-
+hsd_wobj_add_anim	dol	801D2F54	801D5850	0x68	disabled	-
+wobj_update_func	dol	801D2FBC	801D58B8	0x144	disabled	-
+hsd_wobj_interpret_anim	dol	801D3100	801D59FC	0x48	disabled	-
+wobj_load	dol	801D3148	801D5A44	0x68	unverified	-
+hsd_wobj_init	dol	801D31B0	801D5AAC	0x74	unverified	-
+hsd_wobj_load_desc	dol	801D3224	801D5B20	0x98	disabled	-
 hsd_wobj_set_position	dol	801D32BC	801D5BB8	0x48	verified	yes
+hsd_wobj_set_position_x	dol	801D3304	801D5C00	0xD4	disabled	-
+hsd_wobj_set_position_y	dol	801D33D8	801D5CD4	0xD4	disabled	-
+hsd_wobj_set_position_z	dol	801D34AC	801D5DA8	0xD4	disabled	-
+hsd_wobj_get_position	dol	801D3580	801D5E7C	0xE8	disabled	-
+hsd_wobj_alloc	dol	801D3668	801D5F64	0x5C	unverified	-
+wobj_release	dol	801D36C4	801D5FC0	0x54	unverified	-
+# wobj.c (lot 7), disabled rows. wobj_amnesia (as dobj_amnesia) and hsd_wobj_req_anim: no scenario calls them, so
+# nothing compares them and no guest cost can be measured. The eight others: partial closure (they reach indirect
+# calls whose targets are not known), which a production build refuses.
+wobj_amnesia	dol	801D3718	801D6014	0x48	disabled	-
+wobj_info_init	dol	801D3760	801D605C	0x80	unverified	-
 hsd_byte_code_eval	dol	801D466C	801D6F68	0x15C8	disabled	-
-hsd_init_class_info	dol	801D5C34	801D8530	0xE8	disabled	-
+# class.c: disabled: hsd_class_amnesia, hsd_search_class_info, hsd_hash_search (called by no scenario: nothing compares
+# them and no guest cost can be measured; the last two also have a partial closure).
+hsd_init_class_info	dol	801D5C34	801D8530	0xE8	unverified	-
 get_memory_entry	dol	801D5D1C	801D8618	0x264	unverified	-
 hsd_alloc_mem_piece	dol	801D5F80	801D887C	0x1C8	verified	yes
 hsd_free_mem_piece	dol	801D6148	801D8A44	0x58	verified	yes
-hsd_class_alloc	dol	801D61A0	801D8A9C	0x58	disabled	-
+hsd_class_alloc	dol	801D61A0	801D8A9C	0x58	verified	yes
 hsd_class_init	dol	801D61F8	801D8AF4	0x8	verified	yes
 hsd_class_release	dol	801D6200	801D8AFC	0x4	verified	yes
 hsd_class_destroy	dol	801D6204	801D8B00	0x6C	verified	yes
 hsd_class_amnesia	dol	801D6270	801D8B6C	0x2C	disabled	-
 hsd_class_info_init	dol	801D629C	801D8B98	0x9C	unverified	-
 hsd_new	dol	801D6338	801D8C34	0xC8	verified	yes
-hsd_is_descendant_of	dol	801D6400	801D8CFC	0xA0	disabled	-
+hsd_is_descendant_of	dol	801D6400	801D8CFC	0xA0	unverified	-
 hsd_search_class_info	dol	801D64A0	801D8D9C	0x40	disabled	-
 hsd_hash_search	dol	801D64E0	801D8DDC	0x100	disabled	-
 hsd_texp_get_type	dol	801D65E0	801D8EDC	0x3C	verified	yes
@@ -235,6 +255,8 @@ hsd_aobj_set_flags	dol	801BA810	801BD10C	0x1C	disabled	-
 hsd_aobj_invoke_callbacks	dol	801BA83C	801BD138	0x5C	unverified	-
 hsd_aobj_req_anim	dol	801BA898	801BD194	0x40	verified	yes
 hsd_aobj_interpret_anim	dol	801BA8D8	801BD1D4	0x1B8	disabled	-
+# hsd_aobj_load_desc: disabled, partial closure (as the wobj.c rows above); compared in an executable built for it,
+# no difference in US and PAL.
 hsd_aobj_load_desc	dol	801BAA90	801BD38C	0x128	disabled	-
 hsd_aobj_remove	dol	801BABB8	801BD4B4	0x70	unverified	-
 hsd_aobj_alloc	dol	801BAC28	801BD524	0x6C	unverified	-
@@ -249,17 +271,18 @@ hsd_aobj_set_rewind_frame	dol	801BD020	801BF91C	0x10	verified	yes
 hsd_aobj_set_end_frame	dol	801BD030	801BF92C	0x10	verified	yes
 # texp.c (lot 6, L6-M1b, L6-M1f): the enabled functions have every conditional branch of their original marked
 # (flag_path_marked); HSD_TExpUnref follows the two levels of its own recursion the original inlines (texp_exports.cpp).
-# Disabled: FreeList, ColorInSub (path marks still to write, 46 and 69 branches), HSD_TExpSetReg (its local colours
-# are partly unset when passed to GXSetTevKColor/GXSetTevColor: the original passes its stack's leftover bytes, which
-# a host local cannot give; waits for guest locals), SetupTev (calls SetReg), ColorIn and AlphaIn (a ninth argument on
-# the stack, gc_abi.h), Compile (locals of 0x80 and 0x500 bytes passed to guest code, guest_frame holds 0x40).
+# Disabled: HSD_TExpSetReg (its local colours are partly unset when passed to GXSetTevKColor/GXSetTevColor: the original
+# passes its stack's leftover bytes, which a host local cannot give; HSD_TExpSetupTev calls the game's code for it),
+# ColorIn and AlphaIn (a ninth argument on the stack, gc_abi.h), Compile (marked, its local arrays in guest memory;
+# compared once, it differs: the replay of a recorded callee moves its stores into a caller's arrays wrongly when those
+# arrays hold pointers to one another [hypothesis], so nothing proves it yet).
 hsd_texp_unref	dol	801D66A4	801D8FA0	0x57C	unverified	-
-hsd_texp_free_list	dol	801D6C20	801D951C	0x320	disabled	-
+hsd_texp_free_list	dol	801D6C20	801D951C	0x320	unverified	-
 hsd_texp_tev	dol	801D6F40	801D983C	0xC0	unverified	-
 hsd_texp_cnst	dol	801D7000	801D98FC	0x120	unverified	-
 hsd_texp_color_op	dol	801D7120	801D9A1C	0xE8	unverified	-
 hsd_texp_alpha_op	dol	801D7208	801D9B04	0xE8	unverified	-
-hsd_texp_color_in_sub	dol	801D72F0	801D9BEC	0x5B8	disabled	-
+hsd_texp_color_in_sub	dol	801D72F0	801D9BEC	0x5B8	unverified	-
 hsd_texp_color_in	dol	801D78A8	801DA1A4	0x108	disabled	-
 hsd_texp_alpha_in_sub	dol	801D79B0	801DA2AC	0x3F8	unverified	-
 hsd_texp_alpha_in	dol	801D7DA8	801DA6A4	0x108	disabled	-
@@ -267,7 +290,7 @@ hsd_texp_order	dol	801D7EB0	801DA7AC	0xC4	unverified	-
 texp_assign_reg	dol	801D847C	801DAD78	0x6CC	unverified	-
 texp_to_tev_desc	dol	801D8B48	801DB444	0x400	unverified	-
 hsd_texp_set_reg	dol	801D8F48	801DB844	0x4FC	disabled	-
-hsd_texp_setup_tev	dol	801D9444	801DBD40	0x6C	disabled	-
+hsd_texp_setup_tev	dol	801D9444	801DBD40	0x6C	verified	yes
 hsd_texp_compile	dol	801D94B0	801DBDAC	0x2A8	disabled	-
 hsd_texp_free_tev_desc	dol	801D9758	801DC054	0x40	verified	yes
 # texpdag.c (lot 6, L6-M1c, L6-M1d): one source for CodeWarrior and clang (texpdag_exports.cpp). Enabled: SimplifyThis,
@@ -275,12 +298,12 @@ hsd_texp_free_tev_desc	dol	801D9758	801DC054	0x40	verified	yes
 # flag_path_marked). Disabled: HSD_TExpSimplify and SimplifySrc (marked; enabled, HSD_TExpSimplify hides its four
 # callees from the oracle, which then replays their recorded calls, and SimplifySrc calls HSD_TExpSimplify by GC_CALL:
 # both wait until their callees are verified); order_dag (11 arguments, 3 on the stack: the gateway passes none);
-# HSD_TExpMakeDag, HSD_TExpSchedule (local arrays of 0x80 bytes passed to CalcDistance / order_dag, more than a guest
-# frame holds); assign_reg, CalcDistance (two levels of its own recursion inlined): path marks still to write.
-texpdag_assign_reg	dol	801D9798	801DC094	0x1B0	disabled	-
+# HSD_TExpSchedule (calls order_dag). HSD_TExpMakeDag's local arrays are in guest memory; CalcDistance follows the two
+# levels of its own recursion the original inlines (texpdag_exports.cpp).
+texpdag_assign_reg	dol	801D9798	801DC094	0x1B0	unverified	-
 texpdag_order_dag	dol	801D9948	801DC244	0x238	disabled	-
-texpdag_calc_distance	dol	801D9B80	801DC47C	0x438	disabled	-
-hsd_texp_make_dag	dol	801D9FB8	801DC8B4	0x4B0	disabled	-
+texpdag_calc_distance	dol	801D9B80	801DC47C	0x438	unverified	-
+hsd_texp_make_dag	dol	801D9FB8	801DC8B4	0x4B0	unverified	-
 hsd_texp_schedule	dol	801DA468	801DCD64	0x368	disabled	-
 texpdag_simplify_src	dol	801DA7D0	801DD0CC	0x498	disabled	-
 texpdag_simplify_this	dol	801DAC68	801DD564	0x840	unverified	-

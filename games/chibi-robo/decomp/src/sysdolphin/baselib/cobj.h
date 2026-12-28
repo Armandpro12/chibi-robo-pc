@@ -10,7 +10,7 @@
 #define CHIBI_DECOMP_SYSDOLPHIN_BASELIB_COBJ_H
 
 #include "object.h"
-#include "wobj.h"
+#include "wobj_cpp.h"
 
 #include "decomp/gc_mem.h"
 

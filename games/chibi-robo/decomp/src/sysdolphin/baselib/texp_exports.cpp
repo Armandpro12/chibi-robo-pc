@@ -7,9 +7,6 @@
 #include "decomp/gcsrc.h"
 #include "decomp_globals.h"
 
-#include <cstdio>
-#include <cstdlib>
-
 namespace hsd_texp {
 
 #include "texp.h"
@@ -85,6 +82,8 @@ TEXP_GUEST(void, HSD_SetupTevStage, global_id::hsd_setup_tev_stage_call)
 TEXP_GUEST(u32, HSD_Index2TevStage, global_id::hsd_index_to_tev_stage)
 TEXP_GUEST(s32, HSD_TExpSimplify, global_id::hsd_texp_simplify)
 TEXP_GUEST(s32, HSD_TExpSimplify2, global_id::hsd_texp_simplify2)
+TEXP_GUEST(s32, HSD_TExpMakeDag, global_id::hsd_texp_make_dag)
+TEXP_GUEST(void, HSD_TExpSchedule, global_id::hsd_texp_schedule)
 #undef TEXP_GUEST
 
 // The functions given a size: the source passes sizeof (a 64-bit size_t here, which the gateway would pass as a
@@ -101,17 +100,6 @@ template <class P> static void hsdFreeMemPiece(P piece, s32 size) {
 template <class D> static void memset(D destination, s32 value, u32 size) {
     gcsrc::call_guest<void>(msl_memset.address(), destination, value, size);
 }
-
-// HSD_TExpCompile gives HSD_TExpMakeDag and HSD_TExpSchedule its local arrays of 0x80 and 0x500 bytes, more than the
-// guest frame of a call holds (gc::abi::guest_frame, 0x40).
-// shortcut: never reached; HSD_TExpCompile stays disabled (functions.tsv) until texpdag.c is decompiled (then these
-// become calls of decompiled code on host memory).
-[[noreturn]] static void local_arrays_not_supported(const char* name) {
-    std::fprintf(stderr, "texp.c: %s gets local arrays larger than a guest frame, not supported\n", name);
-    std::abort();
-}
-template <class... A> static s32 HSD_TExpMakeDag(A...) { local_arrays_not_supported("HSD_TExpMakeDag"); }
-template <class... A> static void HSD_TExpSchedule(A...) { local_arrays_not_supported("HSD_TExpSchedule"); }
 
 // Assertions and panics stop the game [hypothesis for HSD_Panic: it ends in the SDK's OSPanic, which halts].
 constexpr gc::guest_function<global_id::msl_assert> msl_assert{};
@@ -171,6 +159,44 @@ static s32 input_kind_path(s32 type) {
     return type;
 }
 
+// HSD_TExpFreeList's switch on the kind of a node, which has one case: a stage.
+static s32 stage_only_path(s32 type) {
+    GC_TAKEN(type == HSD_TE_TEV);
+    return type;
+}
+
+// HSD_TExpColorInSub's switch on the selection: a half, above it (constants up to 7/8, then a node), then one, above
+// it (constants below a half), then zero (at least HSD_TE_0) or a node; the constants' own jump table follows
+// (GC_PATH_JUMP_TABLE).
+static s32 colour_selection_path(s32 sel) {
+    if (GC_TAKEN(sel == HSD_TE_4_8))
+        return sel;
+    if (GC_TAKEN(sel > HSD_TE_4_8)) {
+        GC_TAKEN(sel >= HSD_TE_7_8 + 1);
+        return sel;
+    }
+    if (GC_TAKEN(sel == HSD_TE_1))
+        return sel;
+    if (!GC_TAKEN(sel > HSD_TE_1))
+        GC_TAKEN(sel >= HSD_TE_0);
+    return sel;
+}
+
+// HSD_TExpColorInSub's switches on the component read from a texture or raster input: green, above it (alpha, then
+// above alpha: none of the cases, otherwise blue), then the whole colour, then red (above it).
+static s32 component_path(s32 sel) {
+    if (GC_TAKEN(sel == HSD_TE_G))
+        return sel;
+    if (GC_TAKEN(sel > HSD_TE_G)) {
+        if (!GC_TAKEN(sel == HSD_TE_A))
+            GC_TAKEN(sel > HSD_TE_A);
+        return sel;
+    }
+    if (!GC_TAKEN(sel == HSD_TE_RGB))
+        GC_TAKEN(sel > HSD_TE_RGB);
+    return sel;
+}
+
 // HSD_TExpUnref (texp.c, TEXP_UNREF_TYPE and TEXP_UNREF_INPUT): the original inlines two levels of its own recursion.
 // unref_depth is the depth of the copy that runs in the current call from the gateway: copies at depth 0 and 1 inline
 // HSD_TExpGetType and the next level (plain C++ calls, their branches on this call's walk); the copy at depth 2 calls
@@ -193,11 +219,35 @@ static void unref_input(PTR(HSD_TExp) texp, u8 sel) {
 #define TEXP_UNREF_TYPE(texp)                                                                                         \
     (unref_depth == unref_inlined_depth ? GC_CALL(HSD_TExpGetType)(texp) : HSD_TExpGetType(texp))
 #define TEXP_UNREF_INPUT(texp, sel) unref_input((texp), (sel))
+// HSD_TExpSetReg, called by HSD_TExpSetupTev: the game's code (its row is disabled, functions.tsv).
+constexpr gc::guest_function<global_id::hsd_texp_set_reg_call> hsd_texp_set_reg{};
+#define TEXP_SET_REG(texp) gcsrc::call_guest<void>(hsd_texp_set_reg.address(), (texp))
+
+// HSD_TExpRef inlined with a constant selection (HSD_TExpCompile): no branch on the selection.
+static void ref_root(PTR(HSD_TExp) texp, s32 sel) {
+    switch (input_ref_kind_path(HSD_TExpGetType(texp))) {
+    case HSD_TE_TEV:
+        if (sel == HSD_TE_RGB)
+            texp->tev.c_ref += 1;
+        else
+            texp->tev.a_ref += 1;
+        break;
+    case HSD_TE_CNST:
+        texp->cnst.ref += 1;
+        break;
+    }
+}
+#define TEXP_REF_ROOT(texp, sel) ref_root((texp), (sel))
+// HSD_TExpCompile's local arrays, in guest memory (GC_GUEST_LOCAL).
+using TExpOrder = gc::array<PTR(HSD_TExp), HSD_TEXP_MAX_NUM>;
+using TExpDagList = gc::array<HSD_TExpDag, HSD_TEXP_MAX_NUM>;
 
 #include "texp.c"
 
 #undef TEXP_UNREF_TYPE
 #undef TEXP_UNREF_INPUT
+#undef TEXP_SET_REG
+#undef TEXP_REF_ROOT
 
 #undef register_alpha_args
 #undef register_colour_args
@@ -213,6 +263,10 @@ static void unref_input(PTR(HSD_TExp) texp, u8 sel) {
 GC_DECOMP_EXPORT(hsd_texp_get_type, hsd_texp::HSD_TExpGetType, gc::abi::flag_reads_only | gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_ref, hsd_texp::HSD_TExpRef, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_unref, hsd_texp::HSD_TExpUnref, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_texp_free_list, hsd_texp::HSD_TExpFreeList, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_texp_color_in_sub, hsd_texp::HSD_TExpColorInSub, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_texp_setup_tev, hsd_texp::HSD_TExpSetupTev, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_texp_compile, hsd_texp::HSD_TExpCompile, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_alpha_in_sub, hsd_texp::HSD_TExpAlphaInSub, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texp_assign_reg, hsd_texp::TExpAssignReg, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texp_to_tev_desc, hsd_texp::TExp2TevDesc, gc::abi::flag_path_marked);
