@@ -98,8 +98,9 @@ hsd_wobj_set_position_z	dol	801D34AC	801D5DA8	0xD4	disabled	-
 hsd_wobj_get_position	dol	801D3580	801D5E7C	0xE8	disabled	-
 hsd_wobj_alloc	dol	801D3668	801D5F64	0x5C	unverified	-
 wobj_release	dol	801D36C4	801D5FC0	0x54	unverified	-
-# wobj.c (lot 7). Among its disabled rows: wobj_amnesia (as dobj_amnesia) and hsd_wobj_req_anim: no scenario calls them, so nothing
-# compares them and no guest cost can be measured.
+# wobj.c (lot 7), disabled rows. wobj_amnesia (as dobj_amnesia) and hsd_wobj_req_anim: no scenario calls them, so
+# nothing compares them and no guest cost can be measured. The eight others: partial closure (they reach indirect
+# calls whose targets are not known), which a production build refuses.
 wobj_amnesia	dol	801D3718	801D6014	0x48	disabled	-
 wobj_info_init	dol	801D3760	801D605C	0x80	unverified	-
 hsd_byte_code_eval	dol	801D466C	801D6F68	0x15C8	disabled	-
@@ -254,6 +255,8 @@ hsd_aobj_set_flags	dol	801BA810	801BD10C	0x1C	disabled	-
 hsd_aobj_invoke_callbacks	dol	801BA83C	801BD138	0x5C	unverified	-
 hsd_aobj_req_anim	dol	801BA898	801BD194	0x40	verified	yes
 hsd_aobj_interpret_anim	dol	801BA8D8	801BD1D4	0x1B8	disabled	-
+# hsd_aobj_load_desc: disabled, partial closure (as the wobj.c rows above); compared in an executable built for it,
+# no difference in US and PAL.
 hsd_aobj_load_desc	dol	801BAA90	801BD38C	0x128	disabled	-
 hsd_aobj_remove	dol	801BABB8	801BD4B4	0x70	unverified	-
 hsd_aobj_alloc	dol	801BAC28	801BD524	0x6C	unverified	-

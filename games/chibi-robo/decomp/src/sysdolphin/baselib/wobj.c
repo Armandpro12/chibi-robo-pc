@@ -147,8 +147,7 @@ s32 WObjLoad(PTR(HSD_WObj) wobj, PTR(HSD_WObjDesc) desc)
 }
 
 /* Sets up a world position from its description (nothing if either pointer is null): the same steps as WObjLoad,
- * which the original compiler inlines here (its body appears whole in this function's machine code). Written from the
- * original's machine code; its author did not read cbr_decomp's or Melee's version of this function in that task. */
+ * which the original compiler inlines here (its body appears whole in this function's machine code). */
 void HSD_WObjInit(PTR(HSD_WObj) wobj, PTR(HSD_WObjDesc) desc)
 {
     if (GC_TAKEN(wobj == NULL) || GC_FALLS_THROUGH(desc == NULL))
