@@ -159,12 +159,6 @@ static s32 input_kind_path(s32 type) {
     return type;
 }
 
-// HSD_TExpFreeList's switch on the kind of a node, which has one case: a stage.
-static s32 stage_only_path(s32 type) {
-    GC_TAKEN(type == HSD_TE_TEV);
-    return type;
-}
-
 // HSD_TExpColorInSub's switch on the selection: a half, above it (constants up to 7/8, then a node), then one, above
 // it (constants below a half), then zero (at least HSD_TE_0) or a node; the constants' own jump table follows
 // (GC_PATH_JUMP_TABLE).

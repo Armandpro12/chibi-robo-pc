@@ -187,8 +187,8 @@ static void CalcDistance(PTR(PTR(HSD_TExp)) tevs, PTR(BE(s32)) dist, PTR(HSD_TEx
  * it, and fills `list` (one node per stage, with the nodes it reads). Returns the number of stages. */
 s32 HSD_TExpMakeDag(PTR(HSD_TExp) root, PTR(HSD_TExpDag) list)
 {
-    DagStages stages;
-    DagDistances distances;
+    GC_GUEST_LOCAL(DagStages, stages);
+    GC_GUEST_LOCAL(DagDistances, distances);
     s32 i;
     s32 j;
     s32 k;

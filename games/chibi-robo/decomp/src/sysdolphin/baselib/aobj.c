@@ -438,10 +438,6 @@ void HSD_ForeachAnim(PTR(void) object, HSD_Type type, s32 mask, PTR(void) func, 
     GC_VA_LIST(arguments);
     GC_GUEST_LOCAL(callbackArg, arg);
 
-#if !GC_ORIGINAL_COMPILER
-    /* The original's prologue: f1 to f8 are saved only if the caller passed floating-point arguments. */
-    GC_FALLS_THROUGH(gc_variable_arguments.fprs_passed);
-#endif
     if (GC_TAKEN(object == NULL))
         return;
 

@@ -347,8 +347,8 @@ void _hsdClassAmnesia(PTR(HSD_ClassInfo) info)
 void _hsdClassInfoInit(void)
 {
     hsdInitClassInfo(GC_ADDRESS_OF(hsdClass), NULL,
-                     GC_PTR_CAST(char, GC_ADDRESS_OF(*GC_TEXT(library_name_text, "sysdolphin_base_library"))),
-                     GC_PTR_CAST(char, GC_ADDRESS_OF(*GC_TEXT(class_name_text, "hsd_class"))), sizeof(HSD_ClassInfo), sizeof(HSD_Class));
+                     GC_TEXT(class_library_name, "sysdolphin_base_library"), GC_TEXT(class_class_name, "hsd_class"),
+                     sizeof(HSD_ClassInfo), sizeof(HSD_Class));
     hsdClass.alloc = GC_GUEST_FUNCTION(class_alloc_function, _hsdClassAlloc);
     hsdClass.init = GC_GUEST_FUNCTION(class_init_function, _hsdClassInit);
     hsdClass.release = GC_GUEST_FUNCTION(class_release_function, _hsdClassRelease);
