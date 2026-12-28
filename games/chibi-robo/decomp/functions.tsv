@@ -84,7 +84,7 @@ hsd_jobj_sort_anim	dol	801C4B10	801C740C	0x58	verified	yes
 hsd_jobj_get_dobj	dol	801C7014	801C9910	0x2C	verified	yes
 hsd_end_render	dol	801CAFC0	801CD8BC	0x4	verified	yes
 hsd_robj_get_by_type	dol	801D0CC4	801D35C0	0x58	verified	yes
-hsd_wobj_req_anim	dol	801D2F08	801D5804	0x4C	unverified	-
+hsd_wobj_req_anim	dol	801D2F08	801D5804	0x4C	disabled	-
 hsd_wobj_add_anim	dol	801D2F54	801D5850	0x68	disabled	-
 wobj_update_func	dol	801D2FBC	801D58B8	0x144	disabled	-
 hsd_wobj_interpret_anim	dol	801D3100	801D59FC	0x48	disabled	-
@@ -98,7 +98,9 @@ hsd_wobj_set_position_z	dol	801D34AC	801D5DA8	0xD4	disabled	-
 hsd_wobj_get_position	dol	801D3580	801D5E7C	0xE8	disabled	-
 hsd_wobj_alloc	dol	801D3668	801D5F64	0x5C	unverified	-
 wobj_release	dol	801D36C4	801D5FC0	0x54	unverified	-
-wobj_amnesia	dol	801D3718	801D6014	0x48	unverified	-
+# wobj.c (lot 7). Among its disabled rows: wobj_amnesia (as dobj_amnesia) and hsd_wobj_req_anim: no scenario calls them, so nothing
+# compares them and no guest cost can be measured.
+wobj_amnesia	dol	801D3718	801D6014	0x48	disabled	-
 wobj_info_init	dol	801D3760	801D605C	0x80	unverified	-
 hsd_byte_code_eval	dol	801D466C	801D6F68	0x15C8	disabled	-
 hsd_init_class_info	dol	801D5C34	801D8530	0xE8	disabled	-
