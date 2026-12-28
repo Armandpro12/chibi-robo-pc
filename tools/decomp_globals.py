@@ -12,10 +12,14 @@ Columns (tab-separated; header line first, `#` lines are comments):
   id        C++ identifier of the global in decompiled code (enum value of `global_id`), or "-" for a row that is
             only documented and checked (a constant written as a literal in the code has no identifier)
   name      descriptive or CodeWarrior-style name (free text without tabs)
-  <version columns of [decomp.columns]>   guest address in that version, or "-" when not established there
+  <version columns of [decomp.columns]>   guest address in that version, or "-" when not established there. A global
+            of a REL module is "<module>:<8 hex digits>", its offset in the module's section that the `section` column
+            names (the same module in every version): the module is only placed when it is loaded, at the address
+            tools/build.py rel_layout gives it (guest_rows turns the cell into that address)
   size      size in bytes (hexadecimal, with or without 0x), the same in every version
   section   DOL section of the address in every version: a name of [decomp.dol_sections] or of
-            [decomp] dol_bss_sections (e.g. .data, .sbss, .sdata2)
+            [decomp] dol_bss_sections (e.g. .data, .sbss, .sdata2); for a REL global, a name of
+            [decomp.rel_sections]
   kind      data      a variable (any data or BSS section); in an initialized section its bytes must be the same
                       in every version, except words that are pointers into the DOL in both versions (relocated
                       pointers: a code pointer must pair through the transposition, a data pointer is masked)
@@ -29,7 +33,9 @@ Columns (tab-separated; header line first, `#` lines are comments):
                       (size: 4, its first instruction). Lot 2 (D2-7a): the first decompiled functions that call
                       recompiled or native code need its address in each version, never written in the code.
   used_by   functions whose ORIGINAL code references the global: names of the functions table, or reference-version
-            addresses (hexadecimal) of functions known to the symbol sources; "," separated; "-" for none (rule 5)
+            addresses (hexadecimal) of functions known to the symbol sources; "," separated; "-" for none (rule 5).
+            A function of a REL module: its name in the functions table, or "<module>:<8 hex digits>" (reference
+            version's offset in the module's code) when both <ID>-rel.tsv maps name it
   status    verified (role and name cross-checked in both versions) or hypothesis (name or role not certain); both
             are built: the address checks below are applied to every row
   evidence  free text
@@ -53,6 +59,12 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
      contents pass rule 3 and that no other row covers. Moved by the same amount in every version, that is common;
      moved in one version only, rare (identical bytes, or a pointer that rule 3 masks). The rule proves that an object
      starts there, not that it is the one the row names: only used_by ties the row to a use (rule 4); prefer it.
+  The rules are the same for a REL global, on the module's image as OSLink leaves it (sections at their rel_layout
+  addresses, relocations applied): its references are looked for in its own module, whose code alone can reach it (a
+  module that imports another one is refused: its relocations to it are not applied here). Three rules are stricter:
+  rule 5 applies with a used_by too; a word that points into the module is compared as a pointer even when it is the
+  same number in both versions; and a code pointer pairs through the names of the <ID>-rel.tsv maps, so a pointer to a
+  function without a name there is refused.
   A row with an address that fails a check refuses the version; a row without an address in a version ("-") is
   absent there (address 0 in the array: gc::global faults if it is used). tools/build.py also refuses a version where
   an enabled function of the functions table lists, in used_by, a row absent there, or where a built source names an
@@ -61,7 +73,8 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
 Usage: py -3 tools/decomp_globals.py <game> check [--version ID ...]
        py -3 tools/decomp_globals.py <game> propose <function> [...]   (name of the functions table or reference
                                                                        address: candidate rows, US and PAL paired
-                                                                       by instruction position)
+                                                                       by instruction position; DOL only, for a
+                                                                       REL unit see mwcc_match.py globals-rows)
 """
 
 from __future__ import annotations
@@ -70,7 +83,7 @@ import argparse
 import re
 import struct
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -108,11 +121,44 @@ MNEMONIC = {14: "addi", 32: "lwz", 33: "lwzu", 34: "lbz", 35: "lbzu", 36: "stw",
             49: "lfsu", 50: "lfd", 51: "lfdu", 52: "stfs", 53: "stfsu", 54: "stfd", 55: "stfdu"}
 
 
+REL_ADDRESS = re.compile(r"([A-Za-z_][A-Za-z0-9_]*):([0-9A-Fa-f]{8})")
+
+
+@dataclass(frozen=True, eq=False)
+class RelPlace:
+    """Place of a global of a REL module: an offset in one of its sections (the row's `section`), not a guest address.
+    Comparing it with an integer raises, as sorting or formatting it as one does: a reader that only knows DOL
+    addresses stops on the row instead of passing over it. guest_rows gives the guest address."""
+    module: str
+    offset: int
+
+    def __str__(self) -> str:
+        return f"{self.module}:{self.offset:08X}"
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, int):
+            raise TypeError(f"{self} is a place in a REL module, not a guest address (decomp_globals.guest_rows)")
+        return isinstance(other, RelPlace) and (self.module, self.offset) == (other.module, other.offset)
+
+    def __hash__(self) -> int:
+        return hash((self.module, self.offset))
+
+
+def shown(address: int | RelPlace) -> str:
+    return str(address) if isinstance(address, RelPlace) else f"{address:08X}"
+
+
+def parse_address(cell: str) -> int | RelPlace:
+    """Address cell of the table; ValueError if it is neither a hexadecimal address nor <module>:<8 hex digits>."""
+    m = REL_ADDRESS.fullmatch(cell)
+    return RelPlace(m.group(1), int(m.group(2), 16)) if m else int(cell, 16)
+
+
 @dataclass
 class Row:
     id: str            # "" = no identifier
     name: str
-    addresses: dict[str, int | None]
+    addresses: dict[str, int | RelPlace | None]
     size: int
     section: str
     kind: str
@@ -120,6 +166,11 @@ class Row:
     status: str
     evidence: str
     line: int
+
+    @property
+    def module(self) -> str | None:
+        """REL module of the global (as read from the table), None for the DOL."""
+        return next((a.module for a in self.addresses.values() if isinstance(a, RelPlace)), None)
 
 
 @dataclass
@@ -135,7 +186,8 @@ class Ref:
 
 @dataclass
 class Layout:
-    """Sections of one version's DOL: name -> (start, end, bytes or None for BSS), and the small-data bases."""
+    """Sections of one version's DOL: name -> (start, end, bytes or None for BSS), and the small-data bases. With REL
+    modules (layout), their sections too, named "<module>:<section>"."""
     sections: dict[str, tuple[int, int, bytes | None]]
     r13: int | None
     r2: int | None
@@ -153,8 +205,16 @@ class Layout:
                 return blob[address - lo:address - lo + size]
         return None
 
-    def in_image(self, address: int) -> bool:
-        return self.section_of(address) is not None
+    def place(self, address: int) -> int | RelPlace:
+        """`address` as a cell of the table gives it: itself in the DOL, module and offset in a REL section."""
+        name = self.section_of(address) or ""
+        return RelPlace(name.split(":")[0], address - self.sections[name][0]) if ":" in name else address
+
+    def part(self, module: str | None) -> "Layout":
+        """The layout of `module` alone, or of the DOL alone (None)."""
+        sections = {n: s for n, s in self.sections.items() if (n.split(":")[0] if ":" in n else None) == module}
+        starts = {lo for lo, _, _ in sections.values()}
+        return Layout(sections, self.r13, self.r2, [t for t in self.text if t[0] in starts])
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -206,14 +266,16 @@ def read_table(game_cfg: dict) -> list[Row]:
         r = dict(zip(header, cells))
         ident = r["id"].strip()
         ident = "" if ident in ABSENT else ident
-        addresses: dict[str, int | None] = {}
+        addresses: dict[str, int | RelPlace | None] = {}
         for version, column in columns.items():
             value = r[column].strip()
             try:
-                addresses[version] = None if value in ABSENT else int(value, 16)
+                addresses[version] = None if value in ABSENT else parse_address(value)
             except ValueError:
                 errors.append(f"{path.name}:{n}: {column} {value!r} is not a hexadecimal address")
                 addresses[version] = None
+        if len({getattr(a, "module", None) for a in addresses.values() if a is not None}) > 1:
+            errors.append(f"{path.name}:{n}: the addresses are not all in the same module")
         try:
             size = int(r["size"], 16)
         except ValueError:
@@ -252,11 +314,70 @@ def identifiers(rows: list[Row]) -> list[Row]:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# DOL layout
+# DOL and REL layout
 # ---------------------------------------------------------------------------------------------------------------
 
-def layout(game_cfg: dict, dol_path: Path) -> Layout:
-    """Sections of a DOL, named by [decomp.dol_sections] and [decomp] dol_bss_sections, and its small-data bases.
+def add_modules(lay: Layout, game_cfg: dict, disc_root: Path, modules: set[str]) -> None:
+    """Adds the sections of the REL `modules` to `lay`: at the addresses of the build (tools/build.py rel_layout),
+    relocated as OSLink does (decomp_functions.rel_memory), named by [decomp.rel_sections]. Refuses a module that is
+    not on the disc, whose sections do not fit the names, or with a relocation that rel_memory does not apply (it
+    would be read as the zero the file holds)."""
+    import gcinfo  # noqa: E402
+    import decomp_functions as df  # noqa: E402
+    names = {int(i): n for i, n in game_cfg.get("decomp", {}).get("rel_sections", {}).items()}
+    on_disc = {m["name"]: m for m in df._layout(game_cfg, disc_root)}
+    applied = {"ADDR32", "ADDR16_LO", "ADDR16_HI", "ADDR16_HA", "REL24", "REL14"}
+    for module in sorted(modules):
+        m = on_disc.get(module)
+        if m is None:
+            raise SystemExit(f"Globals table: no REL module {module} on the disc (modules: "
+                             f"{', '.join(sorted(on_disc)) or 'none'})")
+        for imp in gcinfo.describe_rel(m["path"].read_bytes())["imports"]:
+            other = sorted(t for t in imp["types"] if t not in applied)
+            if imp["module"] not in (0, m["id"]) or other:
+                raise SystemExit(f"Globals table: {module} has relocations to module {imp['module']} "
+                                 f"({', '.join(other or imp['types'])}) that are not applied: not handled")
+        blobs = dict(df.rel_memory(m["path"], m).ranges)
+        for index, start, size, executable, _ in m["sections"]:
+            name = names.get(index)
+            kind = "code" if executable else "data" if start in blobs else "bss"
+            if name is None or {".text": "code", ".bss": "bss"}.get(name, "data") != kind:
+                raise SystemExit(f"game.toml [decomp.rel_sections]: section {index} of {module} ({kind}) is named "
+                                 f"{name or 'nothing'}")
+            lay.sections[f"{module}:{name}"] = (start, start + size, blobs.get(start))
+            if executable:
+                lay.text.append((start, blobs[start]))
+
+
+def guest_row(row: Row, lays: dict[str, Layout]) -> Row:
+    """`row` with guest addresses in the versions of `lays` (their layouts hold its module) and the section name of
+    those layouts. A place in a section the module does not have: no address there. A DOL row is returned as is."""
+    if row.module is None:
+        return row
+    section = f"{row.module}:{row.section}"
+    addresses = {v: lays[v].sections[section][0] + a.offset
+                 if a is not None and v in lays and section in lays[v].sections else None
+                 for v, a in row.addresses.items()}
+    return replace(row, section=section, addresses=addresses)
+
+
+def guest_rows(game_cfg: dict, version: str, rows: list[Row]) -> list[Row]:
+    """`rows` with the guest addresses of `version`, for a tool that reads or writes guest memory of the build: the
+    REL rows at their rel_layout address (needs the extracted disc), the DOL rows as they are."""
+    modules = {r.module for r in rows if r.module is not None}
+    if not modules:
+        return rows
+    lay = layout(game_cfg, _disc_root(game_cfg, version) / game_cfg["code"]["dol"], modules)
+    out = [guest_row(r, {version: lay}) for r in rows]
+    for row, placed in zip(rows, out):
+        if row.addresses.get(version) is not None and placed.addresses.get(version) is None:
+            raise SystemExit(f"Globals table: {row.id or row.name}: {row.module} has no section {row.section}")
+    return out
+
+
+def layout(game_cfg: dict, dol_path: Path, modules: set[str] = frozenset()) -> Layout:
+    """Sections of a DOL, named by [decomp.dol_sections] and [decomp] dol_bss_sections, and its small-data bases; and
+    those of the REL `modules` of the same disc (add_modules).
     Refuses a configuration that does not fit this DOL (SystemExit)."""
     import gcinfo  # noqa: E402
     import dol2elf  # noqa: E402  (find_sda_bases: r13 and r2 as the boot code sets them)
@@ -303,6 +424,8 @@ def layout(game_cfg: dict, dol_path: Path) -> Layout:
             raise SystemExit(f"[decomp.dol_sections] of {dol_path.name}: r{reg} = "
                              f"{'not found' if base is None else f'{base:08X}'} in the boot code, but {want} starts "
                              f"at {sections[want][0]:08X}: expected r{reg} = start + 0x8000")
+    if modules:
+        add_modules(out, game_cfg, dol_path.parents[len(Path(game_cfg["code"]["dol"]).parts) - 1], modules)
     return out
 
 
@@ -460,7 +583,8 @@ def referenced_addresses(lay: Layout, starts: set[int]) -> set[int]:
 
 class Functions:
     """Address and size, in each version, of a used_by function: a row of the functions table, or a reference
-    address known to the symbol sources (size and pairing as tools/decomp_functions.py establishes them)."""
+    address known to the symbol sources (size and pairing as tools/decomp_functions.py establishes them). A function
+    of a REL module has its guest address in a layout that holds the module."""
 
     def __init__(self, game_cfg: dict):
         import decomp_functions as df  # noqa: E402
@@ -475,12 +599,59 @@ class Functions:
             self._known[version] = self.df.known_entries(self.cfg, version)
         return self._known[version]
 
-    def range(self, name: str, version: str) -> tuple[int, int] | str:
-        """(address, size) of `name` in `version`, or the reason it is not established."""
+    def module_of(self, name: str) -> str | None:
+        """REL module of the used_by function `name`, None for the DOL."""
+        f, m = self.table.get(name), REL_ADDRESS.fullmatch(name)
+        return (f.module if f.module != "dol" else None) if f is not None else m.group(1) if m else None
+
+    def rel_counterpart(self, module: str, offset: int, source: str, target: str) -> int | None:
+        """Offset in `target` of the function at `offset` of `module` in `source`: the function to which the
+        <ID>-rel.tsv maps of both versions give the same non-automatic name (rule of decomp_functions.check_pairing).
+        None if there is none, or more than one."""
+        if source == target:
+            return offset
+        import symbols as sy  # noqa: E402
+        names = self.known(target if source == self.ref else source).rel_names
+        name = names[source].get((module, offset))
+        if not name or sy.AUTO_RE.match(name):
+            return None
+        found = [o for (m, o), n in names[target].items() if m == module and n == name]
+        return found[0] if len(found) == 1 else None
+
+    def _rel_range(self, name: str, module: str, version: str, lay: Layout | None) -> tuple[int, int] | str:
         f = self.table.get(name)
         if f is not None:
-            if f.module != "dol":
-                return f"{name} is in module {f.module}: REL globals are not handled by this table yet"
+            offset, size = f.addresses.get(version), f.size
+            if offset is None:
+                return f"{name} has no {version} address in the functions table"
+        else:
+            ref_offset = int(name.split(":")[1], 16)
+            listed = next((t.name for t in self.table.values()
+                           if t.module == module and t.addresses.get(self.ref) == ref_offset), None)
+            if listed:  # the readers of used_by look for names of the functions table (decomp_oracle.globals_users)
+                return f"{name} is {listed} in the functions table: write that name"
+            offset = self.rel_counterpart(module, ref_offset, self.ref, version)
+            if offset is None:
+                return (f"{self.ref} {name} has no established {version} offset (the <ID>-rel.tsv maps must give both "
+                        f"the same non-automatic name)")
+            sizes = {s for s in self.known(version).sizes.get((module, offset), {}).values() if s}
+            if len(sizes) != 1:
+                return (f"{version} {module}:{offset:08X}: size not established by the symbol sources "
+                        f"({sorted(sizes) or 'none'})")
+            size = sizes.pop()
+        code = lay.sections.get(f"{module}:.text") if lay else None
+        if code is None:
+            return f"{name} is in module {module}, which is not in the layout read here"
+        return code[0] + offset, size
+
+    def range(self, name: str, version: str, lay: Layout | None = None) -> tuple[int, int] | str:
+        """(address, size) of `name` in `version`, or the reason it is not established. `lay`: the version's layout,
+        needed for a function of a REL module."""
+        module = self.module_of(name)
+        if module is not None:
+            return self._rel_range(name, module, version, lay)
+        f = self.table.get(name)
+        if f is not None:
             a = f.addresses.get(version)
             return (a, f.size) if a is not None else f"{name} has no {version} address in the functions table"
         try:
@@ -514,9 +685,15 @@ class Result:
     notes: list[str]
 
 
-def _pairs(fns: Functions, version: str, code: int) -> tuple[int, str] | None:
-    """(reference-version address, how) of the function starting at `code` in `version`, by the transposition."""
+def _pairs(fns: Functions, version: str, code: int | RelPlace) -> tuple[int | RelPlace, str] | None:
+    """(reference-version address, how) of the function starting at `code` in `version`, by the transposition; for a
+    function of a REL module, by the names of the <ID>-rel.tsv maps."""
     k = fns.known(version)
+    if isinstance(code, RelPlace):
+        if (code.module, code.offset) not in k.sizes:
+            return None
+        offset = fns.rel_counterpart(code.module, code.offset, version, fns.ref)
+        return None if offset is None else (RelPlace(code.module, offset), "rel map")
     if version == fns.ref:
         return (code, "reference") if ("dol", code) in k.sizes else None
     for ref_addr, t in k.trans.items():
@@ -553,20 +730,22 @@ def _check_contents(row: Row, version: str, lays: dict[str, Layout], rows: list[
         return None
     for off in range(0, row.size, 4):
         wa, wb = struct.unpack_from(">I", x, off)[0], struct.unpack_from(">I", y, off)[0]
-        if wa == wb:
+        sa, sb = lays[ref].section_of(wa), lays[version].section_of(wb)
+        if ":" not in row.section:  # the DOL's data holds no pointer into a module
+            sa, sb = (None if s and ":" in s else s for s in (sa, sb))
+        if wa == wb and not (sb and ":" in sb):  # the same number in a module may be two different places
             continue
-        if not (lays[ref].in_image(wa) and lays[version].in_image(wb)):
+        if sa is None or sb is None:
             return f"word +0x{off:X} differs from {ref} ({wa:08X} / {wb:08X}) and is not a pointer in both versions"
         # A pointer to another row of the table: the same row in both versions.
         same_row = [r for r in rows if r.addresses.get(ref) == wa and r.addresses.get(version) == wb]
         if same_row:
             continue
-        sa, sb = lays[ref].section_of(wa), lays[version].section_of(wb)
         if sa != sb:
             return f"word +0x{off:X}: pointers into different sections ({sa} / {sb})"
         if lays[ref].sections[sa][0] in [lo for lo, _ in lays[ref].text]:
-            paired = _pairs(fns, version, wb)
-            if paired is None or paired[0] != wa:
+            paired = _pairs(fns, version, lays[version].place(wb))
+            if paired is None or paired[0] != lays[ref].place(wa):
                 return (f"word +0x{off:X}: code pointer {wb:08X} does not pair with {ref} {wa:08X} through the "
                         f"transposition")
             continue
@@ -585,25 +764,31 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
     rows = read_table(game_cfg) if rows is None else rows
     fns = fns or Functions(game_cfg)
     ref = fns.ref
-    lays = {version: layout(game_cfg, dol_path)}
+    modules = {m for r in rows for m in (r.module, *(fns.module_of(u) for u in r.used_by)) if m is not None}
+    lays = {version: layout(game_cfg, dol_path, modules)}
     compare = version != ref and compare_reference
     if compare:
         if ref_dol_path is None:
             raise SystemExit(f"check_version({version}): the {ref} DOL is needed to compare with the reference")
-        lays[ref] = layout(game_cfg, ref_dol_path)
+        lays[ref] = layout(game_cfg, ref_dol_path, modules)
     lay = lays[version]
+    table, rows = rows, [guest_row(r, lays) for r in rows]  # as written, and with guest addresses for the checks
     errors: list[str] = []
     notes: list[str] = []
     addresses: dict[str, int] = {}
     absent: set[str] = set()
     placed: list[tuple[int, int, Row]] = []
-    referenced: set[int] | None = None  # rule 5, computed for the first row that needs it
-    for row in rows:
+    referenced: dict[str | None, set[int]] = {}  # rule 5, by module, computed for the first row that needs it
+    for source, row in zip(table, rows):
         where = f"{row.id or row.name} (line {row.line})"
-        a = row.addresses.get(version)
-        if a is None:
+        cell, a = source.addresses.get(version), row.addresses.get(version)
+        if cell is None:
             if row.id:
                 absent.add(row.id)
+            continue
+        if a is None:
+            errors.append(f"{where} {version} {shown(cell)}: section {source.section!r} unknown in {source.module} "
+                          f"(sections: {', '.join(n.split(':')[1] for n in lay.part(source.module).sections)})")
             continue
         reasons: list[str] = []
         if row.section not in lay.sections:
@@ -621,19 +806,19 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
             if row.kind in ("const", "vtable") and blob is None:
                 reasons.append(f"kind {row.kind} in the BSS section {row.section}")
         if not reasons and row.kind in CODE_KINDS:
-            paired = _pairs(fns, version, a)
+            paired = _pairs(fns, version, cell)
             if paired is None:
-                reasons.append(f"{a:08X} is not an established function start of {version}")
-            elif version != ref and paired[0] != row.addresses.get(ref):
-                reasons.append(f"{a:08X} is the {version} address of {ref} {paired[0]:08X}, not of "
-                               f"{row.addresses.get(ref) or 0:08X}")
+                reasons.append(f"{shown(cell)} is not an established function start of {version}")
+            elif version != ref and paired[0] != source.addresses.get(ref):
+                reasons.append(f"{shown(cell)} is the {version} address of {ref} {shown(paired[0])}, not of "
+                               f"{shown(source.addresses.get(ref) or 0)}")
         if not reasons and (compare or version == ref):
             why = _check_contents(row, version, lays, rows, fns, addresses)
             if why:
                 reasons.append(why)
         if not reasons:
             for user in row.used_by:
-                here = fns.range(user, version)
+                here = fns.range(user, version, lay)
                 if isinstance(here, str):
                     reasons.append(f"used_by {user}: {here}")
                     continue
@@ -644,7 +829,7 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                                    f"address of {a:08X}+0x{row.size:X}")
                     continue
                 if compare:
-                    there = fns.range(user, ref)
+                    there = fns.range(user, ref, lays[ref])
                     ra = row.addresses.get(ref)
                     if isinstance(there, str) or ra is None:
                         reasons.append(f"used_by {user}: no {ref} counterpart to compare instruction positions")
@@ -658,14 +843,18 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                         continue
                     notes.append(f"{where}: {user} {version} {', '.join(r.text for r in refs)} = {ref} "
                                  f"{', '.join(r.text for r in ref_refs)} (same instruction offsets)")
-        if not reasons and not row.used_by:
-            if referenced is None:
-                referenced = referenced_addresses(lay, {x for m, x in fns.known(version).sizes if m == "dol"})
-            if a not in referenced:
-                reasons.append(f"no used_by, and nothing in the original {version} references {a:08X} (no "
-                               f"instruction forms it or branches to it, no data word holds it)")
+        if not reasons and (not row.used_by or source.module is not None):
+            module = source.module
+            if module not in referenced:
+                first = 0 if module is None else lay.sections[f"{module}:.text"][0]
+                starts = {first + x for m, x in fns.known(version).sizes if m == (module or "dol")}
+                referenced[module] = referenced_addresses(lay.part(module), starts)
+            if a not in referenced[module]:
+                reasons.append(f"{'' if row.used_by else 'no used_by, and '}nothing in the original {version} "
+                               f"references {a:08X} (no instruction forms it or branches to it, no data word holds it)")
         if reasons:
-            errors.append(f"{where} {version} {a:08X}: " + "; ".join(reasons))
+            at = f"{a:08X}" if source.module is None else f"{cell} ({a:08X})"
+            errors.append(f"{where} {version} {at}: " + "; ".join(reasons))
             continue
         placed.append((a, a + row.size, row))
         if row.id:
@@ -777,7 +966,9 @@ def propose(game_cfg: dict, function: str) -> list[str]:
     """Candidate rows for the globals that `function`'s original code references, paired between the reference
     version and the others by instruction position."""
     fns = Functions(game_cfg)
-    rows = read_table(game_cfg)
+    if fns.module_of(function) is not None:
+        raise SystemExit(f"propose {function}: a function of a REL module (see mwcc_match.py globals-rows)")
+    rows = [r for r in read_table(game_cfg) if r.module is None]  # a DOL function refers to no module
     columns = version_columns(game_cfg)
     versions = [fns.ref] + [v for v in columns if v != fns.ref]
     lays = {v: layout(game_cfg, _disc_root(game_cfg, v) / game_cfg["code"]["dol"]) for v in versions}

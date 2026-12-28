@@ -1083,7 +1083,7 @@ def decomp_globals_table(game: str, game_cfg: dict, version: str, disc_root: Pat
     res = decomp_globals.check_build(game_cfg, version, disc_root, [f for _, f in entries], sources)
     decomp_functions.write_if_changed(header, decomp_globals.header_source(rows))
     print(f"== Game globals: {len(res.addresses)} placed for {version}, {len(res.absent)} absent "
-          f"({decomp_globals.table_path(game_cfg).name}, checked in the DOL)")
+          f"({decomp_globals.table_path(game_cfg).name}, checked in the original code)")
     return decomp_globals.table_source(version, rows, res)
 
 
