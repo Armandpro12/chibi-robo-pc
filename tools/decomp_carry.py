@@ -14,23 +14,29 @@ What is checked, for every label and every version of the report:
             the original compiler alone sees (GC_TEXT) can change and leave the executable as it was
   results   run-<ID>.json names the executable that ran: it is still there, with the SHA-1 written at the time, and it
             embeds the hash of the results
-  program   the executable built from the current sources embeds the current hash, and equals the old one byte for byte
-            except: the time stamps and the checksum the linker writes (header, debug directory, identity of the PDB),
-            the embedded hash (once in each file, at the same offset), and the commit name of the build (once, at the same
-            offset, a commit of this repository in both). The libraries beside it are equal, but for the same stamps
-  folder    follows from the program check: the compiler names anonymous namespaces after the full path of the source, so
-            only a build in the folder of the results, with the same --build-dir-key, can be identical
-  build     the changed files were stamped by `prepare` after their last change, and every new executable is younger: a
-            build that kept an old object of a changed file (a source put back with an old date) cannot pass for an
-            identical one. The build itself must not be older than that stamp
+  program   a twin of that executable, made from the CURRENT sources by `twin` below, equals it byte for byte, except the
+            time stamps and the checksum the linker writes (header, debug directory, identity of the PDB). The libraries
+            beside it are equal, but for the same stamps
+  build     `prepare` dated the changed files after their last change, and the twin's build ran after that: every object
+            that reads them was made again. An object kept from before cannot pass for an identical one
   cases     the report checks them as always: the synthetic cases must be the current ones, by both hashes
 Not checked, as for any oracle result: the tools that read the results (outside the hash) and the machine.
 
+Why a twin. An oracle executable embeds the hash of its sources and the name of its commit. The linker sorts strings by
+content, so another hash moves other strings, and the addresses in the code with them: two executables of the same code
+differ in thousands of places (measured: 20,000 bytes for one comment). The twin is the build folder's executable linked
+again with the two texts of the results in place of the current ones, both in files the build generates
+(decomp/decomp_registry.cpp and gcrt_build_info.c); they are put back afterwards. Its own record, carry-twin.json, says
+which sources it was made from: its embedded hash does not.
+The compiler also names anonymous namespaces after the full path of the source: only a build in the folder of the
+results, with the same --build-dir-key, can be identical.
+
 Commands (from the checkout with the changed sources, committed):
-  py -3 tools/decomp_carry.py prepare --from COMMIT       stamps the changed files; then build every oracle executable
-                                                          of the labels again (tools/build.py --oracle --tag ...)
-  py -3 tools/decomp_carry.py compare A.exe B.exe         the program check alone (0 identical, 1 different)
-  py -3 tools/decomp_oracle.py report --label L1,L2 --carry-from COMMIT --carry-exe "L1=build/...{version}.../X.exe"
+  py -3 tools/decomp_carry.py prepare --from COMMIT       dates the changed files. Then, for each executable of the
+                                                          labels: build it again (tools/build.py --oracle --tag T
+                                                          --build-dir-key K, same table), and right after
+  py -3 tools/decomp_carry.py twin --from COMMIT --build-dir build/...-K --like OLD.exe --out build/...-T/twin
+  py -3 tools/decomp_oracle.py report --label L1,L2 --carry-from COMMIT --carry-exe "L1=build/...{version}...-T/twin/X.exe"
         --carry-exe "L2=..." [--promote]
 The report writes what was compared to tests/<game>/oracle/carry-<hash>.json (local), and a promotion names the origin in
 the labels of its proof digests ("carried:<old hash>").
@@ -42,6 +48,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -54,7 +61,8 @@ import toolchain as tc  # noqa: E402
 
 CARRIED_SUFFIXES = {".c", ".cpp", ".h"}
 STAMP = Path("build") / "decomp-carry.json"
-COMMIT_NAME = re.compile(rb"(?<![0-9a-f])[0-9a-f]{12}(?=(?:-dirty)?\0)")
+COMMIT_NAME = re.compile(rb"(?<![0-9a-f])[0-9a-f]{12}(?:-dirty)?(?=\0)")
+RECORD = "carry-twin.json"
 FOLDER_MARK = re.compile(rb"\?A0x[0-9A-F]{8}(?=@)")
 SHOWN = 8  # differences printed
 
@@ -128,40 +136,33 @@ def is_commit(name: bytes) -> bool:
     return done.returncode == 0 and done.stdout.strip() == "commit"
 
 
-def program_differences(old: bytes, new: bytes, old_hash: str, new_hash: str, commit=is_commit) -> list[str]:
-    """Why `new` is not the program `old` was; empty when it is. `commit`: tells whether 12 digits name a commit."""
-    if len(old) != len(new):
-        return [f"sizes differ ({len(old)} and {len(new)} bytes)"]
+def embedded_commit(image: bytes) -> str:
+    """The name of the commit `image` was built from (runtime/core/cmake/GcrtBuildInfo.cmake), "-dirty" included."""
+    names = {m.group() for m in COMMIT_NAME.finditer(image)}
+    names = {n for n in names if is_commit(n[:12])}
+    if len(names) != 1:
+        raise Refused([f"{len(names)} names of commits in the executable of the results, one expected"])
+    return names.pop().decode("ascii")
+
+
+def program_differences(old: bytes, twin: bytes, old_hash: str) -> list[str]:
+    """Why `twin` is not the program `old`; empty when it is."""
+    if len(old) != len(twin):
+        return [f"sizes differ ({len(old)} and {len(twin)} bytes)"]
     try:
-        a, b = without_stamps(old), without_stamps(new)
+        a, b = bytes(without_stamps(old)), bytes(without_stamps(twin))
     except ValueError as e:
         return [str(e)]
-    places = []
-    for image, value, what in ((a, old_hash, "old"), (b, new_hash, "new")):
-        needle = value.encode("ascii")
-        at = image.find(needle)
-        if at < 0:
-            return [f"the {what} executable does not embed the hash {value}: it was not built from those sources"]
-        if image.find(needle, at + 1) >= 0:
-            return [f"the {what} executable embeds the hash {value} more than once"]
-        places.append(at)
-        image[at:at + len(needle)] = bytes(len(needle))
-    folders = [set(FOLDER_MARK.findall(image)) for image in (a, b)]
-    elsewhere = [] if folders[0] == folders[1] else [
+    for image, what in ((a, "executable of the results"), (b, "twin")):
+        if image.count(old_hash.encode("ascii")) != 1:
+            return [f"the {what} does not embed the hash {old_hash} exactly once"]
+    if a == b:
+        return []
+    out = [] if set(FOLDER_MARK.findall(a)) == set(FOLDER_MARK.findall(b)) else [
         "built in another folder or with another --build-dir-key (names of anonymous namespaces, which the compiler takes "
         "from the full path of the source): build in the folder of the results"]
-    if places[0] != places[1]:
-        return elsewhere + [f"the hash of the sources is at {places[0]:X} in one and {places[1]:X} in the other"]
-    a, b = bytes(a), bytes(b)
     left = ranges_that_differ(a, b)
-    if len(left) == 1:
-        # The name of the commit the executable was built from (runtime/core/cmake/GcrtBuildInfo.cmake).
-        start, end = left[0]
-        for at in range(max(0, end - 12), start + 1):
-            x, y = COMMIT_NAME.match(a, at), COMMIT_NAME.match(b, at)
-            if x and y and a.count(x.group()) == 1 == b.count(y.group()) and commit(x.group()) and commit(y.group()):
-                return []
-    return elsewhere + [f"{end - start} bytes differ at {start:X}" for start, end in left[:SHOWN]] + (
+    return out + [f"{end - start} bytes differ at {start:X}" for start, end in left[:SHOWN]] + (
         [f"and {len(left) - SHOWN} more places"] if len(left) > SHOWN else [])
 
 
@@ -298,6 +299,94 @@ def check_stamp(commit: str, hashed: list[str]) -> int:
     return when
 
 
+# Twin: the current sources, with the two texts of the results
+
+
+def replaced_once(path: Path, old: str, new: str) -> bytes:
+    """Replaces the only `old` of the file; returns the content it had."""
+    before = path.read_bytes()
+    if before.count(old.encode("ascii")) != 1:
+        raise Refused([f"{path.name} does not hold {old} exactly once: build with tools/build.py --oracle first, from "
+                       f"the current sources"])
+    path.write_bytes(before.replace(old.encode("ascii"), new.encode("ascii")))
+    return before
+
+
+def twin(game_cfg: dict, commit: str, build_dir: Path, like: Path, out: Path) -> dict:
+    """Links the executable of `build_dir` again with the hash and the commit name of `like`, copies its folder to `out`
+    and writes the record there. The build folder gets its own texts back, dated now: the next build uses them."""
+    current = df.oracle_sources_hash(game_cfg)
+    old_hash, hashed = check_sources(game_cfg, commit, current)
+    check_stamp(commit, hashed)
+    if out.exists() and not (out / RECORD).is_file():
+        raise Refused([f"{out} exists and is not a twin"])
+    build_dir = build_dir.resolve()
+    registry, info = build_dir / "decomp" / "decomp_registry.cpp", build_dir / "gcrt_build_info.c"
+    exe = build_dir / "bin" / like.name
+    missing = [p.name for p in (registry, info, exe, like) if not p.is_file()]
+    if missing:
+        raise Refused([f"{', '.join(missing)} missing: build with tools/build.py --oracle --build-dir-key first"])
+    name = embedded_commit(like.read_bytes())
+    env, ninja = tc.msvc_env(), str(tc.find_ninja())
+
+    def run(command, what: str) -> str:
+        done = subprocess.run(command, cwd=build_dir, env=env, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace")
+        if done.returncode:
+            raise Refused([f"{what} failed: {(done.stdout + done.stderr).strip()[-600:]}"])
+        return done.stdout
+
+    record = {"from": commit, "old_sources": old_hash, "new_sources": current, "time": time.time_ns(),
+              "commit_name": name, "build_dir": build_dir.name}
+    texts: dict[Path, bytes] = {}
+    try:
+        texts[registry] = replaced_once(registry, current, old_hash)
+        # Everything the changed files touch is made here, and the lists of objects of the link are kept.
+        run([ninja, "-d", "keeprsp", like.stem], "ninja")
+        texts[info] = info.read_bytes()
+        content, n = re.subn(rb'(gcrt_build_commit\[\] = ")[^"]*(";)', rb"\g<1>" + name.encode("ascii") + rb"\g<2>",
+                             texts[info])
+        if n != 1:
+            raise Refused([f"{info.name}: no name of a commit to replace"])
+        info.write_bytes(content)
+        # The rule that writes this file runs at every build and would put the current name back: only the commands after
+        # it are run, as ninja lists them (compile it, the library that holds it, the link).
+        commands = [c for c in run([ninja, "-t", "commands", like.stem], "ninja -t commands").splitlines()
+                    if f"{info.name}.obj" in c or f"/out:bin\\{like.name}" in c]
+        if len(commands) != 3:
+            raise Refused([f"{len(commands)} commands hold {info.name} or link {like.name}, 3 expected"])
+        for command in commands:
+            run(command, "the command of the build")
+        if out.exists():
+            shutil.rmtree(out)
+        shutil.copytree(build_dir / "bin", out, ignore=shutil.ignore_patterns("*.pdb"))
+    finally:
+        for path, content in texts.items():
+            path.write_bytes(content)
+    if df.oracle_sources_hash(game_cfg) != current:
+        raise Refused(["the sources changed while the twin was made"])
+    record["sha1"] = hashlib.sha1((out / like.name).read_bytes()).hexdigest()
+    (out / RECORD).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+    return record
+
+
+def record_problems(path: Path, image: bytes, old_hash: str, current: str, when: int) -> list[str]:
+    """Why the twin `path` (content `image`) does not stand for the current sources."""
+    try:
+        record = json.loads((path.parent / RECORD).read_text(encoding="utf-8"))
+        made = (record["old_sources"], record["new_sources"], record["sha1"], int(record["time"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return [f"no usable {RECORD} beside the twin: make it with decomp_carry.py twin"]
+    out = []
+    if made[:2] != (old_hash, current):
+        out.append("the twin was made for other sources")
+    if made[2] != hashlib.sha1(image).hexdigest():
+        out.append("the twin is not the file its record describes")
+    if made[3] <= when:
+        out.append("the twin is older than decomp_carry.py prepare")
+    return out
+
+
 # The whole check, called by tools/decomp_oracle.py report --carry-from
 
 
@@ -343,20 +432,15 @@ def carry(game_cfg: dict, commit: str, exes: list[str], labels: list[str], versi
             if missing:
                 reasons += [f"{where}: {p.parent.parent.name}/{p.name} is not there" for p in missing]
                 continue
-            if old.resolve() == new.resolve():
-                reasons.append(f"{where}: the executable of the results was given as the new one")
-                continue
             before, after = old.read_bytes(), new.read_bytes()
             if hashlib.sha1(before).hexdigest() != digest:
                 reasons.append(f"{where}: the old executable is no longer the one that ran")
                 continue
-            if new.stat().st_mtime_ns <= when:
-                reasons.append(f"{where}: the new executable is older than decomp_carry.py prepare")
-                continue
-            found = program_differences(before, after, old_hash, current) + library_differences(old, new)
+            found = record_problems(new, after, old_hash, current, when) + program_differences(before, after, old_hash) \
+                + library_differences(old, new)
             reasons += [f"{where}: {x}" for x in found]
             compared.append({"label": label, "version": version, "old_sha1": digest,
-                             "new_sha1": hashlib.sha1(after).hexdigest(), "bytes": len(after)})
+                             "twin_sha1": hashlib.sha1(after).hexdigest(), "bytes": len(after)})
     if reasons:
         raise Refused(reasons)
     return {"from": commit, "old_sources": old_hash, "new_sources": current, "changed": hashed, "compared": compared}
@@ -367,20 +451,24 @@ def main() -> int:
     sub = p.add_subparsers(dest="command", required=True)
     a = sub.add_parser("prepare", help="date the changed files, before building the executables again")
     a.add_argument("--from", dest="commit", required=True, help="commit the oracle results were produced from")
-    c = sub.add_parser("compare", help="compare two oracle executables")
-    c.add_argument("old", type=Path)
-    c.add_argument("new", type=Path)
-    c.add_argument("--hashes", metavar="OLD,NEW", required=True, help="hashes of the sources they embed")
+    w = sub.add_parser("twin", help="link the executable just built with the hash and the commit name of the results")
+    w.add_argument("--from", dest="commit", required=True, help="commit the oracle results were produced from")
+    w.add_argument("--build-dir", type=Path, required=True, help="folder tools/build.py just built in (--build-dir-key)")
+    w.add_argument("--like", type=Path, required=True, help="executable of the results")
+    w.add_argument("--out", type=Path, required=True, help="folder that receives the twin")
+    w.add_argument("--game", default=None)
     args = p.parse_args()
     try:
         if args.command == "prepare":
             stamp = prepare(args.commit)
-            print(f"{len(stamp['files'])} changed files dated, written to {STAMP.as_posix()}; now build every oracle "
-                  f"executable of the labels again")
+            print(f"{len(stamp['files'])} changed files dated, written to {STAMP.as_posix()}; now, for each oracle "
+                  f"executable of the labels: build it again, then its twin")
             return 0
-        old_hash, _, new_hash = args.hashes.partition(",")
-        found = program_differences(args.old.read_bytes(), args.new.read_bytes(), old_hash, new_hash)
-        found += library_differences(args.old, args.new)
+        import decomp_oracle
+        game_cfg = tc.load_game(decomp_oracle.game_name(args.game))
+        record = twin(game_cfg, args.commit, args.build_dir, args.like, args.out)
+        found = program_differences(args.like.read_bytes(), (args.out / args.like.name).read_bytes(),
+                                    record["old_sources"]) + library_differences(args.like, args.out / args.like.name)
     except Refused as e:
         found = e.reasons
     for line in found:

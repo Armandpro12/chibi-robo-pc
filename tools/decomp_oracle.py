@@ -20,7 +20,7 @@ Commands (run from any checkout; scenarios through tools/ab.py of the main check
   py -3 tools/decomp_oracle.py report --label L[,L2...] [--min-cases 10] [--saturation 1000] [--max-not-compared 0]
         [--promote [--dry-run]]
   py -3 tools/decomp_oracle.py report --label L --carry-from COMMIT --carry-exe L=EXE [...]
-        (sources changed, executables identical: tools/decomp_carry.py)
+        (comments changed, executables identical: tools/decomp_carry.py)
   py -3 tools/decomp_oracle.py replay --label L [--versions ...] [--negative DIR] [--extra-source FILE]
   py -3 tools/decomp_oracle.py replay --cases FILE.jsonl [...]      (replay of any case file)
   py -3 tools/decomp_oracle.py mutate --label L [--versions ...] [--functions a,b] [--operators ...]
@@ -2077,10 +2077,10 @@ def main() -> int:
                    help="sorted differences of the grid (default games/<game>/decomp/grid_triage.tsv): "
                         "<function> <label regular expression> <class> <registers> <writes> <reason>")
     k.add_argument("--carry-from", metavar="COMMIT",
-                   help="read results produced from the sources of COMMIT, if the executables built again from the "
-                        "current sources are identical (tools/decomp_carry.py; any doubt refuses)")
+                   help="read results produced from the sources of COMMIT, if twins of their executables made from "
+                        "the current sources are identical (tools/decomp_carry.py; any doubt refuses)")
     k.add_argument("--carry-exe", action="append", default=[], metavar="LABEL=EXE",
-                   help='with --carry-from: the executable built again for each label; "{version}" replaced by the ID')
+                   help='with --carry-from: the twin made for each label (decomp_carry.py twin); "{version}" replaced by the ID')
     k.add_argument("--no-kinds", action="store_true", help="skip the required-kinds warnings (they read the disc)")
     g = sub.add_parser("cases", help="generate value grids for the leaves of the table (tools/decomp_grid.py)")
     g.add_argument("--grid", action="store_true", help="required: edge values by function shape")
