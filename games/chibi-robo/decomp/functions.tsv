@@ -103,18 +103,20 @@ wobj_release	dol	801D36C4	801D5FC0	0x54	unverified	-
 wobj_amnesia	dol	801D3718	801D6014	0x48	disabled	-
 wobj_info_init	dol	801D3760	801D605C	0x80	unverified	-
 hsd_byte_code_eval	dol	801D466C	801D6F68	0x15C8	disabled	-
-hsd_init_class_info	dol	801D5C34	801D8530	0xE8	disabled	-
+# class.c: disabled: hsd_class_amnesia, hsd_search_class_info, hsd_hash_search (called by no scenario: nothing compares
+# them and no guest cost can be measured; the last two also have a partial closure).
+hsd_init_class_info	dol	801D5C34	801D8530	0xE8	unverified	-
 get_memory_entry	dol	801D5D1C	801D8618	0x264	unverified	-
 hsd_alloc_mem_piece	dol	801D5F80	801D887C	0x1C8	verified	yes
 hsd_free_mem_piece	dol	801D6148	801D8A44	0x58	verified	yes
-hsd_class_alloc	dol	801D61A0	801D8A9C	0x58	disabled	-
+hsd_class_alloc	dol	801D61A0	801D8A9C	0x58	unverified	-
 hsd_class_init	dol	801D61F8	801D8AF4	0x8	verified	yes
 hsd_class_release	dol	801D6200	801D8AFC	0x4	verified	yes
 hsd_class_destroy	dol	801D6204	801D8B00	0x6C	verified	yes
 hsd_class_amnesia	dol	801D6270	801D8B6C	0x2C	disabled	-
 hsd_class_info_init	dol	801D629C	801D8B98	0x9C	unverified	-
 hsd_new	dol	801D6338	801D8C34	0xC8	verified	yes
-hsd_is_descendant_of	dol	801D6400	801D8CFC	0xA0	disabled	-
+hsd_is_descendant_of	dol	801D6400	801D8CFC	0xA0	unverified	-
 hsd_search_class_info	dol	801D64A0	801D8D9C	0x40	disabled	-
 hsd_hash_search	dol	801D64E0	801D8DDC	0x100	disabled	-
 hsd_texp_get_type	dol	801D65E0	801D8EDC	0x3C	verified	yes
