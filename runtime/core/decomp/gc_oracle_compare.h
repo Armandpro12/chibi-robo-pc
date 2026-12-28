@@ -272,7 +272,7 @@ public:
             more = false;
             for (std::size_t i = 0; i < pairs_.size(); i++) {
                 const pointee_pair from = pairs_[i]; // a copy: a target may be added
-                if (from.reached != call + 1u)
+                if (from.reached != call + 1u || from.original < s.start)
                     continue;
                 for (u32 a = (from.original + 3u) & ~3u; a + 4u <= from.original + from.size; a += 4) {
                     if (!s.written(a, 4) || !s.read(a, 4))
@@ -392,9 +392,10 @@ inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee
 // and the word where the callee saves its return address), and any byte the callee left alone (a local too small then
 // changes nothing in this run). The arguments a function gets on the stack would be there too; gc_abi.h refuses such
 // calls when they are compiled. Not seen: an array the decompiled version splits into locals that are all given to the
-// callee; what a native replacement reads, or writes without the journal; what a callee reads through an address the
-// original itself stored outside its frame, when no call was given one before. Reported though right: a local the
-// callee reaches by a pointer kept outside the frame, or copied by a native replacement.
+// callee, or takes for two locals in one place (two pointers the callee reads); what a native replacement reads, or
+// writes without the journal; what a callee reads through an address the original itself stored outside its frame, when
+// no call was given one before. Reported though right: a local the callee reaches by a pointer kept outside the frame,
+// or copied by a native replacement.
 struct frame_overrun {
     u32 address = 0;
     u8 value = 0; // what the callee wrote or read there

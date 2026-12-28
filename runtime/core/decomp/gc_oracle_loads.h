@@ -74,9 +74,10 @@ GCRT_FAST bool gc_oracle_psq_load(CPUState* cpu, u8 frD, u32 ea, bool w, u8 gqr_
     return gcrt_psq_load_inline(cpu, frD, ea, w, gqr_index, indexed, cia);
 }
 GCRT_FAST void gc_oracle_fallback(CPUState* cpu, u32 raw, u32 cia) {
-    /* mfspr, mtspr (opcode 31, 339 and 467) read no memory; any other delegated instruction might. */
-    const u32 extended = (raw >> 1) & 0x3FFu;
-    if (raw >> 26 != 31u || (extended != 339u && extended != 467u))
+    /* mfspr, mtspr (opcode 31, 339 and 467) read no memory, but for a store to DMAL (923), which may start a copy of
+     * RAM to the locked cache; any other delegated instruction might. */
+    const u32 extended = (raw >> 1) & 0x3FFu, spr = ((raw >> 16) & 31u) | (((raw >> 11) & 31u) << 5);
+    if (raw >> 26 != 31u || (extended != 339u && (extended != 467u || spr == 923u)))
         gc_oracle_load_unseen();
     ppc_fallback_instruction(cpu, raw, cia);
 }
