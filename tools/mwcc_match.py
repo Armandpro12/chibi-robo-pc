@@ -2072,8 +2072,9 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
     ORIGINAL code references it (the scanner of rule 4). Names, status and evidence are a human's: left as TODO.
     A target is only given when the original confirms its address in every version (issue #85: an address read from
     the symbol map or `externals` can be wrong): at the site of each relocation of our code or own data to it, the
-    original has a relocated access or word to the same S + A (unconfirmed_sites), or it is an own data object whose
-    bytes prove its place (unique_in_original); otherwise a TODO, never a row.
+    original has the same instruction or word with the same S + A (unconfirmed_sites; one site is enough in a function
+    whose body is the original's), or it is an own data object whose bytes prove its place (unique_in_original);
+    otherwise a TODO, never a row: a right target used only where our code is compiled otherwise is left to a human.
     A REL unit: rel_unit_rows."""
     dg = globals_tools()
     unit = next((u for u in cfg["unit"] if u["name"] == unit_name), None)
@@ -2091,6 +2092,7 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
     targets: dict[tuple, dict] = {}
     funcs: dict[str, dict] = {}  # version -> our unit function -> (offset, size)
     bodies: dict[str, dict] = {}  # version -> our unit function -> its code
+    same: dict[str, set] = {}  # version -> our unit functions whose body is the original's, relocations masked
     data_sites: dict[str, dict] = {}  # version -> key -> [(S + A, the original's word there holds it, where)]
     for v in vids:
         import contextlib
@@ -2108,6 +2110,9 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
         sizes = read_dtk_sizes(out_dir(gen_cfg, v) / "config" / "symbols.txt")
         data_sites[v] = {}
         bodies[v] = {n: ours.section_bytes(text)[o:o + s_] for n, (o, s_) in funcs[v].items()}
+        same[v] = {n for n, (o, s_) in funcs[v].items()
+                   if masked_equal(ours.section_bytes(text), ours.relocs(text), o, s_,
+                                   dol_bytes(dol, unit["functions"][n][vids.index(v)], s_))}
 
         def target(sym: dict, add: int):
             """(key, object or symbol, address, S + A) of a relocation's target; key None for a section offset that no
@@ -2216,11 +2221,12 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
                 if any(addrs[ref] <= h.address < addrs[ref] + size for h in hits):
                     used.append(by_addr.get(faddr, f"{faddr:08X}"))
             missing = {v: [] if r["by_bytes"].get(v) else
-                       unconfirmed_sites(r["sites"].get(v, []), data_sites[v].get(key, []), refused[v]) for v in vids}
+                       unconfirmed_sites(r["sites"].get(v, []), data_sites[v].get(key, []), refused[v],
+                                         same[v]) for v in vids}
             if any(missing.values()):
                 todos.append(f"{r['name']}: not referenced by the original ("
                              + ", ".join(f"{v} {addrs[v]:08X}+0x{size:X}" for v in vids if missing[v])
-                             + ": no relocated access of the original at the site of "
+                             + ": the original does not show the same instruction and target at "
                              + "; ".join(f"{v} " + ", ".join(missing[v]) for v in vids if missing[v]) + ")")
                 continue
             rows.append(dict(name=r["name"], us_addr=f"{addrs[vids[0]]:08X}", pal_addr=f"{addrs[vids[1]]:08X}"
@@ -2467,91 +2473,55 @@ def site_shape(code: bytes) -> list[int]:
             for i, s in enumerate(shape(code))]
 
 
-SITE_WINDOW = 0x20  # how far (bytes) a scheduling swap may move an access from its aligned place (refused_sites)
-
-
 def refused_sites(dg, fns, by_addr: dict, lay, version: str, fn_addr: dict, own: set, bodies: dict,
                   sites: list) -> set:
     """(function, offset) of the sites of our code's relocations (`sites`: function f, instruction offset k, type,
     S + A, every target of the unit) that the original of a DOL unit does not confirm in `version` (unit_rows, #85).
-    For each f, class (access: relocated_access of decomp_globals.references; call: a branch out of f) and S + A, our
-    sites must pair one to one with the original's sites of that class and address in f, each within SITE_WINDOW of
-    the place difflib aligns with k in the two bodies (site_shape; a site that is not aligned is placed after the
-    aligned instruction before it). The original's calls to a function of the unit (addresses `own`) or to a
-    register_helper confirm nothing: `sites` leaves ours out, and a function compiled otherwise can call another
-    helper than the original. One that stays alone refuses every site of f to that address: an external shifted onto a
-    neighbour adds sites to the neighbour's address, not accesses of the original (#85), and the original's access to a
-    neighbour elsewhere in the unit or far in f proves nothing. A high half (@ha) is confirmed by a confirmed low half
-    of f to the same S + A; another relocation type is refused."""
-    import bisect
+    A site is confirmed when the instruction difflib aligns with k in the original's f (site_shape) is ours, registers
+    included and relocated field left out, and reaches our S + A by a relocated access (relocated_access of
+    decomp_globals.references) or a call out of f. Any other place leaves several targets possible (two accesses
+    swapped by scheduling, a neighbour a few bytes away): refused. The original's calls to a function of the unit
+    (addresses `own`) or to a register_helper confirm nothing: `sites` leaves ours out, and a function compiled
+    otherwise can call another helper than the original. A high half (@ha) is confirmed by a confirmed low half of f to
+    the same S + A; another relocation type is refused."""
     import difflib
-    out, groups = set(), {}
-    for fname, k, t, sa in sites:
-        cls = SITE_CLASS.get(t)
-        if cls in ("access", "call") and sa is not None:
-            groups.setdefault((fname, cls, sa), []).append(k)
-        elif cls != "high":
-            out.add((fname, k))
-    originals = {}
-    for (fname, cls, sa), ks in groups.items():
-        if fname not in originals:
-            rng = fns.range(by_addr.get(fn_addr[fname], f"{fn_addr[fname]:08X}"), version)
-            words = None if isinstance(rng, str) else dg._words(lay.text, *rng)
-            if words is None:
-                originals[fname] = None
-            else:
-                start, size = rng
-                sm = difflib.SequenceMatcher(None, site_shape(bodies[fname]),
-                                             site_shape(struct.pack(f">{len(words)}I", *words)), autojunk=False)
-                at = {4 * (i + d): 4 * (j + d) for i, j, n in sm.get_matching_blocks() for d in range(n)}
-                found = [(h.offset, "access", h.address) for h in dg.references(lay, start, size)
-                         if relocated_access(dg, lay, start, h)]
-                found += [(h.offset, "call", h.address) for h in dg.branch_references(lay, start, size)
-                          if not start <= h.address < start + size and h.address not in own
-                          and not register_helper(dg, lay, h.address)]
-                originals[fname] = (at, sorted(at), found)
-        o = originals[fname]
-        if o is None:
-            out |= {(fname, k) for k in ks}
+    originals, held = {}, set()
+    for fname in {s[0] for s in sites}:
+        rng = fns.range(by_addr.get(fn_addr[fname], f"{fn_addr[fname]:08X}"), version)
+        words = None if isinstance(rng, str) else dg._words(lay.text, *rng)
+        if words is None:
             continue
-        at, aligned, found = o
-
-        def place(k):
-            i = bisect.bisect_right(aligned, k) - 1
-            return at[aligned[i]] + k - aligned[i] if i >= 0 else k
-        theirs = [off for off, c, a in found if c == cls and a == sa]
-        near = [[j for j, off in enumerate(theirs) if abs(off - place(k)) <= SITE_WINDOW] for k in ks]
-        if not one_to_one(near, len(theirs)):
-            out |= {(fname, k) for k in ks}
+        start, size = rng
+        sm = difflib.SequenceMatcher(None, site_shape(bodies[fname]),
+                                     site_shape(struct.pack(f">{len(words)}I", *words)), autojunk=False)
+        at = {4 * (i + d): 4 * (j + d) for i, j, n in sm.get_matching_blocks() for d in range(n)}
+        reach = {("access", h.offset): h.address for h in dg.references(lay, start, size)
+                 if relocated_access(dg, lay, start, h)}
+        reach |= {("call", h.offset): h.address for h in dg.branch_references(lay, start, size)
+                  if not start <= h.address < start + size and h.address not in own
+                  and not register_helper(dg, lay, h.address)}
+        originals[fname] = at, words, reach
     for fname, k, t, sa in sites:
-        if SITE_CLASS.get(t) == "high" and not any(
-                f_ == fname and SITE_CLASS.get(t_) == "access" and sa_ == sa and (f_, k_) not in out
-                for f_, k_, t_, sa_ in sites):
-            out.add((fname, k))
-    return out
+        at, words, reach = originals.get(fname, ({}, [], {}))
+        cls, there = SITE_CLASS.get(t), at.get(k)
+        if cls in ("access", "call") and sa is not None and reach.get((cls, there)) == sa and \
+                not (int.from_bytes(bodies[fname][k:k + 4], "big") ^ words[there // 4]) & ~reloc_mask(t):
+            held.add((fname, k, cls, sa))
+    low = {(f, sa) for f, _, cls, sa in held if cls == "access"}
+    return {(f, k) for f, k, t, sa in sites
+            if (f, k, SITE_CLASS.get(t), sa) not in held and not (SITE_CLASS.get(t) == "high" and (f, sa) in low)}
 
 
-def one_to_one(near: list[list[int]], n: int) -> bool:
-    """Whether every site i can take its own partner among near[i] (indexes below n): Kuhn's augmenting paths."""
-    owner = [-1] * n
-
-    def take(i, seen):
-        for j in near[i]:
-            if j not in seen:
-                seen.add(j)
-                if owner[j] < 0 or take(owner[j], seen):
-                    owner[j] = i
-                    return True
-        return False
-    return all(take(i, set()) for i in range(len(near)))
-
-
-def unconfirmed_sites(sites: list, data_sites: list, refused: set) -> list[str]:
+def unconfirmed_sites(sites: list, data_sites: list, refused: set, same: set) -> list[str]:
     """The sites of one target the original does not confirm (unit_rows, #85): its code sites in `refused`
-    (refused_sites), unless a word of our own data to the same target holds the same S + A; and every word of our own
-    data to it (data_sites) that does not hold our S + A at the same offset of the same object in the original."""
+    (refused_sites), unless a word of our own data to the same target holds the same S + A, or a site in a function of
+    `same` (body equal to the original's, relocations masked) is confirmed, which proves the target's address; and
+    every word of our own data to it (data_sites) that does not hold our S + A at the same offset of the same object in
+    the original."""
     words = {sa for sa, ok, _ in data_sites if ok}
     out = [f"{where} word {'?' if sa is None else f'{sa:08X}'}" for sa, ok, where in data_sites if not ok]
+    if any(fname in same and (fname, k) not in refused for fname, k, _, _ in sites):
+        return out
     out += [f"{fname}+0x{k:X} {'?' if sa is None else f'{sa:08X}'}" for fname, k, _, sa in sites
             if (fname, k) in refused and (sa is None or sa not in words)]
     return out
@@ -2753,13 +2723,15 @@ def selftest_sites() -> bool:
     lwz r5, 4(r3) (X2 + 4 through the updated base, not relocated); lis r6, 0x8002; lwz r7, 0x104(r6) (relocated).
     e: lwz X(r13); blr. s: a call to `far`, to e, and to one entry of each register save/restore block. p: two loops of
     one shape, i < 4 calling `far` and i < 7 calling `far2`; our body of p has other code around them, so that shapes
-    alone align our second loop with the original's first."""
+    alone align our second loop with the original's first. q: lwz r4, N(r13); lwz r3, X(r13); blr, which our body of q
+    has in the other order (scheduling)."""
     dg = globals_tools()
     x, n, x2 = 0x8000FF00, 0x8000FF04, 0x80020100
     f = [0x806DFF00, 0x808DFF04, 0x4E800020]
     g = [0x80ADFF04, 0x4E800020]
     h = [0x3C608002, 0x84830100, 0x80A30004, 0x3CC08002, 0x80E60104, 0x4E800020]
-    code = {"f": (0x80000000, f), "g": (0x80000100, g), "h": (0x80000200, h), "e": (0x80000300, [0x806DFF00, 0x4E800020])}
+    code = {"f": (0x80000000, f), "g": (0x80000100, g), "h": (0x80000200, h), "e": (0x80000300, [0x806DFF00, 0x4E800020]),
+            "q": (0x80000380, [0x808DFF04, 0x806DFF00, 0x4E800020])}
     far, far2 = 0x80000900, 0x80000A00
     helpers = {}  # name -> (address of its r30 entry, the whole block r14..r31, blr)
     for i, (name, op, step) in enumerate((("_savegpr", 36, 4), ("_restgpr", 32, 4), ("_savefpr", 54, 8),
@@ -2792,6 +2764,7 @@ def selftest_sites() -> bool:
     ours_p = [0x3C600000, *loop(4), 0x38600000, 0x38800000, *loop(7), 0x4E800020]
     o1, o2 = 4 * (1 + 8), 4 * (15 + 8)  # our two calls
     bodies["p"] = struct.pack(f">{len(ours_p)}I", *ours_p)
+    bodies["q"] = bodies["f"]
     by_addr = {a: k for k, (a, _) in code.items()}
     fn_addr = {k: a for k, (a, _) in code.items()}
     sda, lo, ha, call = R_PPC_EMB_SDA21, R_PPC_ADDR16_LO, R_PPC_ADDR16_HA, R_PPC_REL24
@@ -2805,14 +2778,22 @@ def selftest_sites() -> bool:
         ok &= got == want
         print(f"{'ok ' if got == want else 'BAD'} sites: {name}: {got}")
     check("each access at its site", refused([("f", 0, sda, x), ("f", 4, sda, n), ("g", 0, sda, n)]), [])
-    check("two accesses swapped by scheduling", refused([("f", 0, sda, n), ("f", 4, sda, x)]), [])
+    check("two externals exchanged", refused([("f", 0, sda, n), ("f", 4, sda, x)]), [("f", 0), ("f", 4)])
+    check("every external shifted by 4", refused([("f", 0, sda, n), ("f", 4, sda, n + 4)]), [("f", 0), ("f", 4)])
+    check("two accesses swapped by scheduling, right targets: left to a human",
+          refused([("q", 0, sda, x), ("q", 4, sda, n)]), [("q", 0), ("q", 4)])
+    check("two accesses swapped by scheduling, targets exchanged",
+          refused([("q", 0, sda, n), ("q", 4, sda, x)]), [("q", 0), ("q", 4)])
+    x_sites, left = [("f", 0, sda, x), ("q", 0, sda, x)], {("q", 0)}
+    check("a confirmed site proves the target only in a function whose body is the original's",
+          [unconfirmed_sites(x_sites, [], left, same) for same in ({"f"}, set())], [[], [f"q+0x0 {x:08X}"]])
     check("X shifted onto its neighbour accessed in the same function",
-          refused([("f", 0, sda, n), ("f", 4, sda, n), ("g", 0, sda, n)]), [("f", 0), ("f", 4)])
+          refused([("f", 0, sda, n), ("f", 4, sda, n), ("g", 0, sda, n)]), [("f", 0)])
     check("X shifted onto its neighbour accessed in another function only",
           refused([("e", 0, sda, n), ("g", 0, sda, n)]), [("e", 0)])
     check("X2 shifted onto X2 + 4, accessed twice in h, once relocated",
           refused([("h", 0, ha, x2 + 4), ("h", 4, lo, x2 + 4), ("h", 0xC, ha, x2 + 4), ("h", 0x10, lo, x2 + 4)]),
-          [("h", 0), ("h", 4), ("h", 0xC), ("h", 0x10)])
+          [("h", 4)])
     check("high halves follow their low halves", refused([("h", 0, ha, x2), ("h", 4, lo, x2), ("h", 0xC, ha, x2 + 4),
                                                          ("h", 0x10, lo, x2 + 4)]), [])
     check("another relocation type is refused", refused([("f", 0, R_PPC_ADDR32, x)]), [("f", 0)])
