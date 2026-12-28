@@ -195,6 +195,9 @@ typedef struct HSD_TExpTevDesc {
     PTR(HSD_TObj) tobj;
 } HSD_TExpTevDesc;
 
+/* Most stages an expression compiles to (the size of the arrays HSD_TExpCompile gives texpdag.c). */
+#define HSD_TEXP_MAX_NUM 32
+
 /* One node of the dependency graph texpdag.c builds (HSD_TExpDag). */
 typedef struct HSD_TExpDag {
     PTR(HSD_TETev) tev;

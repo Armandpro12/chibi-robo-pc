@@ -63,6 +63,13 @@ s32 HSD_TExpSimplify2(HSD_TExp* texp);
 /* HSD_TExpSetupTev's call of HSD_TExpSetReg (the clang companion calls the game's code: HSD_TExpSetReg is not enabled
  * there, functions.tsv). */
 #define TEXP_SET_REG(texp) HSD_TExpSetReg(texp)
+/* HSD_TExpCompile's references to the root's colour and alpha: HSD_TExpRef inlined with a constant selection, so
+ * without its test of the selection (marked so by the clang companion). */
+#define TEXP_REF_ROOT(texp, sel) HSD_TExpRef(texp, sel)
+
+/* The local arrays HSD_TExpCompile gives HSD_TExpMakeDag and HSD_TExpSchedule. */
+typedef HSD_TExp* TExpOrder[HSD_TEXP_MAX_NUM];
+typedef HSD_TExpDag TExpDagList[HSD_TEXP_MAX_NUM];
 #endif
 
 /* Kind of a node: zero for no node, texture or raster for the two marker pointers, otherwise the node's own type. */
@@ -1214,41 +1221,43 @@ s32 HSD_TExpCompile(PTR(HSD_TExp) texp, PTR(PTR(HSD_TExpTevDesc)) tevdesc, PTR(P
     s32 num;
     s32 i;
     s32 val;
-    HSD_TExpRes res;
-    PTR(HSD_TExp) order[32];
-    HSD_TExpDag list[32];
-    BE(s32) init_cprev = 1;
-    BE(s32) init_aprev = 1;
+    GC_GUEST_LOCAL(HSD_TExpRes, res);
+    GC_GUEST_LOCAL(TExpOrder, order);
+    GC_GUEST_LOCAL(TExpDagList, list);
+    GC_GUEST_LOCAL(BE(s32), init_cprev);
+    GC_GUEST_LOCAL(BE(s32), init_aprev);
     PTR(HSD_TExpTevDesc) tdesc;
 
+    init_cprev = 1;
+    init_aprev = 1;
     TEXP_ASSERT(1616, texp_assert_tevdesc, tevdesc);
     TEXP_ASSERT_MSG(1617, texp_assert_list, "texp_list", texp_list);
-    memset(&res, 0, sizeof(HSD_TExpRes));
-    HSD_TExpRef(texp, HSD_TE_RGB);
-    HSD_TExpRef(texp, HSD_TE_A);
+    memset(GC_ADDRESS_OF(res), 0, sizeof(HSD_TExpRes));
+    TEXP_REF_ROOT(texp, HSD_TE_RGB);
+    TEXP_REF_ROOT(texp, HSD_TE_A);
     HSD_TExpSimplify(texp);
 
-    num = HSD_TExpMakeDag(texp, list);
-    HSD_TExpSchedule(num, list, order, &res);
-    for (i = 0; i < num; i++) {
-        val = TExpAssignReg(order[i], GC_ADDRESS_OF(res));
+    num = HSD_TExpMakeDag(texp, GC_ADDRESS_OF(list[0]));
+    HSD_TExpSchedule(num, GC_ADDRESS_OF(list[0]), GC_ADDRESS_OF(order[0]), GC_ADDRESS_OF(res));
+    for (i = 0; GC_TAKEN(i < num); i++) { /* tested at the bottom only, as the next two loops */
+        val = GC_CALL(TExpAssignReg)(order[i], GC_ADDRESS_OF(res));
         TEXP_ASSERT_MSG(1649, texp_assert_val, "val >= 0", val >= 0);
     }
-    for (i = num - 1; i >= 0; i--)
+    for (i = num - 1; GC_TAKEN(i >= 0); i--)
         HSD_TExpSimplify2(order[i]);
 
-    num = HSD_TExpMakeDag(texp, list);
-    HSD_TExpSchedule(num, list, order, &res);
+    num = HSD_TExpMakeDag(texp, GC_ADDRESS_OF(list[0]));
+    HSD_TExpSchedule(num, GC_ADDRESS_OF(list[0]), GC_ADDRESS_OF(order[0]), GC_ADDRESS_OF(res));
     *tevdesc = NULL;
-    for (i = 0; i < num; i++) {
+    for (i = 0; GC_TAKEN(i < num); i++) {
         tdesc = GC_PTR_CAST(HSD_TExpTevDesc, hsdAllocMemPiece(sizeof(HSD_TExpTevDesc)));
         tdesc->desc.stage = HSD_Index2TevStage(i);
-        TExp2TevDesc(order[num - i - 1], tdesc, GC_ADDRESS_OF(init_cprev), GC_ADDRESS_OF(init_aprev));
-        tdesc->desc.next = GC_ADDRESS_OF((*tevdesc)->desc);
+        GC_CALL(TExp2TevDesc)(order[num - i - 1], tdesc, GC_ADDRESS_OF(init_cprev), GC_ADDRESS_OF(init_aprev));
+        tdesc->desc.next = GC_PTR_CAST(HSD_TevDesc, *tevdesc);
         *tevdesc = tdesc;
     }
-    *texp_list = HSD_TExpFreeList(*texp_list, HSD_TE_TEV, 1);
-    *texp_list = HSD_TExpFreeList(*texp_list, HSD_TE_CNST, 0);
+    *texp_list = GC_CALL(HSD_TExpFreeList)(*texp_list, HSD_TE_TEV, 1);
+    *texp_list = GC_CALL(HSD_TExpFreeList)(*texp_list, HSD_TE_CNST, 0);
     return num;
 }
 

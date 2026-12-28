@@ -22,9 +22,6 @@
 #include "decomp/gcsrc.h"
 #include "texp.h"
 
-/* Most stages an expression compiles to (the size of the arrays HSD_TExpCompile gives this unit). */
-#define HSD_TEXP_MAX_NUM 32
-
 #if GC_ORIGINAL_COMPILER
 /* Functions of other units and libraries this unit calls. */
 void* memset(void* destination, s32 value, u32 size);
@@ -34,6 +31,12 @@ void __assert(const char* file, s32 line, const char* expression);
  * call here; the clang companion (texpdag_exports.cpp) follows the depth to mark the original's branches and make its
  * calls. */
 #define CALC_DISTANCE_INPUT(tevs, dist, tev, num, d) CalcDistance(tevs, dist, tev, num, d)
+
+/* The local arrays HSD_TExpMakeDag gives CalcDistance: the stages found, and their distances from the root. */
+typedef HSD_TExp* DagStages[HSD_TEXP_MAX_NUM];
+typedef s32 DagDistances[HSD_TEXP_MAX_NUM];
+/* Marks the branches of the loop that fills the distances, which the original unrolls by 8 (clang companion). */
+#define DISTANCE_FILL_PATH(num) ((void)0)
 #endif
 
 s32 HSD_TExpSimplify(PTR(HSD_TExp) texp);
@@ -177,8 +180,8 @@ static void CalcDistance(PTR(PTR(HSD_TExp)) tevs, PTR(BE(s32)) dist, PTR(HSD_TEx
  * it, and fills `list` (one node per stage, with the nodes it reads). Returns the number of stages. */
 s32 HSD_TExpMakeDag(PTR(HSD_TExp) root, PTR(HSD_TExpDag) list)
 {
-    PTR(HSD_TExp) tevs[HSD_TEXP_MAX_NUM];
-    BE(s32) dist[HSD_TEXP_MAX_NUM];
+    GC_GUEST_LOCAL(DagStages, tevs);
+    GC_GUEST_LOCAL(DagDistances, dist);
     s32 num;
     s32 i;
     s32 j;
@@ -192,37 +195,45 @@ s32 HSD_TExpMakeDag(PTR(HSD_TExp) root, PTR(HSD_TExpDag) list)
     DAG_ASSERT(238, texpdag_assert_root, "HSD_TExpGetType(root) == HSD_TE_TEV", HSD_TExpGetType(root) == HSD_TE_TEV);
     num = 0;
     tevs[num++] = root;
-    for (j = 0; j < num; j++) {
+    for (j = 0; GC_TAKEN(j < num); j++) { /* tested at the bottom only */
         DAG_ASSERT(246, texpdag_assert_max, "j<HSD_TEXP_MAX_NUM", j < HSD_TEXP_MAX_NUM);
         tev = tevs[j];
         for (i = 0; i < 4; i++) {
-            if (tev->tev.c_in[i].type == HSD_TE_TEV) {
+            if (GC_FALLS_THROUGH(tev->tev.c_in[i].type == HSD_TE_TEV)) {
+                GC_FALLS_THROUGH(num > 0); /* the bound, tested once */
                 for (k = 0; k < num; k++) {
-                    if (tevs[k] == tev->tev.c_in[i].exp)
+                    if (GC_TAKEN(tevs[k] == tev->tev.c_in[i].exp))
                         break;
+                    GC_TAKEN(k + 1 < num);
                 }
-                if (k >= num)
+                if (GC_FALLS_THROUGH(k >= num))
                     tevs[num++] = tev->tev.c_in[i].exp;
             }
+            GC_TAKEN(i + 1 < 4);
         }
         for (i = 0; i < 4; i++) {
-            if (tev->tev.a_in[i].type == HSD_TE_TEV) {
+            if (GC_FALLS_THROUGH(tev->tev.a_in[i].type == HSD_TE_TEV)) {
+                GC_FALLS_THROUGH(num > 0); /* the bound, tested once */
                 for (k = 0; k < num; k++) {
-                    if (tevs[k] == tev->tev.a_in[i].exp)
+                    if (GC_TAKEN(tevs[k] == tev->tev.a_in[i].exp))
                         break;
+                    GC_TAKEN(k + 1 < num);
                 }
-                if (k >= num)
+                if (GC_FALLS_THROUGH(k >= num))
                     tevs[num++] = tev->tev.a_in[i].exp;
             }
+            GC_TAKEN(i + 1 < 4);
         }
     }
 
+    DISTANCE_FILL_PATH(num);
     for (i = 0; i < num; i++)
         dist[i] = -1;
-    CalcDistance(GC_ADDRESS_OF(tevs[0]), GC_ADDRESS_OF(dist[0]), tevs[0], num, 0);
-    for (i = 0; i < num; i++) {
+    GC_CALL(CalcDistance)(GC_ADDRESS_OF(tevs[0]), GC_ADDRESS_OF(dist[0]), tevs[0], num, 0);
+    for (i = 0; GC_TAKEN(i < num); i++) { /* tested at the bottom only */
+        GC_FALLS_THROUGH(i + 1 < num);    /* the bound, tested once */
         for (j = i + 1; j < num; j++) {
-            if (dist[j - 1] > dist[j]) {
+            if (GC_FALLS_THROUGH(dist[j - 1] > dist[j])) {
                 swap = dist[j - 1];
                 dist[j - 1] = dist[j];
                 dist[j] = swap;
@@ -230,10 +241,11 @@ s32 HSD_TExpMakeDag(PTR(HSD_TExp) root, PTR(HSD_TExpDag) list)
                 tevs[j - 1] = tevs[j];
                 tevs[j] = tev;
             }
+            GC_TAKEN(j + 1 < num);
         }
     }
 
-    for (i = num - 1; i >= 0; i--) {
+    for (i = num - 1; GC_TAKEN(i >= 0); i--) { /* tested at the bottom only */
         node = GC_ADDRESS_OF(list[i]);
         node->idx = i;
         node->nb_ref = 0;
@@ -241,42 +253,52 @@ s32 HSD_TExpMakeDag(PTR(HSD_TExp) root, PTR(HSD_TExpDag) list)
         node->tev = GC_ADDRESS_OF(tevs[i]->tev);
         tev = tevs[i];
         for (j = 0; j < 4; j++) {
-            if (tev->tev.c_in[j].type == HSD_TE_TEV) {
+            if (GC_FALLS_THROUGH(tev->tev.c_in[j].type == HSD_TE_TEV)) {
+                GC_FALLS_THROUGH(i < num); /* the bound, tested once */
                 for (l = i; l < num; l++) {
-                    if (tev->tev.c_in[j].exp == tevs[l]) {
+                    if (GC_FALLS_THROUGH(tev->tev.c_in[j].exp == tevs[l])) {
                         input = GC_ADDRESS_OF(list[l]);
+                        GC_FALLS_THROUGH(node->nb_dep > 0); /* the bound, tested once */
                         for (k = 0; k < node->nb_dep; k++) {
-                            if (node->depend[k] == input)
+                            if (GC_TAKEN(node->depend[k] == input))
                                 break;
+                            GC_TAKEN(k + 1 < node->nb_dep);
                         }
-                        if (k >= node->nb_dep) {
+                        if (GC_FALLS_THROUGH(k >= node->nb_dep)) {
                             node->depend[node->nb_dep++] = input;
                             input->nb_ref++;
                         }
                         break;
                     }
+                    GC_TAKEN(l + 1 < num);
                 }
                 DAG_ASSERT(325, texpdag_assert_input, "l < num", l < num);
             }
+            GC_TAKEN(j + 1 < 4);
         }
         for (j = 0; j < 4; j++) {
-            if (tev->tev.a_in[j].type == HSD_TE_TEV) {
+            if (GC_FALLS_THROUGH(tev->tev.a_in[j].type == HSD_TE_TEV)) {
+                GC_FALLS_THROUGH(i < num); /* the bound, tested once */
                 for (l = i; l < num; l++) {
-                    if (tev->tev.a_in[j].exp == tevs[l]) {
+                    if (GC_FALLS_THROUGH(tev->tev.a_in[j].exp == tevs[l])) {
                         input = GC_ADDRESS_OF(list[l]);
+                        GC_FALLS_THROUGH(node->nb_dep > 0); /* the bound, tested once */
                         for (k = 0; k < node->nb_dep; k++) {
-                            if (node->depend[k] == input)
+                            if (GC_TAKEN(node->depend[k] == input))
                                 break;
+                            GC_TAKEN(k + 1 < node->nb_dep);
                         }
-                        if (k >= node->nb_dep) {
+                        if (GC_FALLS_THROUGH(k >= node->nb_dep)) {
                             node->depend[node->nb_dep++] = input;
                             input->nb_ref++;
                         }
                         break;
                     }
+                    GC_TAKEN(l + 1 < num);
                 }
                 DAG_ASSERT(347, texpdag_assert_input, "l < num", l < num);
             }
+            GC_TAKEN(j + 1 < 4);
         }
     }
     return num;

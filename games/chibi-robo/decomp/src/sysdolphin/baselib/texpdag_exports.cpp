@@ -195,7 +195,29 @@ static void distance_of_input(PTR(PTR(HSD_TExp)) tevs, PTR(BE(s32)) dist, PTR(HS
 }
 #define CALC_DISTANCE_INPUT(tevs, dist, tev, num, d) distance_of_input((tevs), (dist), (tev), (num), (d))
 
+// HSD_TExpMakeDag's local arrays, in guest memory (GC_GUEST_LOCAL).
+using DagStages = gc::array<PTR(HSD_TExp), HSD_TEXP_MAX_NUM>;
+using DagDistances = gc::array<BE(s32), HSD_TEXP_MAX_NUM>;
+// The branches of the loop that fills its distances, unrolled by 8 in the original: none to fill, at most 8, then (more
+// than 8) the turns of 8 (all but the last 1 to 8 distances), then the remaining distances one by one.
+static void distance_fill_path(s32 num) {
+    if (!GC_FALLS_THROUGH(num > 0))
+        return;
+    s32 filled = 0;
+    if (!GC_TAKEN(num <= 8) && GC_FALLS_THROUGH(num - 8 > 0)) {
+        for (; filled < num - 8; filled += 8)
+            GC_TAKEN(filled + 8 < num - 8);
+    }
+    if (GC_FALLS_THROUGH(filled < num)) {
+        for (; filled < num; filled++)
+            GC_TAKEN(filled + 1 < num);
+    }
+}
+#define DISTANCE_FILL_PATH(num) distance_fill_path(num)
+
 #include "texpdag.c"
+
+#undef DISTANCE_FILL_PATH
 
 #undef CALC_DISTANCE_INPUT
 
@@ -220,6 +242,7 @@ void HSD_TExpUnref(PTR(HSD_TExp) texp, u8 sel) {
 
 GC_DECOMP_EXPORT(texpdag_assign_reg, hsd_texpdag::assign_reg, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texpdag_calc_distance, hsd_texpdag::CalcDistance, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_texp_make_dag, hsd_texpdag::HSD_TExpMakeDag, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texpdag_simplify_this, hsd_texpdag::SimplifyThis, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texpdag_simplify_by_merge, hsd_texpdag::SimplifyByMerge, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texpdag_simplify_extra, hsd_texpdag::TExpSimplifyExtra, gc::abi::flag_path_marked);
