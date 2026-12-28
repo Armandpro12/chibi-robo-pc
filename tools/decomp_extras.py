@@ -62,7 +62,11 @@ Check (--check-label L1,L2,...): from the stored results of a batch (tests/<game
 tools/decomp_oracle.py read_results), for each hidden function (uncoverable ones included): the labels whose executable
 exposed it (registered, and none of its plan ancestors registered, nor, for an uncoverable one, its kept functions:
 what each executable disabled is read from the functions it registers), the compared calls (game and synthetic cases)
-in each, and whether it was compared at least once. Exit code 1 if a target never was.
+in each, and whether it was compared at least once. Exit code 1 if a target never was. A label is evidence only for
+the code it was built from: each one, and the one of --main-label, is read against the current hashes, as
+tools/decomp_oracle.py report does, and a label that report would refuse to promote (another sources hash, other
+synthetic cases, a run cut short...) stops the tool with code 2 before any plan. An extra executable passes: the
+sources hash does not cover the status column its table changed.
 
 Limits [hypothesis until an extra measures it]: hiding is dynamic; a target exposed statically is compared only if a
 scenario calls it; a caller that the oracle cannot compare (not comparable) hides nothing, and a target reached outside
@@ -80,7 +84,8 @@ Usage:
         [--write-tables DIR] [--json FILE]
   py -3 tools/decomp_extras.py --check-label L1,L2,.. [same options]
 Exit code: 0 plan made / every target compared; 1 a target never compared (--check-label), an uncoverable target, or a
-plan check failed; 2 refused. Read-only, except --write-tables and --json (files in the given place).
+plan check failed; 2 refused (unknown target, label that is no evidence for the current code). Read-only, except
+--write-tables and --json (files in the given place).
 """
 from __future__ import annotations
 
@@ -512,6 +517,33 @@ def table_text(path: Path, columns: dict[str, str], oracle_columns: list[str], d
     return "".join(out)
 
 
+def read_labels(bench: Path, game: str, labels: list[str], versions: list[str], rows: list,
+                kinds: dict[str, str]) -> tuple[dict, dict[str, list[str]]]:
+    """({label: {version: None (no folder), or {"registered": names, "compared": {name: calls and synthetic cases}}}},
+    {label: problems}) of stored oracle results, read with the arguments of tools/decomp_oracle.py cmd_report: the
+    current hashes of the checkout, the addresses of the table, each label against the functions its own executable
+    registers."""
+    import decomp_oracle as do  # noqa: E402
+    cfg = tc.load_game(game)
+    current = {"sources": df.oracle_sources_hash(cfg), "synthetic": do.synthetic_hash(cfg),
+               "synthetic_content": do.synthetic_content_hash(cfg)}
+    out: dict = {label: {} for label in labels}
+    problems: dict[str, list[str]] = {}
+    for label in labels:
+        for v in versions:
+            addresses = {f.name: f.addresses[v] for f in rows if f.module == "dol" and f.addresses.get(v) is not None}
+            registered: dict = {}
+            agg, found = do.read_results(bench, game, [label], v, current, None, addresses, kinds, None, registered,
+                                         allow_absent=True)
+            if found:
+                problems.setdefault(label, []).extend(found)
+            names = registered.get(label)
+            out[label][v] = None if names is None else {
+                "registered": set(names),
+                "compared": {n: a["compared"] + a["synthetic_compared"] for n, a in agg.items()}}
+    return out, problems
+
+
 # --- main --------------------------------------------------------------------------------------------------------------------
 
 def main() -> int:
@@ -550,6 +582,14 @@ def main() -> int:
         return 2
     bench = Path(args.bench_root).resolve() if args.bench_root else do.main_checkout()
     kinds = {f.name: f.kind for f in rows}
+    labels = [x for x in (args.check_label or "").split(",") if x]
+    named = sorted({*labels, *filter(None, [args.main_label])})
+    results, refused = read_labels(bench, game, named, versions, rows, kinds) if named else ({}, {})
+    for label, found in refused.items():
+        print(f"refused: label {label} is no evidence for the current code (rule of tools/decomp_oracle.py report): "
+              f"{found[0]}{f' (and {len(found) - 1} more)' if len(found) > 1 else ''}", file=sys.stderr)
+    if refused:
+        return 2
 
     graphs = {v: version_graph(game, game_cfg, v) for v in versions}
     report: dict = {"game": game, "table": str(df.config(game_cfg)[0]), "enabled": len(enabled), "versions": {}}
@@ -568,8 +608,7 @@ def main() -> int:
         uncoverable = {n for n in unc if not wanted or n in wanted}
         compared_main: dict[str, int] = {}
         if args.main_label:
-            agg, _ = do.read_results(bench, game, [args.main_label], v, kinds=kinds)
-            compared_main = {n: a["compared"] + a["synthetic_compared"] for n, a in agg.items()}
+            compared_main = (results[args.main_label][v] or {"compared": {}})["compared"]
             targets = {t for t in targets if not compared_main.get(t)}
             uncoverable = {t for t in uncoverable if not compared_main.get(t)}
         groups, lower = best_plan(targets, anc)
@@ -619,22 +658,13 @@ def main() -> int:
     report["plan"] = {"extras": extras, "same_in_every_version": same, "problems": problems}
 
     if args.check_label:
-        labels = [x for x in args.check_label.split(",") if x]
         report["check"] = {}
         for v in versions:
             hidden, anc, unc = classes[v]["hidden"], classes[v]["expose"], classes[v]["uncoverable"]
             targets = (hidden & wanted) if wanted else hidden
-            per_label: dict[str, dict] = {}
-            for label in labels:
-                reg: dict = {}
-                agg, probs = do.read_results(bench, game, [label], v, kinds=kinds, registered=reg, allow_absent=True)
-                names = reg.get(label)
-                if names is None:
-                    per_label[label] = {"absent": True}
-                    continue
-                per_label[label] = {"registered": set(names), "disabled": sorted(enabled - set(names)),
-                                    "compared": {n: a["compared"] + a["synthetic_compared"] for n, a in agg.items()},
-                                    "problems": len(probs)}
+            per_label = {lb: ({"absent": True} if results[lb][v] is None else
+                              dict(results[lb][v], disabled=sorted(enabled - results[lb][v]["registered"])))
+                         for lb in labels}
             rows_out = {}
             for t in sorted(targets):
                 exp = [lb for lb, d in per_label.items() if not d.get("absent") and exposed(t, d["registered"], anc)]
@@ -649,7 +679,7 @@ def main() -> int:
                     status = max(status, 1)
             report["check"][v] = {
                 "labels": {lb: ({"absent": True} if d.get("absent") else
-                                {"disabled": d["disabled"], "read_problems": d["problems"],
+                                {"disabled": d["disabled"],
                                  "exposes": sorted(t for t in targets if exposed(t, d["registered"], anc))})
                            for lb, d in per_label.items()},
                 "targets": rows_out}
@@ -712,7 +742,7 @@ def print_report(r: dict, args) -> None:
                 print(f"  {lb}: no results for {v}")
                 continue
             print(f"  {lb}: disables {len(d['disabled'])} of the table's enabled rows; exposes "
-                  f"{', '.join(d['exposes']) or 'no target'}{' (read problems: %d)' % d['read_problems'] if d['read_problems'] else ''}")
+                  f"{', '.join(d['exposes']) or 'no target'}")
         missing = {t: x for t, x in c["targets"].items() if x["state"] != "compared"}
         print(f"  targets: {len(c['targets'])}, compared at least once: {len(c['targets']) - len(missing)}")
         if missing:
