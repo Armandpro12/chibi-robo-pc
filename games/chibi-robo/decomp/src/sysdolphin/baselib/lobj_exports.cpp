@@ -220,9 +220,11 @@ static void setup_light_inlined(PTR(HSD_LObj) lobj, GXColor color, f32 shininess
 #include "lobj.c"
 
 static void setup_light_inlined(PTR(HSD_LObj) lobj, GXColor color, f32 shininess) {
-    setup_inlined = true;
+    struct scope { // put back even if a call that does not return unwinds HSD_LObjSetup (gc_abi.h no_return_reached)
+        scope() { setup_inlined = true; }
+        ~scope() { setup_inlined = false; }
+    } inlined;
     HSD_LObjSetup(lobj, color, shininess);
-    setup_inlined = false;
 }
 
 #undef hsdLObj
