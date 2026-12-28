@@ -1539,18 +1539,26 @@ def shape(code: bytes) -> list[int]:
     return out
 
 
-def locate_unit(ours: Elf, ref_funcs: list[tuple[int, int]], dol: bytes) -> tuple[dict, list[str], list[str]]:
+OTHER_UNIT = "is outside the unit"  # a TODO of locate_unit that hides no other value
+
+
+def locate_unit(ours: Elf, ref_funcs: list[tuple[int, int]], dol: bytes, stripped: list[str] = ()
+                ) -> tuple[dict, list[str], list[str]]:
     """Places our object's functions on the reference version's function list (address, size). A function whose body
     is found once, relocations masked, is an anchor; the anchors give the unit's window. Every other function takes
     the original of the window most similar in shape (difflib ratio >= SIMILAR, sizes within SIZE_SPAN), one original
     per function; a tie is settled by the order of the placed neighbours, else it is a TODO. A function with no such
-    original is left out (inlined or stripped in the original: the diff ignores it). An original inside the unit's
-    bounds that no function took is a TODO (a human choice: one of ours is shaped otherwise). Returns
+    original is left out (inlined or stripped in the original: the diff ignores it). The linker keeps a unit in one
+    piece: a function with anchors before and after it in our object, placed by shape outside their originals and
+    cut off from them by an original that none of ours took, took another unit's: it is left out with a TODO (not a
+    weak function: the original may have kept another unit's copy). The functions named in `stripped`
+    (reconstructed: the original has none) are not looked for. An original inside the unit's bounds that no function
+    took is a TODO (a human choice: one of ours is shaped otherwise). Returns
     ({name: index in ref_funcs}, notes, todos)."""
     import difflib
     text = ours.section_index(".text")
     code, rel = ours.section_bytes(text), ours.relocs(text)
-    funcs = ordered_functions(ours)
+    funcs = [f for f in ordered_functions(ours) if f[0] not in stripped]
     n = len(funcs)
     by_size: dict[int, list[int]] = {}
     for j, (a, s) in enumerate(ref_funcs):
@@ -1594,6 +1602,7 @@ def locate_unit(ours: Elf, ref_funcs: list[tuple[int, int]], dol: bytes) -> tupl
             placed[k] = inside[0]
             taken.add(inside[0])
             pending.discard(k)
+    found_once = dict(placed)
     progress = True
     while progress:
         progress = False
@@ -1631,6 +1640,19 @@ def locate_unit(ours: Elf, ref_funcs: list[tuple[int, int]], dol: bytes) -> tupl
                 pending.discard(i)
     notes = [f"anchors (same body, relocations masked, found once): {len(anchors)} of {n}"]
     todos = []
+    if found_once:
+        lo, hi = min(found_once.values()), max(found_once.values())
+        while lo - 1 in taken:
+            lo -= 1
+        while hi + 1 in taken:
+            hi += 1
+        weak = {s["name"] for s in ours.symbols if s["type"] == 2 and s.get("bind") == 2}
+        for k, j in sorted(placed.items()):
+            if not lo <= j <= hi and min(found_once) < k < max(found_once) and funcs[k][0] not in weak:
+                todos.append(f"functions.{funcs[k][0]}: left out: the original of its shape, 0x{ref_funcs[j][0]:08X}, "
+                             f"{OTHER_UNIT} (inlined or stripped in the original?)")
+                del placed[k]
+                taken.discard(j)
     for k in sorted(pending):
         name = funcs[k][0]
         if any(j not in taken for _, j in scores[k]):
@@ -1737,7 +1759,15 @@ def generate_unit(cfg: dict, base: dict, out: str, split: bool = True) -> tuple[
     notes, todos = [], []
     dols = {v: (ROOT / version(cfg, v)["dol"]).read_bytes() for v in vids}
     ours_ref = compiled_object(gen_cfg, unit, ref_vid)
-    placed, n, t = locate_unit(ours_ref, ref_funcs, dols[ref_vid])
+    # The functions the source marks as reconstructed exist nowhere in the original: never placed, listed apart.
+    marked = [d["name"] for d in stripped_scan((ROOT / unit["source"]).read_text(encoding="utf-8", errors="replace"))[0]
+              if d["marker"]]
+    in_object = [name for name, _, _ in ordered_functions(ours_ref)]
+    todos += [f"stripped.{name}: marked {STRIPPED_KEYWORD} in the source, but not a function of the object"
+              for name in marked if name not in in_object]
+    if any(name in in_object for name in marked):
+        unit["stripped"] = [name for name in marked if name in in_object]
+    placed, n, t = locate_unit(ours_ref, ref_funcs, dols[ref_vid], unit.get("stripped", []))
     notes += n
     todos += t
     if not placed:
@@ -1769,7 +1799,8 @@ def generate_unit(cfg: dict, base: dict, out: str, split: bool = True) -> tuple[
             unit["text"][v] = [ts.target, te.target]
         else:
             unit["text"][v] = [start, end_ref]
-    if any(not ln.startswith("functions: the original at") for ln in todos) or len(unit["text"]) != len(vids):
+    if any(not ln.startswith(("functions: the original at", "stripped.")) and OTHER_UNIT not in ln for ln in todos) \
+            or len(unit["text"]) != len(vids):
         todos.append("externals and sections: not derived (the functions or the bounds are incomplete)")
         return unit, notes, todos
     # An original inside the bounds that none of ours took (a TODO above) is still split as its own function, so
@@ -1838,7 +1869,8 @@ def generate_unit(cfg: dict, base: dict, out: str, split: bool = True) -> tuple[
     # function (the call pairs with the original's): it joins the unit, and the pairing runs again.
     moved = False
     for name, cols in list(found_ext.items()):
-        if name in ours_ref.functions() and all(c is not None and len(c) == 1 for c in cols):
+        if name in in_object and name not in unit.get("stripped", []) \
+                and all(c is not None and len(c) == 1 for c in cols):
             row = [next(iter(c)) for c in cols]
             hole = next((k for k, r in split_unit["functions"].items() if k.startswith("unplaced_") and r == row), None)
             if hole:
@@ -1916,6 +1948,8 @@ def toml_unit(unit: dict, vids: list[str], todos: list[str], todo: str = "TODO")
     for field in ("text", "functions", "externals", "sections"):
         if unit.get(field):
             lines.append(f"{field} = {table(unit[field])}")
+    if unit.get("stripped"):
+        lines.append("stripped = [" + ", ".join(f'"{n}"' for n in unit["stripped"]) + "]")
     return "\n".join(lines) + "\n"
 
 
@@ -1945,6 +1979,9 @@ def compare_unit(gen: dict, have: dict, vids: list[str], todos: list[str] = ()) 
                 what = ("missing (TODO)" if todo else "missing (not referenced by the unit's functions in our object)") if a is None else \
                     ("extra" if b is None else "differs")
                 lines.append(f"{field}.{k} {v}: {what}: generated {fmt(a)}, matching.toml {fmt(b)}")
+    g, h = gen.get("stripped", []), have.get("stripped", [])
+    lines += [f"stripped.{k}: " + ("extra: matching.toml does not list it" if k in g else "missing: not generated")
+              for k in sorted(set(g) ^ set(h))]
     return lines, counts
 
 

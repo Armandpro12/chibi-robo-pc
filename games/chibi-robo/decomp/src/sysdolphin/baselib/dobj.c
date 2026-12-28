@@ -97,9 +97,11 @@ void HSD_DObjModifyFlags(PTR(HSD_DObj) dobj, u32 flags, u32 mask)
  * the flags name. Only inlined in the original. */
 static inline void HSD_DObjRemoveAnimByFlags(PTR(HSD_DObj) dobj, u32 flags)
 {
+    enum { DOBJ_ANIM = 0x2 }; /* beside MOBJ_ANIM and TOBJ_ANIM of mobj.h */
+
     if (GC_TAKEN(dobj == NULL))
         return;
-    if (GC_FALLS_THROUGH(flags & 2)) {
+    if (GC_FALLS_THROUGH(flags & DOBJ_ANIM)) {
         HSD_AObjRemove(dobj->aobj);
         dobj->aobj = NULL;
     }

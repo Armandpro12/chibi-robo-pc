@@ -689,8 +689,9 @@ public:
     // Size of the slot that starts at `address` in an open frame of this thread (the innermost first), 0 if none
     // (oracle).
     static u32 slot_size(u32 address) noexcept;
-    // The slot of an open frame of this thread that holds `address` (its start and size), false if none (oracle).
-    static bool slot_containing(u32 address, u32& start, u32& size) noexcept;
+    // The slot of an open frame of this thread that holds `address` (its start and size, and the number of its frame,
+    // which no other frame has), false if none (oracle).
+    static bool slot_containing(u32 address, u32& start, u32& size, u64& frame) noexcept;
     // True while a frame of this thread is open (oracle).
     static bool open() noexcept;
 
@@ -706,6 +707,7 @@ private:
     u32 entry_r1_ = 0;
     u32 low_ = 0; // lowest slot address so far
     bool entered_ = false;
+    u64 number_ = 0; // set by enter()
     int exceptions_ = 0; // std::uncaught_exceptions() at construction
     guest_frame* outer_ = nullptr;
 };

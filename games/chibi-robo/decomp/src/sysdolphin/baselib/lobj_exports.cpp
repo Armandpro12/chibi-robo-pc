@@ -148,7 +148,21 @@ static s32 update_func_path(s32 type) {
     gcsrc::bounded_jump_table(static_cast<u32>(type - HSD_A_L_LITC_R), HSD_A_L_LITC_A - HSD_A_L_LITC_R + 1);
     return type;
 }
-// HSD_LObjSetupSpecularInit: infinite, then below it (the assertion), then past the spot (the assertion).
+// HSD_LObjSetupInit, the kind of light: point, then above it past the spot, then below it ambient, then infinite.
+static u32 setup_type_path(u32 type) {
+    if (GC_TAKEN(type == LOBJ_POINT))
+        return type;
+    if (GC_TAKEN(static_cast<s32>(type) >= LOBJ_POINT)) {
+        GC_TAKEN(static_cast<s32>(type) >= LOBJ_SPOT + 1);
+        return type;
+    }
+    if (GC_TAKEN(type == LOBJ_AMBIENT))
+        return type;
+    GC_TAKEN(static_cast<s32>(type) >= LOBJ_AMBIENT);
+    return type;
+}
+// HSD_LObjSetupSpecularInit and the two parts of HSD_LObjSetupInit: infinite, then below it (the assertion), then past
+// the spot (the assertion).
 static u32 specular_type_path(u32 type) {
     if (GC_TAKEN(type == LOBJ_INFINITE))
         return type;
@@ -189,7 +203,29 @@ static s32 light_id_to_index_path(s32 id) {
     return id;
 }
 
+// HSD_VecNormalize's null test of a vector: the original has no branch for it where it inlines the function on a local
+// (lobj.c); a local is on the host stack here, any other vector in guest memory.
+static bool in_guest_memory(const Vec3* vector) {
+    u32 address = 0;
+    return vector == nullptr || gc::detail::guest_of(vector, sizeof(Vec3), &address);
+}
+#define LOBJ_NULL_VECTOR(marker, vector) (in_guest_memory(vector) ? marker(!(vector)) : !(vector))
+
+// HSD_LObjSetup inlined in HSD_LObjSetupInit: the original's branch on an ambient light is the opposite one there.
+static thread_local bool setup_inlined = false;
+#define LOBJ_SETUP_AMBIENT(condition) (setup_inlined ? GC_TAKEN(condition) : GC_FALLS_THROUGH(condition))
+static void setup_light_inlined(PTR(HSD_LObj) lobj, GXColor color, f32 shininess);
+#define LOBJ_SETUP_INLINED setup_light_inlined
+
 #include "lobj.c"
+
+static void setup_light_inlined(PTR(HSD_LObj) lobj, GXColor color, f32 shininess) {
+    struct scope { // put back even if a call that does not return unwinds HSD_LObjSetup (gc_abi.h no_return_reached)
+        scope() { setup_inlined = true; }
+        ~scope() { setup_inlined = false; }
+    } inlined;
+    HSD_LObjSetup(lobj, color, shininess);
+}
 
 #undef hsdLObj
 #undef hsdObj
@@ -219,14 +255,8 @@ static void get_light_vector_entry(PTR(HSD_LObj) lobj, gc::ptr<Vec3> direction) 
 static void set_position_entry(PTR(HSD_LObj) lobj, gc::ptr<Vec3> position) {
     HSD_LObjSetPosition(lobj, gc::to_host(position));
 }
-static s32 get_position_entry(PTR(HSD_LObj) lobj, gc::ptr<Vec3> position) {
-    return HSD_LObjGetPosition(lobj, gc::to_host(position));
-}
 static void set_interest_entry(PTR(HSD_LObj) lobj, gc::ptr<Vec3> interest) {
     HSD_LObjSetInterest(lobj, gc::to_host(interest));
-}
-static s32 get_interest_entry(PTR(HSD_LObj) lobj, gc::ptr<Vec3> interest) {
-    return HSD_LObjGetInterest(lobj, gc::to_host(interest));
 }
 
 } // namespace hsd_lobj
@@ -243,10 +273,10 @@ GC_DECOMP_EXPORT(hsd_lobj_get_active_by_index, hsd_lobj::HSD_LObjGetActiveByInde
 GC_DECOMP_EXPORT(lobj_update_func, hsd_lobj::LObjUpdateFunc, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_anim, hsd_lobj::HSD_LObjAnim, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_lobj_req_anim, hsd_lobj::HSD_LObjReqAnim, gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(hsd_lobj_get_light_vector, hsd_lobj::get_light_vector_entry, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_lobj_get_light_vector, hsd_lobj::get_light_vector_entry, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_setup, hsd_lobj::setup_entry, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_setup_specular_init, hsd_lobj::setup_specular_init_entry, gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(hsd_lobj_setup_init, hsd_lobj::HSD_LObjSetupInit, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_lobj_setup_init, hsd_lobj::HSD_LObjSetupInit, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_set_current_all, hsd_lobj::HSD_LObjSetCurrentAll, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_get_current_by_type, hsd_lobj::HSD_LObjGetCurrentByType,
                  gc::abi::flag_reads_only | gc::abi::flag_path_marked);
@@ -258,9 +288,9 @@ GC_DECOMP_EXPORT(hsd_lobj_get_color, hsd_lobj::HSD_LObjGetColor, gc::abi::flag_n
 GC_DECOMP_EXPORT(hsd_lobj_set_spot, hsd_lobj::HSD_LObjSetSpot, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_set_dist_attn, hsd_lobj::HSD_LObjSetDistAttn, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_set_position, hsd_lobj::set_position_entry, gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(hsd_lobj_get_position, hsd_lobj::get_position_entry, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_lobj_get_position, hsd_lobj::HSD_LObjGetPosition, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_set_interest, hsd_lobj::set_interest_entry, gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(hsd_lobj_get_interest, hsd_lobj::get_interest_entry, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_lobj_get_interest, hsd_lobj::HSD_LObjGetInterest, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_get_position_wobj, hsd_lobj::HSD_LObjGetPositionWObj,
                  gc::abi::flag_reads_only | gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_lobj_get_interest_wobj, hsd_lobj::HSD_LObjGetInterestWObj,
