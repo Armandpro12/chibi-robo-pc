@@ -171,6 +171,44 @@ static s32 input_kind_path(s32 type) {
     return type;
 }
 
+// HSD_TExpFreeList's switch on the kind of a node, which has one case: a stage.
+static s32 stage_only_path(s32 type) {
+    GC_TAKEN(type == HSD_TE_TEV);
+    return type;
+}
+
+// HSD_TExpColorInSub's switch on the selection: a half, above it (constants up to 7/8, then a node), then one, above
+// it (constants below a half), then zero (at least HSD_TE_0) or a node; the constants' own jump table follows
+// (GC_PATH_JUMP_TABLE).
+static s32 colour_selection_path(s32 sel) {
+    if (GC_TAKEN(sel == HSD_TE_4_8))
+        return sel;
+    if (GC_TAKEN(sel > HSD_TE_4_8)) {
+        GC_TAKEN(sel >= HSD_TE_7_8 + 1);
+        return sel;
+    }
+    if (GC_TAKEN(sel == HSD_TE_1))
+        return sel;
+    if (!GC_TAKEN(sel > HSD_TE_1))
+        GC_TAKEN(sel >= HSD_TE_0);
+    return sel;
+}
+
+// HSD_TExpColorInSub's switches on the component read from a texture or raster input: green, above it (alpha, then
+// above alpha: none of the cases, otherwise blue), then the whole colour, then red (above it).
+static s32 component_path(s32 sel) {
+    if (GC_TAKEN(sel == HSD_TE_G))
+        return sel;
+    if (GC_TAKEN(sel > HSD_TE_G)) {
+        if (!GC_TAKEN(sel == HSD_TE_A))
+            GC_TAKEN(sel > HSD_TE_A);
+        return sel;
+    }
+    if (!GC_TAKEN(sel == HSD_TE_RGB))
+        GC_TAKEN(sel > HSD_TE_RGB);
+    return sel;
+}
+
 // HSD_TExpUnref (texp.c, TEXP_UNREF_TYPE and TEXP_UNREF_INPUT): the original inlines two levels of its own recursion.
 // unref_depth is the depth of the copy that runs in the current call from the gateway: copies at depth 0 and 1 inline
 // HSD_TExpGetType and the next level (plain C++ calls, their branches on this call's walk); the copy at depth 2 calls
@@ -193,11 +231,15 @@ static void unref_input(PTR(HSD_TExp) texp, u8 sel) {
 #define TEXP_UNREF_TYPE(texp)                                                                                         \
     (unref_depth == unref_inlined_depth ? GC_CALL(HSD_TExpGetType)(texp) : HSD_TExpGetType(texp))
 #define TEXP_UNREF_INPUT(texp, sel) unref_input((texp), (sel))
+// HSD_TExpSetReg, called by HSD_TExpSetupTev: the game's code (its row is disabled, functions.tsv).
+constexpr gc::guest_function<global_id::hsd_texp_set_reg_call> hsd_texp_set_reg{};
+#define TEXP_SET_REG(texp) gcsrc::call_guest<void>(hsd_texp_set_reg.address(), (texp))
 
 #include "texp.c"
 
 #undef TEXP_UNREF_TYPE
 #undef TEXP_UNREF_INPUT
+#undef TEXP_SET_REG
 
 #undef register_alpha_args
 #undef register_colour_args
@@ -213,6 +255,9 @@ static void unref_input(PTR(HSD_TExp) texp, u8 sel) {
 GC_DECOMP_EXPORT(hsd_texp_get_type, hsd_texp::HSD_TExpGetType, gc::abi::flag_reads_only | gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_ref, hsd_texp::HSD_TExpRef, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_unref, hsd_texp::HSD_TExpUnref, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_texp_free_list, hsd_texp::HSD_TExpFreeList, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_texp_color_in_sub, hsd_texp::HSD_TExpColorInSub, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_texp_setup_tev, hsd_texp::HSD_TExpSetupTev, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_texp_alpha_in_sub, hsd_texp::HSD_TExpAlphaInSub, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texp_assign_reg, hsd_texp::TExpAssignReg, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texp_to_tev_desc, hsd_texp::TExp2TevDesc, gc::abi::flag_path_marked);

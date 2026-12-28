@@ -29,6 +29,11 @@
 /* Functions of other units and libraries this unit calls. */
 void* memset(void* destination, s32 value, u32 size);
 void __assert(const char* file, s32 line, const char* expression);
+
+/* CalcDistance's recursive call. The original inlines two levels of it: the copy at depth 2 makes the call. A plain
+ * call here; the clang companion (texpdag_exports.cpp) follows the depth to mark the original's branches and make its
+ * calls. */
+#define CALC_DISTANCE_INPUT(tevs, dist, tev, num, d) CalcDistance(tevs, dist, tev, num, d)
 #endif
 
 s32 HSD_TExpSimplify(PTR(HSD_TExp) texp);
@@ -53,40 +58,43 @@ static s32 assign_reg(s32 num, PTR(BE(u32)) dep, PTR(HSD_TExpDag) list, PTR(BE(s
     s32 j;
     PTR(HSD_TETev) tev;
 
-    for (i = num - 1; i >= 0; i--) {
+    for (i = num - 1; GC_TAKEN(i >= 0); i--) { /* tested at the bottom only */
         tev = list[order[i]].tev;
         /* This stage reads the registers of the stages it depends on: one reader less for each. */
         for (j = 0; j < 4; j++) {
-            if (HSD_TExpGetType(tev->c_in[j].exp) == HSD_TE_TEV) {
-                if (tev->c_in[j].sel == HSD_TE_RGB)
+            if (GC_FALLS_THROUGH(HSD_TExpGetType(tev->c_in[j].exp) == HSD_TE_TEV)) {
+                if (GC_FALLS_THROUGH(tev->c_in[j].sel == HSD_TE_RGB))
                     colour_readers[tev->c_in[j].exp->tev.c_dst]--;
                 else
                     alpha_readers[tev->c_in[j].exp->tev.a_dst]--;
             }
-            if (HSD_TExpGetType(tev->a_in[j].exp) == HSD_TE_TEV)
+            if (GC_FALLS_THROUGH(HSD_TExpGetType(tev->a_in[j].exp) == HSD_TE_TEV))
                 alpha_readers[tev->a_in[j].exp->tev.a_dst]--;
+            GC_TAKEN(j + 1 < 4);
         }
         tev = list[order[i]].tev;
-        if (tev->c_ref > 0) {
+        if (GC_FALLS_THROUGH(tev->c_ref > 0)) {
             for (j = 3; j >= 0; j--) {
-                if (colour_readers[j] == 0) {
+                if (GC_FALLS_THROUGH(colour_readers[j] == 0)) {
                     colour_readers[j] = tev->c_ref;
                     tev->c_dst = j;
-                    if (lowest_colour > j)
+                    if (GC_FALLS_THROUGH(lowest_colour > j))
                         lowest_colour = j;
                     break;
                 }
+                GC_TAKEN(j > 0); /* the original counts the turns down in CTR (bdnz) */
             }
         }
-        if (tev->a_ref > 0) {
+        if (GC_FALLS_THROUGH(tev->a_ref > 0)) {
             for (j = 3; j >= 0; j--) {
-                if (alpha_readers[j] == 0) {
+                if (GC_FALLS_THROUGH(alpha_readers[j] == 0)) {
                     alpha_readers[j] = tev->a_ref;
                     tev->a_dst = j;
-                    if (lowest_alpha > j)
+                    if (GC_FALLS_THROUGH(lowest_alpha > j))
                         lowest_alpha = j;
                     break;
                 }
+                GC_TAKEN(j > 0);
             }
         }
     }
@@ -138,25 +146,30 @@ static void order_dag(s32 num, PTR(BE(u32)) dep, PTR(BE(u32)) full_dep, PTR(HSD_
 }
 
 /* Distance of each stage from the root (`dist`, by the stage's index in `tevs`): the longest chain of inputs that
- * leads to it. The original compiler inlines two levels of the recursion. */
+ * leads to it. The original compiler inlines two levels of the recursion (CALC_DISTANCE_INPUT). Branch markers: the
+ * original tests the bound of the search once, then counts its turns down in CTR (bdnz): one marker before the loop,
+ * one at the end of a turn; the loop over the inputs tests its bound at the bottom only. */
 static void CalcDistance(PTR(PTR(HSD_TExp)) tevs, PTR(BE(s32)) dist, PTR(HSD_TExp) tev, s32 num, s32 d)
 {
     s32 i;
 
+    GC_FALLS_THROUGH(num > 0); /* the bound, tested once */
     for (i = 0; i < num; i++) {
-        if (tevs[i] == tev) {
-            if (dist[i] < d) {
+        if (GC_FALLS_THROUGH(tevs[i] == tev)) {
+            if (GC_FALLS_THROUGH(dist[i] < d)) {
                 dist[i] = d;
                 /* The original reuses the counter for the inputs: the search ends with this stage. */
                 for (i = 0; i < 4; i++) {
-                    if (tev->tev.c_in[i].type == HSD_TE_TEV)
-                        CalcDistance(tevs, dist, tev->tev.c_in[i].exp, num, d + 1);
-                    if (tev->tev.a_in[i].type == HSD_TE_TEV)
-                        CalcDistance(tevs, dist, tev->tev.a_in[i].exp, num, d + 1);
+                    if (GC_FALLS_THROUGH(tev->tev.c_in[i].type == HSD_TE_TEV))
+                        CALC_DISTANCE_INPUT(tevs, dist, tev->tev.c_in[i].exp, num, d + 1);
+                    if (GC_FALLS_THROUGH(tev->tev.a_in[i].type == HSD_TE_TEV))
+                        CALC_DISTANCE_INPUT(tevs, dist, tev->tev.a_in[i].exp, num, d + 1);
+                    GC_TAKEN(i + 1 < 4);
                 }
             }
             break;
         }
+        GC_TAKEN(i + 1 < num);
     }
 }
 

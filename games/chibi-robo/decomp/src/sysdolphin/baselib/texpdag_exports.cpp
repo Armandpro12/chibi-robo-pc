@@ -175,7 +175,29 @@ static s32 halves_path(s32 halves) {
     return halves;
 }
 
+// CalcDistance (texpdag.c, CALC_DISTANCE_INPUT): the original inlines two levels of its own recursion.
+// distance_depth is the depth of the copy that runs in the current call from the gateway: the copies at depth 0 and 1
+// run the next level inline (a plain C++ call, its branches on this call's walk); the copy at depth 2 calls
+// CalcDistance as the original does (through the gateway, which starts a new walk at depth 0).
+static thread_local s32 distance_depth = 0;
+constexpr s32 distance_inlined_depth = 2;
+static void CalcDistance(PTR(PTR(HSD_TExp)) tevs, PTR(BE(s32)) dist, PTR(HSD_TExp) tev, s32 num, s32 d);
+static void distance_of_input(PTR(PTR(HSD_TExp)) tevs, PTR(BE(s32)) dist, PTR(HSD_TExp) tev, s32 num, s32 d) {
+    const s32 depth = distance_depth;
+    if (depth == distance_inlined_depth) {
+        distance_depth = 0;
+        GC_CALL(CalcDistance)(tevs, dist, tev, num, d);
+    } else {
+        distance_depth = depth + 1;
+        CalcDistance(tevs, dist, tev, num, d);
+    }
+    distance_depth = depth;
+}
+#define CALC_DISTANCE_INPUT(tevs, dist, tev, num, d) distance_of_input((tevs), (dist), (tev), (num), (d))
+
 #include "texpdag.c"
+
+#undef CALC_DISTANCE_INPUT
 
 #undef stage_colour_arg
 #undef stage_colour_alpha_arg
@@ -196,6 +218,8 @@ void HSD_TExpUnref(PTR(HSD_TExp) texp, u8 sel) {
 
 } // namespace hsd_texpdag
 
+GC_DECOMP_EXPORT(texpdag_assign_reg, hsd_texpdag::assign_reg, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(texpdag_calc_distance, hsd_texpdag::CalcDistance, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texpdag_simplify_this, hsd_texpdag::SimplifyThis, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texpdag_simplify_by_merge, hsd_texpdag::SimplifyByMerge, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(texpdag_simplify_extra, hsd_texpdag::TExpSimplifyExtra, gc::abi::flag_path_marked);
