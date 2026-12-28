@@ -119,92 +119,165 @@ inline bool in_lr_word(u32 address, u32 entry_r1) noexcept {
 } // namespace detail
 
 // Arguments in a guest frame (gc_abi.h guest_frame). The original passes an aggregate by value, or a local whose
-// address a callee gets, as a pointer into its own frame; the decompiled version as a pointer to a slot of the
-// temporary frame it opens for the call. The two addresses differ by construction, so such an argument is compared by
-// the bytes it points to. At each call of the original, every argument register that points into its own frame
-// ([r1 at the call, entry r1)) gets a snapshot of up to frame_pointee_bytes bytes there, with the bytes the original
-// (or a callee before) wrote during this run marked `defined`: only those are compared (a local the callee only
-// writes holds stack garbage on both sides). While the decompiled version replays the callee, the callee's stores
-// into such a pointee are moved to the slot, and its other stores into the dead stack (its own frame, dead after the
-// return) are dropped: they would land on the decompiled version's frame.
-inline constexpr u32 frame_pointee_bytes = 0x40;
+// address a callee gets, as a pointer into its own frame; the decompiled version as a pointer to a slot of a guest
+// frame. The two addresses differ by construction, so such an argument is compared by the bytes it points to, over the
+// whole slot. At each call of the original with such an argument ([r1 at the call, entry r1)), the original's frame is
+// kept from the lowest one up to the entry r1, with the bytes the original (or a callee before) wrote during this run
+// marked `defined`: only those are compared (a local the callee only writes holds stack garbage on both sides).
 struct frame_pointee {
     u8 reg = 0;      // argument register (3..10)
     u32 address = 0; // canonical address in the original's frame
-    u32 length = 0;  // bytes snapshotted (up to the entry r1)
-    u8 bytes[frame_pointee_bytes]{};
-    u64 defined = 0; // bit i: byte i written during the run before the call
 };
-// Offset of the first defined byte of `p` that differs from the decompiled slot's `slot` bytes (`size` of them), or -1.
-inline int pointee_difference(const frame_pointee& p, const u8* slot, u32 size) noexcept {
-    for (u32 i = 0; i < size && i < p.length; i++)
-        if ((p.defined >> i & 1u) && p.bytes[i] != slot[i])
-            return static_cast<int>(i);
-    return -1;
-}
-// One argument whose two sides are compared by content: the original's pointee and the decompiled slot.
+struct frame_snapshot {
+    u32 start = 0; // canonical address of the first byte
+    std::vector<u8> bytes;
+    std::vector<u8> defined; // 1: written during the run before the call
+    bool written(u32 address, u32 size) const noexcept {
+        for (u32 i = address - start; i < address - start + size; i++)
+            if (!defined[i])
+                return false;
+        return true;
+    }
+    u8 byte(u32 address) const noexcept { return bytes[address - start]; }
+};
+// An object of the original's frame and the slot of the decompiled version that stands for it (canonical addresses);
+// `frame` tells one open guest frame from another at the same address (gc_abi.h guest_frame::slot_containing).
 struct pointee_pair {
     u32 original = 0, decompiled = 0, size = 0;
+    u64 frame = 0;
 };
-// Pointers between frame objects (a va_list record holds the address of its register save area, gcsrc.h GC_VA_LIST).
-// In a pointee compared by content, a word that points into the original's frame on one side and into a slot of an
-// open guest frame on the other differs by construction, like the pointee's own address: such a word is not compared
-// by value; it pairs the object it points to instead (the original's address minus the offset of the decompiled
-// pointer in its slot, against that slot), so that the callee's stores there are moved to the slot and a result
-// register that points there is moved too (translate_frame_address). A word is paired only if all four of its bytes
-// were written by the original (`defined`), both words are cached-memory addresses (0x8xxxxxxx: a stack pointer; a
-// float such as 3.6f = 0x4066F889 would otherwise canonicalize into the frame, as seen on a real case) and the original
-// value lies in [call r1, entry r1). `slot_of(address,
-// start, size)` gives the slot of an open guest frame that holds a decompiled address (guest_frame::slot_containing).
-// Returns the `defined` bits of `p` left to compare (the paired words' cleared); appends the pairs to `pairs` (up to
-// `capacity` in all).
-template <class SlotOf>
-inline u64 pair_frame_pointers(const frame_pointee& p, const u8* slot, u32 size, u32 call_r1, u32 entry_r1,
-                               SlotOf slot_of, pointee_pair* pairs, std::size_t& count, std::size_t capacity) noexcept {
-    u64 defined = p.defined;
-    const u32 low = canonical_address(call_r1), high = canonical_address(entry_r1);
-    for (u32 w = 0; w + 4 <= size && w + 4 <= p.length; w += 4) {
-        if (((p.defined >> w) & 0xFu) != 0xFu)
-            continue;
-        const u32 original = (u32{p.bytes[w]} << 24) | (u32{p.bytes[w + 1]} << 16) | (u32{p.bytes[w + 2]} << 8) |
-                             p.bytes[w + 3];
-        const u32 decompiled = (u32{slot[w]} << 24) | (u32{slot[w + 1]} << 16) | (u32{slot[w + 2]} << 8) | slot[w + 3];
-        u32 start = 0, length = 0;
-        if ((original & 0xC0000000u) != 0x80000000u || (decompiled & 0xC0000000u) != 0x80000000u || original < low ||
-            original >= high || !slot_of(decompiled, start, length) || count == capacity)
-            continue;
-        const u32 offset = canonical_address(decompiled) - canonical_address(start);
-        pairs[count++] = pointee_pair{original - offset, canonical_address(start), length};
-        defined &= ~(u64{0xFu} << w);
+// The objects paired so far in the compared call. A pair holds as long as its slot is open: a local in guest memory
+// (gcsrc.h GC_GUEST_LOCAL, GC_VA_LIST) until the end of its scope, a slot opened for one call during that call.
+class frame_pairs {
+public:
+    void clear() noexcept { pairs_.clear(); }
+    // Keeps the pairs for which `open(pair)` is true.
+    template <class Open> void keep(Open open) {
+        std::erase_if(pairs_, [&](const pointee_pair& p) { return !open(p); });
     }
-    return defined;
-}
-// A register a replayed callee left pointing into a paired object of the original's frame: the same place in the
-// decompiled version's slot (high address bits kept). False if it points into no pair.
-inline bool translate_frame_address(u32 value, const pointee_pair* pairs, std::size_t count, u32* to) noexcept {
-    if ((value & 0xC0000000u) != 0x80000000u)
-        return false; // not a cached-memory address (see pair_frame_pointers)
-    const u32 a = value;
-    for (std::size_t i = 0; i < count; i++)
-        if (a - pairs[i].original < pairs[i].size) {
-            *to = (value & ~0x3FFFFFFFu) | ((pairs[i].decompiled + (a - pairs[i].original)) & 0x3FFFFFFFu);
-            return true;
+    // False if `p` contradicts a pair already known: one side the same object, the other not (not added then).
+    bool add(const pointee_pair& p) {
+        for (const pointee_pair& k : pairs_) {
+            const bool original = p.original < k.original + k.size && k.original < p.original + p.size;
+            const bool decompiled = p.decompiled < k.decompiled + k.size && k.decompiled < p.decompiled + p.size;
+            if (original || decompiled)
+                return p.decompiled - p.original == k.decompiled - k.original;
         }
-    return false;
+        pairs_.push_back(p);
+        return true;
+    }
+    // The pair whose original object holds the `size` bytes at `address`, or nullptr.
+    const pointee_pair* containing(u32 address, u32 size) const noexcept {
+        for (const pointee_pair& p : pairs_)
+            if (address - p.original < p.size && p.size - (address - p.original) >= size)
+                return &p;
+        return nullptr;
+    }
+    // A pointer into a paired object of the original's frame: the same place in the decompiled version's slot. False
+    // if `value` points into none, or is not a cached-memory address (0x8xxxxxxx, as a stack pointer; a float such as
+    // 3.6f = 0x4066F889 would otherwise canonicalize into the frame, as seen on a real case).
+    bool translate(u32 value, u32* to) const noexcept {
+        const pointee_pair* p = (value & 0xC0000000u) == 0x80000000u ? containing(value, 1) : nullptr;
+        if (p)
+            *to = p->decompiled + (value - p->original);
+        return p != nullptr;
+    }
+
+private:
+    std::vector<pointee_pair> pairs_;
+};
+// The first difference between an object of the original's frame and its slot: a byte, or a whole word that points
+// into the original's frame.
+struct pointee_difference {
+    u32 address = 0; // in the original's frame; 0: no difference
+    u32 original = 0, decompiled = 0;
+};
+// Compares by content the object `p` (its original side in `s`) with its slot, read by `read_byte`. Pointers between
+// frame objects differ by construction, like the object's own address: a word the original wrote whole and that points
+// into its frame ([call r1, entry r1)) is compared so:
+//   * into a paired object: the decompiled word must be exactly its translation;
+//   * into an object not seen yet, while the decompiled word points into a slot (`slot_of(address, slot)` gives the
+//     slot of an open guest frame that holds it): the two are paired (a va_list record holds the address of its
+//     register save area, gcsrc.h GC_VA_LIST), a difference if that contradicts a known pair;
+//   * otherwise by value, as any other word.
+// Nothing tells a pointer from an integer of the same value: an integer equal to an address of a paired object is
+// taken for one. The comparison can then only report a difference that is not one, never miss one.
+template <class SlotOf, class ReadByte>
+inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee_pair& p, u32 call_r1, u32 entry_r1,
+                                          SlotOf slot_of, ReadByte read_byte, frame_pairs& pairs) {
+    const u32 low = canonical_address(call_r1), high = canonical_address(entry_r1);
+    pointee_difference first;
+    auto differs = [&](u32 address, u32 original, u32 decompiled) {
+        if (!first.address)
+            first = pointee_difference{address, original, decompiled};
+    };
+    for (u32 i = 0; i < p.size;) {
+        const u32 a = p.original + i;
+        if (a % 4u == 0 && i + 4u <= p.size && s.written(a, 4)) {
+            u32 original = 0, decompiled = 0, expected = 0;
+            for (u32 k = 0; k < 4; k++) {
+                original = (original << 8) | s.byte(a + k);
+                decompiled = (decompiled << 8) | read_byte(p.decompiled + i + k);
+            }
+            pointee_pair slot;
+            if (pairs.translate(original, &expected)) {
+                if (decompiled != expected)
+                    differs(a, original, decompiled);
+                i += 4;
+                continue;
+            }
+            if (original >= low && original < high && (decompiled & 0xC0000000u) == 0x80000000u &&
+                slot_of(decompiled, slot)) {
+                const u32 offset = decompiled - slot.decompiled;
+                slot.original = original - offset;
+                if (original - low < offset || high - slot.original < slot.size || !pairs.add(slot))
+                    differs(a, original, decompiled);
+                i += 4;
+                continue;
+            }
+        }
+        if (s.written(a, 1) && s.byte(a) != read_byte(p.decompiled + i))
+            differs(a, s.byte(a), read_byte(p.decompiled + i));
+        i++;
+    }
+    return first;
 }
 // Where the replay of a callee's store of the byte at `address` goes: `*to` (moved into a slot, or as is) and true,
-// or false (dropped: the original's dead stack while the decompiled version has a frame open).
-inline bool replay_target(u32 address, const pointee_pair* pairs, std::size_t count, bool frame_open, u32 entry_r1,
-                          u32 dead_stack, u32* to) noexcept {
-    for (std::size_t i = 0; i < count; i++)
-        if (address - pairs[i].original < pairs[i].size) {
-            *to = pairs[i].decompiled + (address - pairs[i].original);
-            return true;
-        }
+// or false (dropped: the original's dead stack while the decompiled version has a frame open, where it would land on
+// the decompiled version's frame).
+inline bool replay_target(u32 address, const frame_pairs& pairs, bool frame_open, u32 entry_r1, u32 dead_stack,
+                          u32* to) noexcept {
+    if (const pointee_pair* p = pairs.containing(address, 1)) {
+        *to = p->decompiled + (address - p->original);
+        return true;
+    }
     if (frame_open && detail::in_dead_stack(address, entry_r1, dead_stack))
         return false;
     *to = address;
     return true;
+}
+// Replays a callee's stores (sorted, final values) for the decompiled version, byte by byte through `store(address,
+// value)`: each where replay_target says, and a whole word stored into a paired object translated if it points into
+// one. A word stored anywhere else keeps its value: the final comparison of memory is by value.
+template <class Store>
+inline void replay_stores(const std::vector<byte_write>& writes, const frame_pairs& pairs, bool frame_open,
+                          u32 entry_r1, u32 dead_stack, Store store) {
+    for (std::size_t i = 0; i < writes.size(); i++) {
+        const u32 a = writes[i].address;
+        u32 to = 0, moved = 0;
+        if (!replay_target(a, pairs, frame_open, entry_r1, dead_stack, &to))
+            continue;
+        if (a % 4u == 0 && i + 3 < writes.size() && writes[i + 3].address == a + 3u && pairs.containing(a, 4) &&
+            pairs.translate((u32{writes[i].after} << 24) | (u32{writes[i + 1].after} << 16) |
+                                (u32{writes[i + 2].after} << 8) | writes[i + 3].after,
+                            &moved)) {
+            for (u32 k = 0; k < 4; k++)
+                store(to + k, static_cast<u8>(moved >> (8u * (3u - k))));
+            i += 3;
+            continue;
+        }
+        store(to, writes[i].after);
+    }
 }
 
 // The one store into the caller's frame that the comparison leaves out. The PowerPC EABI has a function that calls
