@@ -168,6 +168,17 @@ data5 = ".data"
 data6 = ".sdata"
 data7 = ".sdata2"
 
+# Names of the sections of the REL modules by section index, for the REL rows of the globals table: the section names of
+# the dtk splits of the modules (same source), the same indices in the 16 modules of both versions; a module may lack
+# the last one. Checked by tools/decomp_globals.py: .text is the code, .bss the section without bytes in the file.
+[decomp.rel_sections]
+1 = ".text"
+2 = ".ctors"
+3 = ".dtors"
+4 = ".rodata"
+5 = ".data"
+6 = ".bss"
+
 # Optional column of the table, per version: "yes" once the decompilation oracle has passed on that version. An
 # address that symbols/<ID>-gaps.tsv places at the level position or sized is enabled (tools/decomp_functions.py)
 # and counted (tools/decomp_progress.py) only on a row with "yes" there; strong and graph need no mark (activation

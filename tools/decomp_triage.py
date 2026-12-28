@@ -737,7 +737,8 @@ def main() -> int:
         t0 = time.perf_counter()
         agg, problems = do.read_results(bench, game, [args.label], version)
         files = sorted(do.oracle_dir(bench, game, args.label, version).glob("oracle-*.jsonl"))
-        classes, stored = triage(files, Locator(globals_rows, version, structs, sigs), functions, users, {})
+        locator = Locator(dg.guest_rows(game_cfg, version, globals_rows), version, structs, sigs)
+        classes, stored = triage(files, locator, functions, users, {})
         lines, js = render(args.label, version, classes, stored, agg, functions, problems,
                            args.top if not args.out else 10 ** 9, bench, time.perf_counter() - t0)
         total += len(classes)

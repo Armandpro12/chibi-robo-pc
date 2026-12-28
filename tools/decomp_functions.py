@@ -855,12 +855,16 @@ def dol_memory(path: Path):
 
 # REL relocation entries (Dolphin OS module format; type names in tools/gcinfo.py): an offset from the previous entry, a
 # type, a section, an addend. Those that give the code the address of a table and the table its targets: 1 R_PPC_ADDR32,
-# 4 R_PPC_ADDR16_LO, 5 R_PPC_ADDR16_HI, 6 R_PPC_ADDR16_HA; 201 R_DOLPHIN_NOP, 202 R_DOLPHIN_SECTION (start of a section),
-# 203 R_DOLPHIN_END.
+# 4 R_PPC_ADDR16_LO, 5 R_PPC_ADDR16_HI, 6 R_PPC_ADDR16_HA; those that give a branch its target: 10 R_PPC_REL24,
+# 11 R_PPC_REL14 (displacement from the site, patch formulas as in tools/gcimage.py _patch); 201 R_DOLPHIN_NOP,
+# 202 R_DOLPHIN_SECTION (start of a section), 203 R_DOLPHIN_END.
 def rel_memory(path: Path, module: dict):
     """Sections of the REL file `path` at the addresses of `module` (tools/build.py rel_layout), with the relocations
-    against itself and against the DOL applied, as OSLink does at load time: a REL file holds zeroes in the words a
-    relocation fills. Relocations against another module are left as they are."""
+    against itself and against the DOL applied, as OSLink does at load time. In the file, a data word or half a
+    relocation fills holds zero, and a relocated branch aims at the module's `_unresolved` (issue #81: every REL24
+    against the DOL of the game, US and PAL). Relocations against another module are not applied, except that a
+    branch to it gets a displacement of 0: _local_scan reads that as a call whose target is unknown, never as a call
+    to `_unresolved`."""
     import struct
     import symbols as sy  # noqa: E402
     data = path.read_bytes()
@@ -873,8 +877,7 @@ def rel_memory(path: Path, module: dict):
     sections = {i: bytearray(blob) for i, _, _, _, blob in module["sections"]}
     for k in range(be32(0x2C) // 8):
         wanted, offset = be32(be32(0x28) + 8 * k), be32(be32(0x28) + 8 * k + 4)
-        if wanted not in (0, module["id"]):
-            continue
+        foreign = wanted not in (0, module["id"])
         where = None
         here = 0
         while offset + 8 <= len(data):
@@ -885,9 +888,15 @@ def rel_memory(path: Path, module: dict):
                 break
             if kind == 202:
                 where, here = section, 0
-            elif kind in (1, 4, 5, 6) and where in sections:
-                value = (addresses.get(section, 0) + addend if wanted else addend) & 0xFFFFFFFF
-                if kind == 1:
+            elif kind in (1, 4, 5, 6, 10, 11) and where in sections and not (foreign and kind < 10):
+                site = addresses[where] + here
+                value = site if foreign else (addresses.get(section, 0) + addend if wanted else addend) & 0xFFFFFFFF
+                if kind in (10, 11):
+                    mask = 0x03FFFFFC if kind == 10 else 0xFFFC
+                    word = int.from_bytes(sections[where][here:here + 4], "big")
+                    word = (word & ~mask & 0xFFFFFFFF) | ((value - site) & mask)
+                    sections[where][here:here + 4] = word.to_bytes(4, "big")
+                elif kind == 1:
                     sections[where][here:here + 4] = value.to_bytes(4, "big")
                 else:
                     half = {4: value, 5: value >> 16, 6: (value + 0x8000) >> 16}[kind] & 0xFFFF
@@ -1129,23 +1138,38 @@ class ProvenTables:
     def __init__(self, sections: list[tuple[int, int, Callable]]):
         self.sections = sections
         self.analysis: dict[int, JumpAnalysis] = {}
+        self.memory: dict[int, object] = {}
+
+    def _section(self, site: int) -> tuple[int, int, object] | None:
+        for start, size, load in self.sections:
+            if start <= site < start + size:
+                if start not in self.memory:
+                    self.memory[start] = load()
+                return start, size, self.memory[start]
+        return None
 
     def entries(self, site: int) -> tuple[int, ...] | None:
         """Targets of the bctr at `site` if its table is proven, by table index; None otherwise."""
-        for start, size, load in self.sections:
-            if start <= site < start + size:
-                if start not in self.analysis:
-                    self.analysis[start] = jump_analysis(load(), start, size)
-                table = self.analysis[start].tables.get(site)
-                return table.entries if table else None
-        return None
+        found = self._section(site)
+        if found is None:
+            return None
+        start, size, memory = found
+        if start not in self.analysis:
+            self.analysis[start] = jump_analysis(memory, start, size)
+        table = self.analysis[start].tables.get(site)
+        return table.entries if table else None
+
+    def word(self, site: int) -> int | None:
+        """The word at `site` as its section's memory gives it (relocated for a REL); None outside the sections."""
+        found = self._section(site)
+        return found[2].word(site) if found else None
 
 
 @dataclass
 class LocalScan:
     callees: set[int]        # targets of the direct calls and of the jumps that may be tail calls
     indirect: list[int]      # bctrl, bclrl, and bctr without a proven table: their targets are unknown
-    unresolved: list[int]    # calls whose target is an unapplied REL relocation
+    unresolved: list[int]    # calls whose target is an unapplied REL relocation (another module): unknown
     outside: list[int]       # addresses reached that are not code the walk can read
     tables: list[int]        # bctr whose proven table was followed
 
@@ -1157,7 +1181,9 @@ def _local_scan(ranges: list[tuple[int, bytes]], entry: int, rel_bases: set[int]
     callee (a tail call is a call); a conditional branch to an address of `natives` too, so the native is seen by name.
     Both go on through the guest body of a native, which may not run: the walk may then find more than the native does,
     never less. A bctr with a proven table (`tables`) goes on at each entry. In a REL module (`rel_bases`: start of its
-    code sections) a branch whose displacement is 0 is an unapplied relocation: its target is not known here.
+    code sections) a branch is read relocated from `tables` (rel_memory: in the file, a call to the DOL aims at the
+    module's `_unresolved`, issue #81), and a branch whose displacement is still 0 is an unapplied relocation (to
+    another module, or without `tables`): its target is not known here.
 
     A blr is taken for a return. That is an assumption: mtlr of a computed value then blr is a jump this walk does not
     see. Counted in the DOL of both versions of the game (RELs not counted): about 4 such sites per version, all in the
@@ -1175,6 +1201,8 @@ def _local_scan(ranges: list[tuple[int, bytes]], entry: int, rel_bases: set[int]
             seen.add(at)
             w = _word(blob, at - base)
             op, lk = w >> 26, w & 1
+            if op in (16, 18) and tables is not None and base in rel_bases:
+                w = tables.word(at) or w  # relocated: same opcode and link bit, the target filled in
             if op == 18:
                 if (w & 0x03FFFFFC) == 0 and not (w & 2) and base in rel_bases:
                     scan.unresolved.append(at)
@@ -1245,7 +1273,8 @@ def switching_reach(ranges: list[tuple[int, bytes]], entries: list[int], hooks: 
     A hooked address whose name is a native replacement (any name of `hooks` except "decomp", "game", "oracle-block",
     "oracle-call", "extra") is a leaf: its guest body does not run; hle/thread_switching_natives.txt lists those that
     run a guest callback before they return. A decompiled function is followed through its original (functional
-    decompilation: the same calls). `tables`: bctr whose table is proven are followed, without it they stay unknown.
+    decompilation: the same calls). `tables`: bctr whose table is proven are followed, without it they stay unknown;
+    it also gives the relocated branches of the REL code (a call to the DOL is followed to its target).
     `observed`: {site: targets seen at run time}, followed too, but what was seen is not all that can happen: the site
     stays unknown and the function partial, and a path through one is reported as such (`observed_path`).
     `declared`: {site: targets} proven by indirect_call_targets: followed like direct calls, the site is known
