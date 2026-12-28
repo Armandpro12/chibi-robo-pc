@@ -10,7 +10,9 @@
 
 ## Distribution policy
 
-**This repository contains no game data.** You must provide a disc image of your own copy of the game. The tools
+**This repository contains no game asset, no file of the disc and no disc image.** The decompiled source may contain
+data that belongs to the program itself (strings, constant tables, initializers); the game reads its data from your
+files. You must provide a disc image of your own copy of the game. The tools
 extract, recompile and build everything locally from that image.
 
 A ready-to-use installer ([installation.md](installation.md)) is published as a GitHub release (decision of the

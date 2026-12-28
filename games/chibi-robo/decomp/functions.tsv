@@ -181,7 +181,7 @@ lobj_update_func	dol	801BD0F4	801BF9F0	0x24C	disabled	-
 hsd_lobj_anim	dol	801BD340	801BFC3C	0x58	disabled	-
 hsd_lobj_req_anim	dol	801BD398	801BFC94	0x60	disabled	-
 hsd_lobj_get_light_vector	dol	801BD3F8	801BFCF4	0x124	disabled	-
-hsd_lobj_setup	dol	801BD51C	801BFE18	0x164	verified	yes
+hsd_lobj_setup	dol	801BD51C	801BFE18	0x164	unverified	-
 hsd_lobj_setup_specular_init	dol	801BD680	801BFF7C	0x278	unverified	-
 hsd_lobj_setup_init	dol	801BD8F8	801C01F4	0xBBC	disabled	-
 hsd_lobj_set_current_all	dol	801BE4B4	801C0DB0	0x340	unverified	-
