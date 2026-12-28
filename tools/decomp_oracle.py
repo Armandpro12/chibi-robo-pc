@@ -404,6 +404,7 @@ def cmd_run(args) -> int:
         raise SystemExit(f"run refused: environment variables {', '.join(env_restricted)} (inherited or --env) can "
                          f"change what the oracle compares or the starting states; unset them, or pass --allow-env "
                          f"for an experiment (its results never promote)")
+    import decomp_carry
     game = game_name(args.game)
     game_cfg = tc.load_game(game)
     bench = Path(args.bench_root).resolve() if args.bench_root else main_checkout()
@@ -415,6 +416,9 @@ def cmd_run(args) -> int:
         exe = Path(args.exe.replace("{version}", version)).resolve()
         if not exe.exists():
             raise SystemExit(f"{exe}: not found (tools/build.py --oracle --tag ...)")
+        if (exe.parent / decomp_carry.RECORD).exists():
+            raise SystemExit(f"run refused: {exe.parent} holds a twin (tools/decomp_carry.py): the hash it embeds is not "
+                             f"that of the sources it was built from")
         out = oracle_dir(bench, game, args.label, version)
         if out.exists() and any(out.iterdir()):
             raise SystemExit(f"{out} already holds results: one label per run (results of several builds or runs "
@@ -1167,13 +1171,16 @@ def carry_results(args, game: str, game_cfg: dict, bench: Path, labels: list[str
         raise SystemExit("--carry-from: not with --grid-label (a grid run is read against the current sources)")
     if set(versions) != set(versions_of(game_cfg, None)):
         raise SystemExit("--carry-from: every version is carried, or none (--versions)")
+    import hashlib
     import decomp_carry
     try:
         found = decomp_carry.carry(game_cfg, args.carry_from, args.carry_exe, labels, versions,
                                    lambda label, version: oracle_dir(bench, game, label, version), current)
     except decomp_carry.Refused as e:
         raise SystemExit("--carry-from refused, a full oracle run is needed:\n" + "\n".join(f"  {r}" for r in e.reasons))
-    out = oracle_dir(bench, game, f"carry-{current[:12]}.json", "x").parent
+    # One file per set of labels: a report on some of them does not replace the evidence of the others.
+    of_labels = hashlib.sha1(",".join(sorted(labels)).encode("utf-8")).hexdigest()[:8]
+    out = oracle_dir(bench, game, f"carry-{current[:12]}-{of_labels}.json", "x").parent
     out.write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8")
     print(f"Results of sources {found['old_sources']} carried to {current}: {len(found['compared'])} executables "
           f"identical ({', '.join(versions)}), changed files: {', '.join(found['changed'])}; written to {out.name}")

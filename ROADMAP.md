@@ -260,9 +260,10 @@ third batch (`lobj.c`).
   grid. The prediction written before the measure was refuted on one figure: at least 50 of the 80 targeted gates were
   expected, 38 got a case.
   On the 169 enabled functions (US = PAL): 288 gates in 45 functions, 125 cases, 102 of them reaching their block without
-  a difference (over four executables); 169 of the 1,454 blocks never compared were reached, and 15 of the 45 functions had every block compared,
-  which leaves them unverified all the same. Two kinds of cases are refused since that measure: a function whose
-  frame is larger than the stack a synthetic case leaves out (11 false differences), and a case whose run does not end.
+  a difference (over four executables); 162 of the 1,454 blocks never compared were reached, and 15 of the 45 functions had every block compared,
+  which leaves them unverified all the same. These counts leave out two kinds of cases a first run showed to be wrong,
+  now refused: a function whose frame is larger than the stack a synthetic case leaves out (11 false differences), and a
+  case whose run does not end.
 - **Results** (at D1): over the five reference scenarios, the twelve verified functions were compared 7,402,837 times in US
   and 7,774,037 in PAL (every call compared), without a difference, together with their synthetic cases; all their
   blocks were covered (some branches only by the synthetic cases). The oracle also checks that every byte stored by

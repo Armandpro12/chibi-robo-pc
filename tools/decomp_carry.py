@@ -27,7 +27,8 @@ content, so another hash moves other strings, and the addresses in the code with
 differ in thousands of places (measured: 20,000 bytes for one comment). The twin is the build folder's executable linked
 again with the two texts of the results in place of the current ones, both in files the build generates
 (decomp/decomp_registry.cpp and gcrt_build_info.c); they are put back afterwards. Its own record, carry-twin.json, says
-which sources it was made from: its embedded hash does not.
+which sources it was made from: its embedded hash does not. So a twin is only a proof, never run: the oracle refuses an
+executable with that record beside it, and one that is not the same program is deleted.
 The compiler also names anonymous namespaces after the full path of the source: only a build in the folder of the
 results, with the same --build-dir-key, can be identical.
 
@@ -38,7 +39,7 @@ Commands (from the checkout with the changed sources, committed):
   py -3 tools/decomp_carry.py twin --from COMMIT --build-dir build/...-K --like OLD.exe --out build/...-T/twin
   py -3 tools/decomp_oracle.py report --label L1,L2 --carry-from COMMIT --carry-exe "L1=build/...{version}...-T/twin/X.exe"
         --carry-exe "L2=..." [--promote]
-The report writes what was compared to tests/<game>/oracle/carry-<hash>.json (local), and a promotion names the origin in
+The report writes what was compared to tests/<game>/oracle/carry-<hash>-<labels>.json (local), and a promotion names the origin in
 the labels of its proof digests ("carried:<old hash>").
 """
 from __future__ import annotations
@@ -186,7 +187,7 @@ def library_differences(old: Path, new: Path) -> list[str]:
 
 LEXEME = re.compile(rb"""(?P<comment>//[^\n]*|/\*.*?\*/)|(?P<text>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(?P<space>\s+)""", re.S)
 DIRECTIVE = re.compile(rb"^[ \t]*#(?:\\\n|[^\n])*", re.M)
-UNSURE = re.compile(rb"""R"|//[^\n]*\\\r?\n|\?\?/|[0-9]'[0-9]""")
+UNSURE = re.compile(rb"""R"|//[^\n]*\\[ \t\f\v\r]*\n|\?\?/|[0-9]'[0-9]""")
 
 
 def code_only(content: bytes) -> bytes:
@@ -313,13 +314,17 @@ def replaced_once(path: Path, old: str, new: str) -> bytes:
 
 
 def twin(game_cfg: dict, commit: str, build_dir: Path, like: Path, out: Path) -> dict:
-    """Links the executable of `build_dir` again with the hash and the commit name of `like`, copies its folder to `out`
-    and writes the record there. The build folder gets its own texts back, dated now: the next build uses them."""
+    """Links the executable of `build_dir` again with the hash and the commit name of `like`; if it is the same program,
+    moves it to `out` with its record. An executable with the hash of other sources never stays anywhere else: a run of
+    it would be read as results of those sources. The build folder gets its own texts back, dated now, and no
+    executable: the next build links it again."""
     current = df.oracle_sources_hash(game_cfg)
     old_hash, hashed = check_sources(game_cfg, commit, current)
     check_stamp(commit, hashed)
     if out.exists() and not (out / RECORD).is_file():
         raise Refused([f"{out} exists and is not a twin"])
+    if out.exists():
+        shutil.rmtree(out)
     build_dir = build_dir.resolve()
     registry, info = build_dir / "decomp" / "decomp_registry.cpp", build_dir / "gcrt_build_info.c"
     exe = build_dir / "bin" / like.name
@@ -357,16 +362,21 @@ def twin(game_cfg: dict, commit: str, build_dir: Path, like: Path, out: Path) ->
             raise Refused([f"{len(commands)} commands hold {info.name} or link {like.name}, 3 expected"])
         for command in commands:
             run(command, "the command of the build")
-        if out.exists():
-            shutil.rmtree(out)
-        shutil.copytree(build_dir / "bin", out, ignore=shutil.ignore_patterns("*.pdb"))
+        image = exe.read_bytes()
+        found = program_differences(like.read_bytes(), image, old_hash) + library_differences(like, exe)
+        if df.oracle_sources_hash(game_cfg) != current:
+            found.append("the sources changed while the twin was made")
+        if found:
+            raise Refused(found)
+        record["sha1"] = hashlib.sha1(image).hexdigest()
+        out.mkdir(parents=True)
+        (out / RECORD).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")  # first: it marks the folder
+        shutil.copytree(build_dir / "bin", out, ignore=shutil.ignore_patterns("*.pdb"), dirs_exist_ok=True)
     finally:
+        if texts:
+            exe.unlink(missing_ok=True)
         for path, content in texts.items():
             path.write_bytes(content)
-    if df.oracle_sources_hash(game_cfg) != current:
-        raise Refused(["the sources changed while the twin was made"])
-    record["sha1"] = hashlib.sha1((out / like.name).read_bytes()).hexdigest()
-    (out / RECORD).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     return record
 
 
@@ -466,9 +476,8 @@ def main() -> int:
             return 0
         import decomp_oracle
         game_cfg = tc.load_game(decomp_oracle.game_name(args.game))
-        record = twin(game_cfg, args.commit, args.build_dir, args.like, args.out)
-        found = program_differences(args.like.read_bytes(), (args.out / args.like.name).read_bytes(),
-                                    record["old_sources"]) + library_differences(args.like, args.out / args.like.name)
+        twin(game_cfg, args.commit, args.build_dir, args.like, args.out)
+        found = []
     except Refused as e:
         found = e.reasons
     for line in found:
