@@ -2171,7 +2171,8 @@ def unit_rows(game_cfg: dict, cfg: dict, unit_name: str, todos: list[str]) -> li
     rows = []
     unit_ranges = [(n, a[vids.index(ref)]) for n, a in unit["functions"].items()]
     fn_addr = dict(unit_ranges)
-    refused = {v: refused_sites(dg, fns, by_addr, lays[v], v, fn_addr, bodies[v],
+    refused = {v: refused_sites(dg, fns, by_addr, lays[v], v, fn_addr,
+                                {a[vids.index(v)] for a in unit["functions"].values()}, bodies[v],
                                 [site for r in targets.values() for site in r["sites"].get(v, [])]) for v in vids}
     for key, r in targets.items():
         addrs = {}
@@ -2341,7 +2342,9 @@ def rel_unit_rows(game_cfg: dict, cfg: dict, unit: dict, todos: list[str]) -> li
                 for n, (a, b) in ranges.items()}
         table_sa = {rel.target(e) for (s, o), e in rel.relocs.items()
                     if any(a <= rel.addr(s, o) < b for a, b in ranges.values())}
-        branches = {r.address for _, br in orig.values() for r in br}
+        inside = [(scan(a), scan(a) + b - a) for a, b in ranges.values()]
+        branches = {r.address for _, br in orig.values() for r in br  # those our code skips below confirm nothing
+                    if not any(a <= r.address < b for a, b in inside) and not register_helper(dg, lay, r.address)}
         seen[v] = dict(rel=rel, lay=lay, scan=scan, orig=orig, rsizes=rsizes, dsizes=dsizes, ranges=ranges)
         text = ours.section_index(".text")
         spans = [(o, o + s) for n, (o, s) in ours.functions().items() if n in unit["functions"]]
@@ -2444,18 +2447,40 @@ def relocated_access(dg, lay, start: int, ref) -> bool:
     return (ref.address - dg._sext16(word & 0xFFFF)) & 0xFFFF == 0
 
 
+def register_helper(dg, lay, addr: int) -> bool:
+    """Whether the original's code at `addr` is a register save/restore helper (RUNTIME_HELPER), read from its
+    instructions, so in any version and with no name: stw, lwz, stfd or lfd of rN at its place below r11, the same for
+    each register up to r31, then blr."""
+    first = (dg._words(lay.text, addr, 4) or [0])[0]
+    op, n = first >> 26, first >> 21 & 31
+    step = {36: 4, 32: 4, 54: 8, 50: 8}.get(op)
+    if step is None or n < 14:
+        return False
+    want = [op << 26 | r << 21 | 11 << 16 | -step * (32 - r) & 0xFFFF for r in range(n, 32)] + [0x4E800020]
+    return dg._words(lay.text, addr, 4 * len(want)) == want
+
+
+def site_shape(code: bytes) -> list[int]:
+    """`shape`, plus the immediate of cmpwi and cmplwi (never relocated): two loops of one shape differ by their
+    bounds."""
+    return [s | int.from_bytes(code[4 * i + 2:4 * i + 4], "big") << 17 if s >> 11 in (10, 11) else s
+            for i, s in enumerate(shape(code))]
+
+
 SITE_WINDOW = 0x20  # how far (bytes) a scheduling swap may move an access from its aligned place (refused_sites)
 
 
-def refused_sites(dg, fns, by_addr: dict, lay, version: str, fn_addr: dict, bodies: dict, sites: list) -> set:
+def refused_sites(dg, fns, by_addr: dict, lay, version: str, fn_addr: dict, own: set, bodies: dict,
+                  sites: list) -> set:
     """(function, offset) of the sites of our code's relocations (`sites`: function f, instruction offset k, type,
     S + A, every target of the unit) that the original of a DOL unit does not confirm in `version` (unit_rows, #85).
     For each f, class (access: relocated_access of decomp_globals.references; call: a branch out of f) and S + A, our
     sites must pair one to one with the original's sites of that class and address in f, each within SITE_WINDOW of
-    the place difflib aligns with k in the two bodies (shapes, `shape`, as pair_relocations does; a site that is not
-    aligned is placed after the aligned instruction before it) or of k itself (two loops of one shape can mislead the
-    alignment). One that stays alone refuses every site of f to that address: an external shifted onto a neighbour
-    adds sites to the neighbour's address, not accesses of the original (#85), and the original's access to a
+    the place difflib aligns with k in the two bodies (site_shape; a site that is not aligned is placed after the
+    aligned instruction before it). The original's calls to a function of the unit (addresses `own`) or to a
+    register_helper confirm nothing: `sites` leaves ours out, and a function compiled otherwise can call another
+    helper than the original. One that stays alone refuses every site of f to that address: an external shifted onto a
+    neighbour adds sites to the neighbour's address, not accesses of the original (#85), and the original's access to a
     neighbour elsewhere in the unit or far in f proves nothing. A high half (@ha) is confirmed by a confirmed low half
     of f to the same S + A; another relocation type is refused."""
     import bisect
@@ -2476,13 +2501,14 @@ def refused_sites(dg, fns, by_addr: dict, lay, version: str, fn_addr: dict, bodi
                 originals[fname] = None
             else:
                 start, size = rng
-                sm = difflib.SequenceMatcher(None, shape(bodies[fname]), shape(struct.pack(f">{len(words)}I", *words)),
-                                             autojunk=False)
+                sm = difflib.SequenceMatcher(None, site_shape(bodies[fname]),
+                                             site_shape(struct.pack(f">{len(words)}I", *words)), autojunk=False)
                 at = {4 * (i + d): 4 * (j + d) for i, j, n in sm.get_matching_blocks() for d in range(n)}
                 found = [(h.offset, "access", h.address) for h in dg.references(lay, start, size)
                          if relocated_access(dg, lay, start, h)]
                 found += [(h.offset, "call", h.address) for h in dg.branch_references(lay, start, size)
-                          if not start <= h.address < start + size]
+                          if not start <= h.address < start + size and h.address not in own
+                          and not register_helper(dg, lay, h.address)]
                 originals[fname] = (at, sorted(at), found)
         o = originals[fname]
         if o is None:
@@ -2494,8 +2520,7 @@ def refused_sites(dg, fns, by_addr: dict, lay, version: str, fn_addr: dict, bodi
             i = bisect.bisect_right(aligned, k) - 1
             return at[aligned[i]] + k - aligned[i] if i >= 0 else k
         theirs = [off for off, c, a in found if c == cls and a == sa]
-        near = [[j for j, off in enumerate(theirs) if min(abs(off - place(k)), abs(off - k)) <= SITE_WINDOW]
-                for k in ks]
+        near = [[j for j, off in enumerate(theirs) if abs(off - place(k)) <= SITE_WINDOW] for k in ks]
         if not one_to_one(near, len(theirs)):
             out |= {(fname, k) for k in ks}
     for fname, k, t, sa in sites:
@@ -2726,26 +2751,53 @@ def selftest_sites() -> bool:
     """refused_sites (#85) on synthetic code: r13 = 0x80010000, X = r13 - 0x100 and its neighbour N = X + 4.
     f: lwz X(r13); lwz N(r13); blr. g: lwz N(r13); blr. h: lis r3, 0x8002; lwzu r4, 0x100(r3) (X2, relocated);
     lwz r5, 4(r3) (X2 + 4 through the updated base, not relocated); lis r6, 0x8002; lwz r7, 0x104(r6) (relocated).
-    e: lwz X(r13); blr."""
+    e: lwz X(r13); blr. s: a call to `far`, to e, and to one entry of each register save/restore block. p: two loops of
+    one shape, i < 4 calling `far` and i < 7 calling `far2`; our body of p has other code around them, so that shapes
+    alone align our second loop with the original's first."""
     dg = globals_tools()
     x, n, x2 = 0x8000FF00, 0x8000FF04, 0x80020100
     f = [0x806DFF00, 0x808DFF04, 0x4E800020]
     g = [0x80ADFF04, 0x4E800020]
     h = [0x3C608002, 0x84830100, 0x80A30004, 0x3CC08002, 0x80E60104, 0x4E800020]
     code = {"f": (0x80000000, f), "g": (0x80000100, g), "h": (0x80000200, h), "e": (0x80000300, [0x806DFF00, 0x4E800020])}
-    lay = dg.Layout({}, 0x80010000, None, [(a, struct.pack(f">{len(w)}I", *w)) for a, w in code.values()])
+    far, far2 = 0x80000900, 0x80000A00
+    helpers = {}  # name -> (address of its r30 entry, the whole block r14..r31, blr)
+    for i, (name, op, step) in enumerate((("_savegpr", 36, 4), ("_restgpr", 32, 4), ("_savefpr", 54, 8),
+                                          ("_restfpr", 50, 8))):
+        helpers[name] = (0x80000500 + 0x80 * i + 4 * 16,
+                         [op << 26 | r << 21 | 11 << 16 | -step * (32 - r) & 0xFFFF for r in range(14, 32)]
+                         + [0x4E800020])
+
+    def calls(start, targets):
+        return [0x48000001 | (t - start - 4 * i) & 0x03FFFFFC for i, t in enumerate(targets)]
+
+    def loop(bound):  # its call is word 8
+        return [0x80050000, 0x38C60004, 0x90070000, 0x80080004, 0x88090000, 0x90070008, 0x38E70004, 0x98090001,
+                0x48000001, 0x3BDE0001, 0x2C1E0000 | bound, 0x4180FFD4]
+    s_calls = [far, code["e"][0], *(a for a, _ in helpers.values())]
+    code["s"] = (0x80000400, calls(0x80000400, s_calls) + [0x4E800020])
+    p = [0x38600000, 0x38800000, *loop(4), 0x80A50000, *loop(7), 0x4E800020]
+    p_calls = (4 * (2 + 8), 4 * (15 + 8))
+    for off, t in zip(p_calls, (far, far2)):
+        p[off // 4] |= (t - 0x80000800 - off) & 0x03FFFFFC
+    code["p"] = (0x80000800, p)
+    lay = dg.Layout({}, 0x80010000, None, [(a, struct.pack(f">{len(w)}I", *w)) for a, w in [
+        *code.values(), *((a - 4 * 16, w) for a, w in helpers.values())]])
 
     class Fns:
         @staticmethod
         def range(name, _version):
             return code[name][0], 4 * len(code[name][1])
     bodies = {k: struct.pack(f">{len(w)}I", *w) for k, (_, w) in code.items()}
+    ours_p = [0x3C600000, *loop(4), 0x38600000, 0x38800000, *loop(7), 0x4E800020]
+    o1, o2 = 4 * (1 + 8), 4 * (15 + 8)  # our two calls
+    bodies["p"] = struct.pack(f">{len(ours_p)}I", *ours_p)
     by_addr = {a: k for k, (a, _) in code.items()}
     fn_addr = {k: a for k, (a, _) in code.items()}
-    sda, lo, ha = R_PPC_EMB_SDA21, R_PPC_ADDR16_LO, R_PPC_ADDR16_HA
+    sda, lo, ha, call = R_PPC_EMB_SDA21, R_PPC_ADDR16_LO, R_PPC_ADDR16_HA, R_PPC_REL24
 
     def refused(sites):
-        return sorted(refused_sites(dg, Fns, by_addr, lay, "T", fn_addr, bodies, sites))
+        return sorted(refused_sites(dg, Fns, by_addr, lay, "T", fn_addr, {code["e"][0]}, bodies, sites))
     ok = True
 
     def check(name, got, want):
@@ -2764,6 +2816,16 @@ def selftest_sites() -> bool:
     check("high halves follow their low halves", refused([("h", 0, ha, x2), ("h", 4, lo, x2), ("h", 0xC, ha, x2 + 4),
                                                          ("h", 0x10, lo, x2 + 4)]), [])
     check("another relocation type is refused", refused([("f", 0, R_PPC_ADDR32, x)]), [("f", 0)])
+    check("a call at its site", refused([("s", 0, call, far)]), [])
+    check("a call shifted onto a function of the unit", refused([("s", 0, call, code["e"][0])]), [("s", 0)])
+    for name, (a, _) in helpers.items():
+        check(f"a call shifted onto {name}_30, which the original calls", refused([("s", 0, call, a)]), [("s", 0)])
+    check("register_helper: r14, r30 and r31 entries, not the blr nor a function",
+          [[register_helper(dg, lay, a + d) for d in (-64, 0, 4, 8)] for a, _ in helpers.values()]
+          + [register_helper(dg, lay, code["f"][0])], [[True, True, True, False]] * 4 + [False])
+    check("two loops of one shape, each call at its site", refused([("p", o1, call, far), ("p", o2, call, far2)]), [])
+    check("two loops of one shape, targets exchanged", refused([("p", o1, call, far2), ("p", o2, call, far)]),
+          [("p", o1), ("p", o2)])
     return ok
 
 
