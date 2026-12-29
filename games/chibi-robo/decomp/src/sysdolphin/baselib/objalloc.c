@@ -69,6 +69,7 @@ u32 HSD_ObjGetHeapRemain(void)
     return _HSD_MemGetRemain();
 }
 
+/* NonMatching (CodeWarrior): the original keeps the values of the unrolled loop in other registers. */
 /* Adds `num` free objects to the pool: a new run of memory, its objects chained in order, put before the free ones.
  * When the pools' own heap has no room for them all, adds as many as it holds. Returns the number added, 0 when memory
  * runs out. */

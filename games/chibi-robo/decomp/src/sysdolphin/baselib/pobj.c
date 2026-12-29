@@ -557,6 +557,7 @@ static inline void PObjCountVertices(PTR(HSD_PObj) pobj, s32* nb_vertices, s32* 
     }
 }
 
+/* NonMatching (CodeWarrior): the original keeps the counters in other registers. */
 /* Counts the vertices and the triangles of the display lists of the polygon objects of the list, into `*nb_vertices`
  * and `*nb_triangles` (each may be null). */
 void HSD_PObjCountVertices(PTR(HSD_PObj) pobj, PTR(BE(s32)) nb_vertices, PTR(BE(s32)) nb_triangles)

@@ -273,6 +273,8 @@ s32 CObjInit(PTR(HSD_Class) object)
     return 0;
 }
 
+/* NonMatching (CodeWarrior): only the offsets of the class names differ; the original's strings of functions not written
+ * yet come before them. */
 /* Sets up the camera class: a child of the class of reference-counted objects, and its functions. */
 void CObjInfoInit(void)
 {
