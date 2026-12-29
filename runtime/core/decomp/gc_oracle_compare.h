@@ -122,16 +122,26 @@ inline bool in_lr_word(u32 address, u32 entry_r1) noexcept {
 // address a callee gets, as a pointer into its own frame; the decompiled version as a pointer to a slot of a guest
 // frame. The two addresses differ by construction, so such an argument is compared by the bytes it points to, over the
 // whole slot. At each call of the original with such an argument ([r1 at the call, entry r1)), the original's frame is
-// kept from the lowest one up to the entry r1, with the bytes the original (or a callee before) wrote during this run
-// marked `defined`: only those are compared (a local the callee only writes holds stack garbage on both sides).
+// kept, with the bytes the original (or a callee before) wrote during this run marked `defined`: only those are
+// compared (a local the callee only writes holds stack garbage on both sides), and of those not the ones the callee
+// wrote before it read them (`first`): what they held says nothing to it, and both sides hold its value afterwards.
 struct frame_pointee {
     u8 reg = 0;      // argument register (3..10)
     u32 address = 0; // canonical address in the original's frame
+};
+// What the callee of the original did first with a byte of the frame (gc_oracle.cpp "First access").
+enum first_access : u8 {
+    access_none,             // neither read nor written
+    access_read,             // read
+    access_written,          // written, and every load before that was seen
+    access_written_unseen,   // written, after something that may have read it unseen
 };
 struct frame_snapshot {
     u32 start = 0; // canonical address of the first byte
     std::vector<u8> bytes;
     std::vector<u8> defined; // 1: written during the run before the call
+    std::vector<u32> since;  // 1 + the calls completed before the last of these writes (empty: not known)
+    std::vector<u8> first;   // first_access of the callee (empty: not known)
     bool written(u32 address, u32 size) const noexcept {
         for (u32 i = address - start; i < address - start + size; i++)
             if (!defined[i])
@@ -139,6 +149,31 @@ struct frame_snapshot {
         return true;
     }
     u8 byte(u32 address) const noexcept { return bytes[address - start]; }
+    first_access access(u32 address) const noexcept {
+        const u32 i = address - start;
+        return i < first.size() ? static_cast<first_access>(first[i]) : access_none;
+    }
+    bool overwritten(u32 address, u32 size) const noexcept {
+        for (u32 a = address; a < address + size; a++)
+            if (access(a) != access_written)
+                return false;
+        return true;
+    }
+    bool read(u32 address, u32 size) const noexcept { // at least one byte, before any store of the callee to it
+        for (u32 a = address; a < address + size; a++)
+            if (access(a) == access_read)
+                return true;
+        return false;
+    }
+    // Nothing the object holds comes from the time of call `call` or before: each byte is undefined, written after
+    // that call, or written first by this callee.
+    bool renewed_since(u32 address, u32 size, u32 call) const noexcept {
+        for (u32 a = address; a < address + size; a++)
+            if (const u32 i = a - start;
+                i >= since.size() || (defined[i] && since[i] < call + 2u && access(a) != access_written))
+                return false;
+        return true;
+    }
 };
 // An object of the original's frame and the slot of the decompiled version that stands for it (canonical addresses);
 // `frame` tells one open guest frame from another at the same address (gc_abi.h guest_frame::slot_containing).
@@ -146,6 +181,8 @@ struct pointee_pair {
     u32 original = 0, decompiled = 0, size = 0;
     u64 frame = 0;
     bool argument = false; // given to a callee in an argument register: compared by content over the whole slot
+    mutable u32 used = 0;  // last call that looked something up in the object (frame_pairs::containing)
+    u32 reached = 0;       // 1 + the last call whose callee is given the object, or a way to it (frame_pairs::reach)
 };
 // The objects paired so far in the compared call. A pair holds as long as its slot is open: a local in guest memory
 // (gcsrc.h GC_GUEST_LOCAL, GC_VA_LIST) until the end of its scope, a slot opened for one call during that call.
@@ -155,39 +192,116 @@ public:
     u64 pointer_words = 0; // words of an argument's object compared as pointers (compare_pointee)
     u64 by_pointer = 0;    // objects paired by a pointer to them and never an argument while paired: neither their
                            // contents nor the offset of that first pointer are checked
+    u32 call = 0;          // the call being compared (its number), for pointee_pair::used
     void clear() noexcept { *this = {}; }
     // Keeps the pairs for which `open(pair)` is true.
     template <class Open> void keep(Open open) {
         std::erase_if(pairs_, [&](const pointee_pair& p) { return !open(p); });
     }
     // False if `p` contradicts any of the pairs already known: one side the same object, the other not (nothing changes
-    // then).
-    bool add(const pointee_pair& p) {
-        pointee_pair* known = nullptr;
-        for (pointee_pair& k : pairs_) {
-            const bool original = p.original < k.original + k.size && k.original < p.original + p.size;
-            const bool decompiled = p.decompiled < k.decompiled + k.size && k.decompiled < p.decompiled + p.size;
-            if (!original && !decompiled)
-                continue;
-            if (p.decompiled - p.original != k.decompiled - k.original)
+    // then). One exception, with the frame `s` at the call: the original's compiler gives one place of its frame to two
+    // locals that are never alive together, where the decompiled version has two slots open. The old pair ends and `p`
+    // takes its place if only the original's side is shared and nothing the object holds dates from the last call that
+    // used the old pair or before (frame_snapshot::renewed_since). The contents are compared as for any other object. A
+    // pair the callee of this call has a way to is never replaced: it uses both objects at once.
+    bool add(const pointee_pair& p, const frame_snapshot* s = nullptr) {
+        auto original = [&](const pointee_pair& k) {
+            return p.original < k.original + k.size && k.original < p.original + p.size;
+        };
+        auto decompiled = [&](const pointee_pair& k) {
+            return p.decompiled < k.decompiled + k.size && k.decompiled < p.decompiled + p.size;
+        };
+        auto contradicts = [&](const pointee_pair& k) {
+            return (original(k) || decompiled(k)) && p.decompiled - p.original != k.decompiled - k.original;
+        };
+        for (const pointee_pair& k : pairs_)
+            if (contradicts(k) && (decompiled(k) || !s || k.reached == call + 1u ||
+                                   !s->renewed_since(p.original, p.size, k.used)))
                 return false;
-            known = &k;
+        std::erase_if(pairs_, contradicts);
+        for (pointee_pair& k : pairs_) {
+            if (!original(k) && !decompiled(k))
+                continue;
+            k.used = call;
+            if (p.argument) {
+                by_pointer -= !k.argument;
+                k.argument = true;
+                k.reached = call + 1u;
+            }
+            return true;
         }
-        if (!known) {
-            by_pointer += !p.argument;
-            pairs_.push_back(p);
-        } else if (p.argument && !known->argument) {
-            known->argument = true;
-            by_pointer--;
-        }
+        by_pointer += !p.argument;
+        pairs_.push_back(p);
+        pairs_.back().used = call;
+        pairs_.back().reached = p.argument ? call + 1u : 0u;
         return true;
     }
-    // The pair whose original object holds the `size` bytes at `address`, or nullptr.
+    // Pairs the target of a pointer found in a paired object (`original`, `decompiled`: the word on each side) with the
+    // slot the decompiled word points into, if both point into a frame. `*known`: false if they do not. Returns false
+    // if that contradicts a known pair.
+    template <class SlotOf>
+    bool add_target(u32 original, u32 decompiled, u32 low, u32 high, SlotOf slot_of, bool* known,
+                    const frame_snapshot* s = nullptr) {
+        pointee_pair slot;
+        *known = original >= low && original < high && (decompiled & 0xC0000000u) == 0x80000000u &&
+                 slot_of(decompiled, slot);
+        if (!*known)
+            return true;
+        const u32 offset = decompiled - slot.decompiled;
+        slot.original = original - offset;
+        return original - low >= offset && high - slot.original >= slot.size && add(slot, s);
+    }
+    // The pair whose original object holds the `size` bytes at `address` (used by the call being compared, then), or
+    // nullptr.
     const pointee_pair* containing(u32 address, u32 size) const noexcept {
         for (const pointee_pair& p : pairs_)
-            if (address - p.original < p.size && p.size - (address - p.original) >= size)
+            if (address - p.original < p.size && p.size - (address - p.original) >= size) {
+                p.used = call;
                 return &p;
+            }
         return nullptr;
+    }
+    // Marks as reached every object the callee of the call being compared has a way to: the arguments, then what the
+    // pointers held in a reached object lead to, if the callee was seen to read them (`s`: the frame at the call). The
+    // decompiled version's word has to point to the same place of the object's slot; if not, the target is paired anew.
+    // A pointer the callee did not read proves nothing: it may be left from an object that is gone.
+    template <class SlotOf, class ReadByte>
+    void reach(const frame_snapshot& s, u32 call_r1, u32 entry_r1, SlotOf slot_of, ReadByte read_byte) {
+        const u32 low = canonical_address(call_r1), high = canonical_address(entry_r1);
+        for (bool more = true; more;) {
+            more = false;
+            for (std::size_t i = 0; i < pairs_.size(); i++) {
+                const pointee_pair from = pairs_[i]; // a copy: a target may be added
+                if (from.reached != call + 1u || from.original < s.start)
+                    continue;
+                for (u32 a = (from.original + 3u) & ~3u; a + 4u <= from.original + from.size; a += 4) {
+                    if (!s.written(a, 4) || !s.read(a, 4))
+                        continue;
+                    u32 original = 0, decompiled = 0;
+                    for (u32 k = 0; k < 4; k++) {
+                        original = (original << 8) | s.byte(a + k);
+                        decompiled = (decompiled << 8) | read_byte(from.decompiled + (a - from.original) + k);
+                    }
+                    bool known = false;
+                    auto agrees = [&](const pointee_pair& p) {
+                        return holds(p, original) && p.decompiled + (original - p.original) == decompiled;
+                    };
+                    if (std::none_of(pairs_.begin(), pairs_.end(), agrees))
+                        add_target(original, decompiled, low, high, slot_of, &known, &s);
+                    for (pointee_pair& to : pairs_)
+                        if (to.reached != call + 1u && agrees(to)) {
+                            to.reached = call + 1u;
+                            more = true;
+                        }
+                }
+            }
+        }
+    }
+    // The byte is in an object the callee of the call being compared has a way to. An older pair says nothing: the
+    // original may have had that object in the same place as the end of the array it passes now.
+    bool reached(u32 address) const noexcept {
+        return std::any_of(pairs_.begin(), pairs_.end(),
+                           [&](const pointee_pair& p) { return p.reached == call + 1u && holds(p, address); });
     }
     // A pointer into a paired object of the original's frame: the same place in the decompiled version's slot. False
     // if `value` points into none, or is not a cached-memory address (0x8xxxxxxx, as a stack pointer; a float such as
@@ -200,6 +314,7 @@ public:
     }
 
 private:
+    static bool holds(const pointee_pair& p, u32 address) noexcept { return address - p.original < p.size; }
     std::vector<pointee_pair> pairs_;
 };
 // The first difference between an object of the original's frame and its slot: a byte, or a whole word that points
@@ -237,13 +352,16 @@ inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee
     };
     for (u32 i = 0; i < p.size;) {
         const u32 a = p.original + i;
+        if (s.overwritten(a, 1) && (a % 4u != 0 || i + 4u > p.size || s.overwritten(a, 4))) {
+            i++; // the callee wrote it before reading it
+            continue;
+        }
         if (a % 4u == 0 && i + 4u <= p.size && s.written(a, 4)) {
             u32 original = 0, decompiled = 0, expected = 0;
             for (u32 k = 0; k < 4; k++) {
                 original = (original << 8) | s.byte(a + k);
                 decompiled = (decompiled << 8) | read_byte(p.decompiled + i + k);
             }
-            pointee_pair slot;
             if (pairs.translate(original, &expected)) {
                 pairs.pointer_words++;
                 if (decompiled != expected)
@@ -251,22 +369,50 @@ inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee
                 i += 4;
                 continue;
             }
-            if (original >= low && original < high && (decompiled & 0xC0000000u) == 0x80000000u &&
-                slot_of(decompiled, slot)) {
-                const u32 offset = decompiled - slot.decompiled;
+            bool known = false;
+            const bool agrees = pairs.add_target(original, decompiled, low, high, slot_of, &known);
+            if (known) {
                 pairs.pointer_words++;
-                slot.original = original - offset;
-                if (original - low < offset || high - slot.original < slot.size || !pairs.add(slot))
+                if (!agrees)
                     differs(a, original, decompiled);
                 i += 4;
                 continue;
             }
         }
-        if (s.written(a, 1) && s.byte(a) != read_byte(p.decompiled + i))
+        if (s.written(a, 1) && s.byte(a) != read_byte(p.decompiled + i) && !s.overwritten(a, 1))
             differs(a, s.byte(a), read_byte(p.decompiled + i));
         i++;
     }
     return first;
+}
+// The first byte of the original's frame that its callee used outside every object the decompiled version gives it at
+// this call (frame_pairs::reached): a local smaller than the original's, or none at all. `address` 0: none. Used:
+// written (the store would be dropped by the replay and the decompiled version would never miss it), or read before it
+// was written while it held something the original had put there. Left out: the two words at the call's r1 (back chain,
+// and the word where the callee saves its return address), and any byte the callee left alone (a local too small then
+// changes nothing in this run). The arguments a function gets on the stack would be there too; gc_abi.h refuses such
+// calls when they are compiled. Not seen: an array the decompiled version splits into locals that are all given to the
+// callee, or takes for two locals in one place (two pointers the callee reads); what a native replacement reads, or
+// writes without the journal; what a callee reads through an address the original itself stored outside its frame, when
+// no call was given one before. Reported though right: a local the callee reaches by a pointer kept outside the frame,
+// or copied by a native replacement.
+struct frame_overrun {
+    u32 address = 0;
+    u8 value = 0; // what the callee wrote or read there
+};
+inline frame_overrun find_overrun(const frame_snapshot& s, const std::vector<byte_write>& callee_writes, u32 call_r1,
+                                  u32 entry_r1, const frame_pairs& pairs) {
+    const u32 low = canonical_address(call_r1) + 8u, high = canonical_address(entry_r1);
+    frame_overrun out;
+    for (const byte_write& b : callee_writes)
+        if (b.address >= low && b.address < high && !pairs.reached(b.address)) {
+            out = frame_overrun{b.address, b.after};
+            break;
+        }
+    for (u32 a = low; a < high && (!out.address || a < out.address); a++)
+        if (s.access(a) == access_read && s.written(a, 1) && !pairs.reached(a))
+            return frame_overrun{a, s.byte(a)};
+    return out;
 }
 // Where the replay of a callee's store of the byte at `address` goes: `*to` (moved into a slot, or as is) and true,
 // or false (dropped: the original's dead stack while the decompiled version has a frame open, where it would land on
@@ -419,6 +565,7 @@ inline void compare(const reg_state& original, const reg_state& decompiled, u8 k
 inline void describe(const difference& d, char* text, std::size_t size) {
     // Calls of a non-leaf function (gc_oracle.cpp replay_call): "callN" (target), "callN.rM" / "callN.fM"
     // (argument), "callN+" (a call the original did not make), "callmemN" (a byte written before call N),
+    // "callN.rM>" (find_overrun: past the object that argument rM points to; "callN>": below all of them),
     // "calls-missing" (calls the decompiled version did not make: original = count, decompiled = calls made).
     if (d.what[0] == 'c' && d.what[1] == 'a') {
         if (d.what[4] == 'm') {
@@ -432,6 +579,10 @@ inline void describe(const difference& d, char* text, std::size_t size) {
             std::snprintf(text, size, "calls: the original made %llu, the decompiled version %llu (next target %08X)",
                           static_cast<unsigned long long>(d.original), static_cast<unsigned long long>(d.decompiled),
                           static_cast<unsigned>(d.address));
+        } else if (std::strchr(d.what, '>')) {
+            std::snprintf(text, size, "%s: byte %08X, which the callee used (%02X), is in no object of the decompiled "
+                                      "version: a local smaller than the original's", d.what,
+                          static_cast<unsigned>(d.address), static_cast<unsigned>(d.original));
         } else if (std::strchr(d.what, '+')) {
             std::snprintf(text, size, "%s: call to %08X the original did not make", d.what,
                           static_cast<unsigned>(d.address));

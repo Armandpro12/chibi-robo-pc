@@ -106,7 +106,11 @@ function(gcrt_add_recompiled_executable target)
   # Inline fast paths (RAM accesses, non-quantized psq_l/psq_st): substitutable header provided for by DolRecomp,
   # included by each generated.h instead of cpu/cpu.h; bit-identical result (cpu/gcrt_cpu_inline.h).
   # -DGCRT_CPU_FAST_PATHS=OFF: calls into cpu.c as before (measurements, diagnostics).
-  if(GCRT_CPU_FAST_PATHS)
+  # The oracle executable has its own header, which also tells the oracle the loads of a watched stack frame
+  # (decomp/gc_oracle_loads.h).
+  if(GCRT_DECOMP_ORACLE)
+    target_compile_definitions(${target}_recomp PRIVATE "DOLRECOMP_CPU_HEADER=\"decomp/gc_oracle_loads.h\"")
+  elseif(GCRT_CPU_FAST_PATHS)
     target_compile_definitions(${target}_recomp PRIVATE "DOLRECOMP_CPU_HEADER=\"cpu/gcrt_cpu_inline.h\"")
   endif()
   if(MSVC AND GCRT_PGO STREQUAL "USE")

@@ -204,12 +204,11 @@ hsd_lobj_get_light_vector	dol	801BD3F8	801BFCF4	0x124	disabled	-
 hsd_lobj_setup	dol	801BD51C	801BFE18	0x164	verified	yes
 hsd_lobj_setup_specular_init	dol	801BD680	801BFF7C	0x278	unverified	-
 # hsd_lobj_setup_init, hsd_lobj_get_position, hsd_lobj_get_interest: disabled, partial closure (as the wobj.c rows
-# above). Compared in an executable built for them (US and PAL): no difference for the last two; the first differs only
-# in the contents of a local vector before HSD_LObjGetPosition fills it again for another light (the original has its
-# stack's leftover there): a false difference of the oracle (issue 91).
+# above). Compared in an executable built for them (US and PAL, load-game twice): no difference (the first one 66,682
+# times in US and 81,779 in PAL).
 # Before hsd_lobj_setup_init is enabled: HSD_LObjGetPosition writes nothing for a light without a position object. The
-# original then goes on with what its stack held (the previous light's vector), our local has no value there. Check that
-# no light of the game is in that case, or reproduce it.
+# original then goes on with what its stack held (the previous light's vector), our local has no value there. The oracle
+# reports that case when an earlier light filled the vector, and load-game has none; the other scenes are not checked.
 hsd_lobj_setup_init	dol	801BD8F8	801C01F4	0xBBC	disabled	-
 hsd_lobj_set_current_all	dol	801BE4B4	801C0DB0	0x340	unverified	-
 hsd_lobj_get_current_by_type	dol	801BE7F4	801C10F0	0x34	disabled	-
