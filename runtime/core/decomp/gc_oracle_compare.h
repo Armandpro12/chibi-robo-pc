@@ -3,8 +3,11 @@
 // (oracle_replay.cpp). Generic: no game here, no CPU dependency (plain values only).
 //
 // Rules (stage document, notes/decomp.md D1.3):
-//   * result registers, by result kind: r3 (word, and hidden structure pointer), r3:r4 (64-bit), f1 as bits
-//     (ps0 and ps1 for f32, ps0 for f64);
+//   * result registers, by result kind: r3 (word), r3:r4 (64-bit), f1 as bits (ps0 and ps1 for f32, ps0 for f64). A
+//     structure is returned in memory, compared with the other bytes; r3, which held its hidden pointer at the entry,
+//     is then an ordinary volatile register: compilers reuse it before the return (CodeWarrior copies the last words
+//     through it), so it is not compared. This is only sound if no caller reads r3 after such a call: a game checks
+//     it in its own code;
 //   * registers the PowerPC EABI preserves: r1, r2, r13, r14..r31, f14..f31 (ps0 and ps1 bits), cr2..cr4;
 //   * bytes written to guest memory, address and final value, except the dead stack under the entry r1
 //     ([r1 - dead stack, r1), default_dead_stack bytes unless the caller gives another size): a byte written by only
@@ -525,7 +528,6 @@ inline void compare(const reg_state& original, const reg_state& decompiled, u8 k
     };
     switch (kind) {
     case result_word:
-    case result_memory:
         gpr(3);
         break;
     case result_pair:
@@ -538,7 +540,7 @@ inline void compare(const reg_state& original, const reg_state& decompiled, u8 k
     case result_f64:
         fpr(1, false);
         break;
-    default:
+    default: // result_none; result_memory (the structure is among the bytes, r3 is not a result: rules above)
         break;
     }
     gpr(1);
