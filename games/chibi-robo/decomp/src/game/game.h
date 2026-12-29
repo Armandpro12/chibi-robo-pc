@@ -82,6 +82,22 @@ public:
 
     GC_CONSTRUCTOR(CVec) { GC_SET_VTABLE(CVec_vtable); }
     GAME_DESTRUCTOR(CVec)
+    // Inline constructor from a vector; the original keeps a copy of it (__ct__4CVecFRC3Vec).
+#if GC_ORIGINAL_COMPILER
+    CVec(const Vec& other) { CopyFrom(other); }
+    CVec(f32 new_x, f32 new_y, f32 new_z)
+    {
+        x = new_x;
+        y = new_y;
+        z = new_z;
+    }
+#else
+    void gc_construct_CVec_from_vec(const Vec& other)
+    {
+        GC_SET_VTABLE(CVec_vtable);
+        CopyFrom(other);
+    }
+#endif
 };
 
 class CObjVec : public CVec {
@@ -95,7 +111,10 @@ public:
 // The fields of an HSD joint this unit reaches (sysdolphin/baselib/jobj.h describes it whole; the original compiler
 // does not find that header's own includes from this folder).
 struct HSD_JObj {
-    BE(u8) fields_not_used_here[0x14];
+    BE(u8) fields_not_used_here[8];
+    PTR(HSD_JObj) next; // its next sister
+    BE(u8) fields_not_used_here_c[4];
+    PTR(HSD_JObj) child; // its first child
     BE(u32) flags; // the JOBJ_* flags of game.cpp
     BE(u8) fields_not_used_here_b[4];
     Quaternion rotate;
@@ -103,6 +122,12 @@ struct HSD_JObj {
     Vec translate;
 };
 struct HSD_LObj; // a light of sysdolphin/baselib/lobj.h, reached only through its functions
+struct HSD_CObj; // a camera of sysdolphin/baselib/cobj.h, the same
+// The shadow of a light (sysdolphin/baselib/shadow.h); only the field the code reaches is described.
+struct HSD_Shadow {
+    BE(u8) fields_not_used_here[4];
+    PTR(HSD_CObj) camera;
+};
 
 // An HSD joint with its own copy of the joint's translation, rotation (angles) and scale (0x38 bytes).
 class CJObj {
@@ -113,17 +138,27 @@ public:
     CVec scale;
     GC_VTABLE_POINTER
 
+    void ReadJoint(); // inline, in xobjchr.cpp
     GC_CONSTRUCTOR(CJObj);
 #if GC_ORIGINAL_COMPILER
     virtual void VtableMadeElsewhere(); // GAME_DESTRUCTOR, but defined in game.cpp
     virtual ~CJObj();
+    // Inline constructor seen in CJObj_SetChildTranslate, the original has no copy of its own [hypothesis].
+    CJObj(HSD_JObj* joint)
+    {
+        jobj = joint;
+        ReadJoint();
+    }
+#else
+    void gc_construct_CJObj_from_joint(PTR(HSD_JObj) joint); // the same stores (xobjchr.cpp)
 #endif
 };
 
-// 0x90 bytes. Its constructor stores the vtable only.
+// Its constructor stores the vtable only. Where it starts is [hypothesis]: at the earliest 0x7C bytes before its vtable
+// pointer (the colours of an XObj are just before its CJAnim).
 class CJArchive {
 public:
-    BE(u8) fields_not_used_here[0x8C];
+    BE(u8) fields_not_used_here[0x7C];
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CJArchive);
@@ -140,6 +175,8 @@ public:
 // translation, rotation and scale? [hypothesis]).
 class CXObj : public CJObj {
 public:
+    BE(u32) word_38; // role not known yet
+    BE(u8) fields_not_used_here[0x48 - 0x3C];
     CJArchive archive;
     CObjVec group1_object_vec;
     CVec group1_vec_a;
@@ -158,7 +195,11 @@ public:
 // A CXObj with a second joint wrapper (for an interpolation, from the class's name [hypothesis]).
 class CXObjIntp : public CXObj {
 public:
-    BE(u8) fields_not_used_here[0x1E8 - 0x158];
+    BE(s32) animation; // the number of an animation [hypothesis]
+    BE(u8) fields_not_used_here[0x164 - 0x15C];
+    BE(u32) second_color; // red, green, blue in its three high bytes (XObj_FadeColors), the last one 0
+    BE(u32) first_color;
+    BE(u8) fields_not_used_here_c[0x1E8 - 0x16C];
     CJObj interpolated;
 
     GC_CONSTRUCTOR(CXObjIntp);
@@ -175,9 +216,22 @@ public:
     GAME_DESTRUCTOR(CStatus64)
 };
 
+// Records of the game's tables an object designates; only what the code reaches is described [hypothesis on the names].
+struct ObjectCoord {
+    BE(s32) id;
+};
+struct ObjectAttribute {
+    BE(u8) fields_not_used_here[0x14];
+    BE(s16) type;
+    BE(s16) subtype;
+};
+struct ObjectModel {
+    BE(s32) id;
+};
+
 class CoordInfo {
 public:
-    BE(s32) coord; // [hypothesis]
+    PTR(ObjectCoord) coord; // [hypothesis]
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CoordInfo);
@@ -186,9 +240,17 @@ public:
 
 class AttrInfo {
 public:
-    BE(s32) attribute; // [hypothesis]
-    BE(s32) not_set_by_constructor;
+    PTR(ObjectAttribute) attribute; // [hypothesis]
+    PTR(ObjectModel) model;         // [hypothesis]; not set by the constructor
     GC_VTABLE_POINTER
+
+    // The number of the object's model, -1: none.
+    s32 GetModelId() const
+    {
+        if (GC_FALLS_THROUGH(model != NULL))
+            return model->id;
+        return -1;
+    }
 
     GC_CONSTRUCTOR(AttrInfo);
     GAME_DESTRUCTOR(AttrInfo)
@@ -231,15 +293,37 @@ public:
     GAME_DESTRUCTOR(CEvt)
 };
 
-// Animations waiting to be played [hypothesis, from the class's name]; where the object starts is [hypothesis], only
-// its vtable pointer is reached.
+// Animations waiting to be played [hypothesis, from the class's name]; where the object starts is [hypothesis].
+struct AnimationQueueEntry {
+    BE(s32) animation; // -1: none
+    BE(u32) second_word; // role not known yet
+};
 class CAnmQueue {
 public:
-    BE(u8) fields_not_used_here[0x88];
+    BE(s32) first_word; // two words cleared with the object: the places of the first and last entries? [hypothesis]
+    BE(s32) second_word;
+    AnimationQueueEntry entries[16];
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CAnmQueue);
     GAME_DESTRUCTOR(CAnmQueue)
+};
+
+// A shape around an object (0x20 bytes), used to know how high the object is and maybe where it is hit [hypothesis]. A
+// table of them ends with a type of -1. Positions and sizes are in hundredths, the angle in degrees around y.
+struct ObjectShape {
+    BE(s16) type;
+    BE(s16) second_half; // role not known yet
+    BE(s32) offset_x, offset_y, offset_z;
+    BE(s32) angle;
+    BE(s32) size_x, size_y, size_z;
+};
+
+// Three numbers (red, green, blue, from 0 to 255) that go to their targets by a step for each frame.
+struct ColorFade {
+    BE(f32) value[3];
+    BE(f32) target[3];
+    BE(f32) step[3];
 };
 
 // An object of the game (0x980 bytes, the distance between the two XObj members of XObjActorToy).
@@ -249,14 +333,32 @@ public:
     CStatus64 status;
     CoordInfo coord_info;
     AttrInfo attr_info;
-    BE(u8) fields_not_used_here_c[0x264 - 0x24C];
+    PTR(ObjectShape) shapes;
+    BE(u32) enabled_shapes; // one bit for each shape
+    BE(u32) previous_enabled_shapes;
+    BE(s32) rank_in_kind; // 0 for the first object of a kind, which also resets what they share [hypothesis]
+    BE(u8) fields_not_used_here_c[0x260 - 0x25C];
+    BE(s32) flag_number; // the object's place among the flags of its kind, not positive: none [hypothesis]
     CVec vec_a;
-    BE(u8) fields_not_used_here_d[0x794 - 0x274];
-    CVec vec_b;
+    BE(s32) touched_shape; // the number of a shape whose height is read [hypothesis on the name]
+    BE(u8) fields_not_used_here_d[0x6F8 - 0x278];
+    BE(f32) float_6f8; // role not known yet
+    BE(f32) shape_heights[32]; // the height of the top of each shape
+    BE(f32) highest_height;
+    BE(f32) selected_height; // the highest one among the enabled shapes, and the number of its shape
+    BE(s32) selected_shape;
+    BE(s32) word_788; // reset to -1, 0 and 0; roles not known yet
+    BE(s32) word_78c;
+    BE(f32) float_790;
+    CVec vec_b; // the centre of the shapes, from the object's position
     BE(u8) fields_not_used_here_e[0x7A8 - 0x7A4];
     CEvt evt;
     CAnmQueue anm_queue;
-    BE(u8) fields_not_used_here_f[0x8EC - 0x898];
+    BE(f32) float_898; // reset to "not a number"; roles not known yet
+    BE(f32) float_89c;
+    BE(u8) fields_not_used_here_f[0x8B0 - 0x8A0];
+    BE(u32) color_flags; // [hypothesis on the name]: reset to its highest bit
+    ColorFade color_fades[2];
     CJAnim anim;
     BE(u8) fields_not_used_here_g[0x980 - 0x97C];
 
@@ -307,7 +409,11 @@ public:
     CVec vec_b;
     CVec vec_c;
     CVec vec_d;
-    BE(u8) fields_not_used_here_b[0x118 - 0xD4];
+    BE(u8) fields_not_used_here_b[4];
+    BE(f32) fov; // CCamera_SetFov
+    BE(u8) fields_not_used_here_d[0xE4 - 0xDC];
+    BE(f32) float_e4; // role not known yet
+    BE(u8) fields_not_used_here_e[0x118 - 0xE8];
     CVec scale;         // CCamera_SetScale
     Mtx34 scale_matrix; // the scaling matrix of `scale`
     BE(u8) fields_not_used_here_c[0x190 - 0x158];
@@ -338,8 +444,8 @@ public:
 class CShadow {
 public:
     BE(u8) fields_not_used_here[0x44];
-    BE(s32) cleared_last; // set to zero after the next one; roles not known yet
-    BE(s32) cleared_first;
+    PTR(HSD_Shadow) hsd_shadow; // the shadow of the light, or null
+    BE(s32) in_use;             // not zero when the shadow is in use [hypothesis]
     BE(u8) fields_not_used_here_b[0xA0 - 0x4C];
     CCamera camera;
     BE(u32) fields_not_used_here_c;
@@ -352,8 +458,10 @@ public:
 // A light (0x358 bytes); it starts with its HSD light object (CLight_SetInterest).
 class CLight {
 public:
-    BE(u8) fields_not_used_here[0xD8];
-    CVec vec_a;
+    BE(u8) fields_not_used_here[0xC];
+    PTR(CLight) next; // lights are in lists; the field of its HSD light object [hypothesis]
+    BE(u8) fields_not_used_here_b[0xD8 - 0x10];
+    CVec vec_a;    // the light's position
     CVec interest; // the point the light aims at
     CVec vec_b;
     CColor color_a;
@@ -407,6 +515,16 @@ public:
 
     GC_CONSTRUCTOR(CFbTexEff);
     GAME_DESTRUCTOR(CFbTexEff)
+};
+
+// A part of the screen drawn apart; only what the code reaches is described.
+class FbSubwin : public CFbTexEff {
+public:
+    BE(s32) word_124; // role not known yet
+    BE(u8) fields_not_used_here_c[0x130 - 0x128];
+    BE(f32) float_130; // the same
+
+    GAME_DESTRUCTOR(FbSubwin)
 };
 
 class FbMirror : public CFbTexEff {
@@ -542,10 +660,19 @@ struct CCameraAction {
     BE(s32) result; // what CCameraAction_GetResult returns
 };
 
-// The game's state (0x3C34 bytes); only the distance camera actions share is reached here.
+// A box whose sides are walls [hypothesis on the name].
+struct WallBox {
+    BE(u8) fields_not_used_here[4];
+    BE(s32) corners[8]; // x and z of each of its four corners on the ground, in hundredths
+    BE(u8) fields_not_used_here_b[0x34 - 0x24];
+};
+
+// The game's state (0x3C34 bytes); only what the camera's actions read is described here.
 struct GameWork {
     BE(u8) fields_not_used_here[0x10];
     BE(f32) camera_area_distance;
+    BE(u8) fields_not_used_here_b[0x1C - 0x14];
+    PTR(WallBox) wall_boxes;
 };
 
 // A record constructed when the program starts (0x18 bytes); roles of the fields not known yet.

@@ -122,10 +122,13 @@ static_assert(offsetof(CInterpolationEaseInOutHolder, vec_a) == 4 &&
               "guest layout of CInterpolationEaseInOutHolder");
 static_assert(offsetof(XObjRead, cleared_word) == 0x318 && offsetof(XObjRead, gc_vtable) == 0x320 &&
                   offsetof(XObjRead, queue) + offsetof(CMsgQueue, gc_vtable) == 0x34C &&
+                  offsetof(CMsgQueue, messages) == 0x20 &&
                   offsetof(ThreadObjects, read_all) == 0x150 && offsetof(ThreadObjects, read_one_link) == 0x4E0 &&
                   offsetof(ThreadObjects, read_one) == 0x4F0 && offsetof(ThreadObjects, read_anm_link) == 0x880 &&
                   offsetof(ThreadObjects, read_anm) == 0x890 && sizeof(ThreadObjects) == 0xC20,
               "guest layout of the threads");
+static_assert(offsetof(CObjArchive, file) + offsetof(CFile, buffer) == 0x110 && sizeof(CObjArchive) == 0x138,
+              "guest layout of CObjArchive");
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -139,6 +142,8 @@ constexpr gc::global<ThreadObjects, global_id::xobjs_thread_objects> thread_obje
 #define item_shared_data (*item_shared_data_global)
 #define coin_shared_data (*coin_shared_data_global)
 #define thread_objects (*thread_objects_global)
+constexpr gc::global<BE(s32), global_id::file_heap> file_heap_global{};
+#define gFileHeap (*file_heap_global)
 
 // --- functions of other units and libraries (guest code) ------------------------------------------------------------
 // The constructor of another unit is a guest call.
@@ -157,18 +162,32 @@ static void register_global_object(gc::ptr<T> object, u32 destructor, gc::ptr<De
     gcsrc::call_guest<void>(register_global_object_function.address(), object, destructor, link);
 }
 
+// A guest function called with the source's arguments (gcsrc::guest_argument converts each one).
+struct OSMessageQueue; // the SDK's
+#define XOBJS_GUEST(result, name, id)                                                                                  \
+    constexpr gc::guest_function<id> name##_function{};                                                                \
+    template <class... A> static result name(A... args) {                                                              \
+        return gcsrc::call_guest<result>(name##_function.address(), args...);                                          \
+    }
+XOBJS_GUEST(PTR(void), OSAllocFromHeap, global_id::os_alloc_from_heap)
+XOBJS_GUEST(void, OSInitMessageQueue, global_id::os_init_message_queue)
+#undef XOBJS_GUEST
+
 #include "xobjs.cpp"
 
 #undef dust_shared_data
 #undef item_shared_data
 #undef coin_shared_data
 #undef thread_objects
+#undef gFileHeap
 
 } // namespace game_xobjs
 
 using namespace game_xobjs;
 using gcsrc::constructor_entry;
 
+GC_DECOMP_EXPORT(c_msg_queue_create, game_xobjs::CMsgQueue_Create, gc::abi::flag_none);
+GC_DECOMP_EXPORT(cobj_archive_find_free, game_xobjs::CObjArchive_FindFree, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(ct_8_x_obj_free_fv, constructor_entry<&XObjFree::gc_construct_XObjFree>::call, gc::abi::flag_none);
 GC_DECOMP_EXPORT(ct_8_x_obj_h_box_fv, constructor_entry<&XObjHBox::gc_construct_XObjHBox>::call, gc::abi::flag_none);
 GC_DECOMP_EXPORT(ct_14_x_obj_h_box_member_fv,

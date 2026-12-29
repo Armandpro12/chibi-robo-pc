@@ -57,9 +57,24 @@ GAME_VTABLE(CFile_vtable, global_id::game_vt_5_c_file, 0xB)
 GAME_VTABLE(CXObjIntp_vtable, global_id::game_vt_9_cx_obj_intp, 0x24)
 GAME_VTABLE(CXObj_vtable, global_id::game_vt_5_cx_obj, 0x24)
 GAME_VTABLE(CJArchive_vtable, global_id::game_vt_9_cj_archive, 0x7)
+GAME_VTABLE(CStatus_vtable, global_id::xobjs_vt_7_c_status, 0x3)
+GAME_VTABLE(AnimSfx_vtable, global_id::xobjs_vt_7_anim_sfx, 0x7)
+GAME_VTABLE(XObjFlags_vtable, global_id::xobjs_vt_9_x_obj_flags, 0x53)
+GAME_VTABLE(XObjActor_vtable, global_id::xobjs_vt_9_x_obj_actor, 0x60)
+GAME_VTABLE(XObjAttachment_vtable, global_id::xobjs_vt_14_x_obj_attachment, 0x56)
+GAME_VTABLE(CPtclOne_vtable, global_id::xobjs_vt_8_c_ptcl_one, 0x6)
+GAME_VTABLE(CThread_vtable, global_id::xobjs_vt_7_c_thread, 0x4)
+GAME_VTABLE(CMsgQueue_vtable, global_id::xobjs_vt_9_c_msg_queue, 0x4)
+GAME_VTABLE(XObjRead_vtable, global_id::xobjs_vt_8_x_obj_read, 0x8)
+GAME_VTABLE(XObjReadAll_vtable, global_id::xobjs_vt_11_x_obj_read_all, 0x8)
+GAME_VTABLE(XObjReadOne_vtable, global_id::xobjs_vt_11_x_obj_read_one, 0x8)
+GAME_VTABLE(XObjReadAnm_vtable, global_id::xobjs_vt_11_x_obj_read_anm, 0x8)
 #undef GAME_VTABLE
 
 #include "game.h"
+#include "main_game.h"
+#include "xobjlight.h"
+#include "xobjmap.h"
 
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -95,11 +110,28 @@ static_assert(offsetof(CCamera, vec_a) == 0x94 && offsetof(CCamera, vec_c) == 0x
                   offsetof(CCamera, scale) == 0x118 && offsetof(CCamera, scale_matrix) == 0x128 &&
                   offsetof(CCamera, gc_vtable) == 0x190 && sizeof(CCamera) == 0x194,
               "guest layout of CCamera");
+static_assert(offsetof(CCamera, vec_b) == 0xA4 && offsetof(CCamera, fov) == 0xD8 && offsetof(CCamera, float_e4) == 0xE4,
+              "fields of CCamera set in the original code");
+static_assert(offsetof(FbSubwin, word_124) == 0x124 && offsetof(FbSubwin, float_130) == 0x130,
+              "guest layout of FbSubwin");
+static_assert(offsetof(CLight, next) == 0xC && offsetof(HSD_Shadow, camera) == 4,
+              "guest layout of the lists of lights");
+static_assert(offsetof(CGame, word_before_flags) == (VERSION == 1 ? 0x1B10 : 0x1B0C) &&
+                  offsetof(CGame, camera) == (VERSION == 1 ? 0x1CBC : 0x1CB4) &&
+                  offsetof(CGame, lights) == (VERSION == 1 ? 0x1E50 : 0x1E48) &&
+                  offsetof(CGame, member_14) == (VERSION == 1 ? 0x2BB0 : 0x2BA8) &&
+                  offsetof(CGame, word_472c) == 0x472C && offsetof(CGame, word_4930) == 0x4930 &&
+                  offsetof(CGame, object_94) == 0x9694 && offsetof(CGame, object_groups) == 0xA870 &&
+                  offsetof(ObjectGroup, shorts) == 0x1000 && offsetof(ObjectGroup, count) == 0x1800,
+              "fields of CGame read in the original code");
+static_assert(offsetof(XObjMap, light_count) == 0xB84 && offsetof(XObjMap, lights) == 0xB88 &&
+                  offsetof(XObjLight, light_count) == 0x980 && offsetof(XObjLight, lights) == 0x984,
+              "guest layout of the objects that hold lights");
 static_assert(offsetof(CLight, vec_a) == 0xD8 && offsetof(CLight, interest) == 0xE8 &&
                   offsetof(CLight, vec_b) == 0xF8 && offsetof(CLight, color_a) == 0x108 &&
                   offsetof(CLight, color_b) == 0x110 &&
-                  offsetof(CLight, shadow) + offsetof(CShadow, cleared_last) == 0x15C &&
-                  offsetof(CLight, shadow) + offsetof(CShadow, cleared_first) == 0x160 &&
+                  offsetof(CLight, shadow) + offsetof(CShadow, hsd_shadow) == 0x15C &&
+                  offsetof(CLight, shadow) + offsetof(CShadow, in_use) == 0x160 &&
                   offsetof(CLight, shadow) + offsetof(CShadow, camera) == 0x1B8 &&
                   offsetof(CLight, shadow) + offsetof(CShadow, gc_vtable) == 0x350 &&
                   offsetof(CLight, gc_vtable) == 0x354,
@@ -152,11 +184,19 @@ constexpr text<0x5, global_id::game_qp> game_qp{};
     }
 GAME_GUEST(void, delete_object, global_id::dl_f_pv)
 GAME_GUEST(void, PSMTXScale, global_id::ps_mtx_scale)
+GAME_GUEST(void, PSVECAdd, global_id::ps_vec_add)
+GAME_GUEST(void, PSVECScale, global_id::ps_vec_scale)
 GAME_GUEST(s32, DVDChangeDir, global_id::dvd_change_dir)
 GAME_GUEST(s32, DVDSetAutoFatalMessaging, global_id::dvd_set_auto_fatal_messaging)
 GAME_GUEST(u32, ARInit, global_id::ar_init)
 GAME_GUEST(void, ARQInit, global_id::arq_init)
 GAME_GUEST(void, HSD_LObjSetInterest, global_id::hsd_lobj_set_interest)
+GAME_GUEST(void, HSD_LObjSetPosition, global_id::hsd_lobj_set_position)
+GAME_GUEST(void, HSD_CObjSetFov, global_id::hsd_cobj_set_fov)
+GAME_GUEST(void, HSD_CObjSetScissorx4, global_id::hsd_cobj_set_scissorx4)
+GAME_GUEST(void, HSD_CObjSetViewportfx4, global_id::hsd_cobj_set_viewportfx4)
+GAME_GUEST(void, HSD_CObjSetProjectionType, global_id::hsd_cobj_set_projection_type)
+GAME_GUEST(void, HSD_ShadowSetActive, global_id::hsd_shadow_set_active)
 GAME_GUEST(void, HSD_JObjSetMtxDirtySub, global_id::hsd_jobj_set_mtx_dirty_sub)
 GAME_GUEST(void, HSD_VIDrawDoneXFB, global_id::hsd_vi_draw_done_xfb)
 GAME_GUEST(s32, EulerToQuat, global_id::euler_to_quat)
@@ -176,6 +216,16 @@ template <class F, class E> [[noreturn]] static void __assert(const F& file, s32
 static void destroy_CVec(PTR(CVec) vec) {
     if (GC_FALLS_THROUGH(vec != NULL))
         GC_CONSTRUCT(CVec, *vec); // the same store as its constructor's
+}
+
+// __dt__4CVecFv, made by the original compiler too: the same steps for a vector alone.
+static PTR(CVec) destroy_CVec_and_free(PTR(CVec) vec, s16 free_memory) {
+    if (GC_FALLS_THROUGH(vec != NULL)) {
+        GC_CONSTRUCT(CVec, *vec);
+        if (GC_FALLS_THROUGH(free_memory > 0))
+            delete_object(vec);
+    }
+    return vec;
 }
 
 static PTR(CJObj) destroy_CJObj(PTR(CJObj) object, s16 free_memory) {
@@ -199,6 +249,27 @@ static PTR(CJObj) destroy_CJObj(PTR(CJObj) object, s16 free_memory) {
 using namespace game_game;
 using gcsrc::constructor_entry;
 
+GC_DECOMP_EXPORT(dt_4_c_vec_fv, game_game::destroy_CVec_and_free, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(c_game_get_mode8, game_game::CGame_GetMode8, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(get_motion_camera, game_game::GetMotionCamera, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_game_get_word_before_flags, game_game::CGame_GetWordBeforeFlags, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_game_get_camera, game_game::CGame_GetCamera, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_game_get_member14, game_game::CGame_GetMember14, gc::abi::flag_none);
+GC_DECOMP_EXPORT(x_obj_no_op46, game_game::XObj_NoOp46, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_light_set_position, game_game::CLight_SetPosition, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_camera_set_vec_a4, game_game::CCamera_SetVecA4, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_vec_add, game_game::CVec_Add, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_vec_scale, game_game::CVec_Scale, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_game_list_active_objects, game_game::CGame_ListActiveObjects, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(c_game_select_lights, game_game::CGame_SelectLights, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(c_camera_set_scissor, game_game::CCamera_SetScissor, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_camera_set_viewport, game_game::CCamera_SetViewport, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_scrn_fade_no_op1, game_game::CScrnFade_NoOp1, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_camera_set_fov, game_game::CCamera_SetFov, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_camera_set_float_e4, game_game::CCamera_SetFloatE4, gc::abi::flag_none);
+GC_DECOMP_EXPORT(fb_subwin_clear, game_game::FbSubwin_Clear, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_camera_set_vec94, game_game::CCamera_SetVec94, gc::abi::flag_none);
+GC_DECOMP_EXPORT(fb_mirror_no_op1, game_game::FbMirror_NoOp1, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_area_get_global_distance,
                  game_game::CCameraActionArea_GetGlobalDistance, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_anim_no_op1, game_game::CCameraActionAnim_NoOp1, gc::abi::flag_none);

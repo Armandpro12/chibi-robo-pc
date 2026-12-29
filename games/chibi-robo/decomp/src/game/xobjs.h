@@ -24,11 +24,15 @@ public:
     BE(u32) flags;
     GC_VTABLE_POINTER
 
+#ifdef CSTATUS_CONSTRUCTOR_IN_UNIT
+    GC_CONSTRUCTOR(CStatus); // the unit that holds the original's copy of this inline constructor defines it
+#else
     GC_CONSTRUCTOR(CStatus)
     {
         GC_SET_VTABLE(CStatus_vtable);
         flags = 0;
     }
+#endif
     GAME_DESTRUCTOR(CStatus)
 };
 
@@ -41,6 +45,31 @@ public:
     GC_CONSTRUCTOR(AnimSfx) { GC_SET_VTABLE(AnimSfx_vtable); }
     GAME_DESTRUCTOR(AnimSfx)
 };
+
+// One line of the tables the AnimSfx objects use: from the first frame to the last one of an animation, a sound
+// [hypothesis on every name]. The table's address is 0xC bytes before the vtable pointer of the AnimSfx, so it may be
+// the first field of that class; it is described here as a field of the objects that hold one.
+struct AnimSfxLine {
+    BE(s32) animation; // -1: end of the table
+    BE(f32) first_frame;
+    BE(f32) last_frame;
+    BE(u32) count;
+    BE(u32) sound;
+    BE(u32) flags;
+};
+
+// A pointer to a method, as the original compiler lays it out: what to add to the object's address, the place in the
+// vtable of a virtual one (-1: not virtual), then the function, or the place of the vtable pointer.
+#if GC_ORIGINAL_COMPILER
+class XObj;
+typedef void (XObj::*StateMethod)();
+#else
+struct StateMethod {
+    BE(s32) object_offset;
+    BE(s32) vtable_offset;
+    BE(u32) function;
+};
+#endif
 
 // Two vectors after two words (no vtable of its own; the name is [hypothesis]).
 struct CVecPair {
@@ -78,9 +107,16 @@ public:
 
 // What the objects of one kind (dust, items, coins) share; only its address is used here. The records of the items and
 // of the coins are 0xC bytes longer.
-struct XObjSharedData {
-    BE(u8) fields_not_used_here[0x204];
+#define EVT_FLAG_WORD_COUNT 128
+class CEvtFlags {
+public:
+    BE(u32) words[EVT_FLAG_WORD_COUNT];
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CEvtFlags); // inline, in xobjitem.cpp, which holds the objects
+    GAME_DESTRUCTOR(CEvtFlags)
 };
+typedef CEvtFlags XObjSharedData;
 
 // An object with data shared by all the objects of its kind; none in this class itself.
 class XObjFlags : public XObj {
@@ -118,7 +154,9 @@ class XObjSpiderBoss : public XObj {
 public:
     BE(u8) fields_not_used_here[0x9B4 - 0x980];
     CStatus status;
-    BE(u8) fields_not_used_here_b[0xAA4 - 0x9BC];
+    BE(u8) fields_not_used_here_b[0xA98 - 0x9BC];
+    PTR(AnimSfxLine) anim_sfx_lines;
+    BE(u8) fields_not_used_here_c[0xAA4 - 0xA9C];
     AnimSfx anim_sfx;
 
     GC_CONSTRUCTOR(XObjSpiderBoss);
@@ -145,7 +183,9 @@ class XObjSpiderSmall : public XObj {
 public:
     BE(u8) fields_not_used_here[0x9B4 - 0x980];
     CStatus status;
-    BE(u8) fields_not_used_here_b[0xA4C - 0x9BC];
+    BE(u8) fields_not_used_here_b[0x9E8 - 0x9BC];
+    BE(u8) byte_9e8; // role not known yet
+    BE(u8) fields_not_used_here_d[0xA4C - 0x9E9];
     SpiderVecs vecs;
     BE(u8) fields_not_used_here_c[0xAD4 - 0xA88];
     AnimSfx anim_sfx;
@@ -170,21 +210,65 @@ public:
     BE(u8) fields_not_used_here_d[0xA8C - 0x9BC]; // offsets of the US version, here and below
     SpiderVecs vecs_a;
     SpiderVecs vecs_b;
-    BE(u8) fields_not_used_here_c[0xBB4 - 0xB04];
+    BE(u8) fields_not_used_here_c[0xBA8 - 0xB04];
+    PTR(AnimSfxLine) anim_sfx_lines;
+    BE(u8) fields_not_used_here_e[0xBB4 - 0xBAC];
     AnimSfx anim_sfx;
 
     GC_CONSTRUCTOR(XObjSpider);
     GAME_DESTRUCTOR(XObjSpider)
 };
 
-// A character. Its size is [hypothesis]: a multiple of 8, and XObjActorToy has a field at 0xC84.
+// A sequence of a character: eight of them, only cleared here (0x38 bytes; the name is [hypothesis]).
+struct ActorSequence {
+    BE(u32) fields_not_used_here;
+    BE(s32) first_word;
+    BE(s32) second_word;
+    BE(u8) fields_not_used_here_b[0x38 - 0xC];
+};
+
+// A character. Every field is reset by XObjActor_ResetState, which tells the numbers, the vectors and the words apart;
+// their roles are not known yet, except the motion's (XObjActor_ClearMotion) [hypothesis]. Its size is [hypothesis]: a
+// multiple of 8, and each class derived from it has a pointer to one of its own methods at 0xC78.
 class XObjActor : public XObj {
 public:
-    BE(u8) fields_not_used_here[0x998 - 0x980];
+    BE(f32) number_a;
+    BE(f32) motion_speed;
+    BE(f32) number_b;
+    BE(f32) half_turn; // reset to 180 degrees
+    BE(s32) motion_word_a;
+    BE(s32) motion_word_b;
     CStatus status;
-    BE(u8) fields_not_used_here_b[0xA98 - 0x9A0];
+    BE(s32) words_a[2];
+    BE(f32) factor_a; // two factors reset to 1
+    BE(f32) factor_b;
+    Vec vec_c; // reset to constant vectors
+    Vec vec_d;
+    Vec vec_e;
+    Vec vec_f;
+    BE(s32) words_b[2];
+    BE(s32) words_c[16];
+    BE(s32) word_after_c;
+    BE(s32) word_a2c;
+    BE(u8) fields_not_used_here[0xA38 - 0xA30];
+    BE(f32) number_c;
+    BE(f32) number_d;
+    Vec vec_g;
+    BE(s16) short_a4c; // -1: none
+    BE(s16) fields_not_used_here_b;
+    BE(s32) word_a50;
+    BE(u8) fields_not_used_here_c[0xA84 - 0xA54];
+    BE(s32) words_d[2];
+    PTR(AnimSfxLine) anim_sfx_lines;
+    BE(u8) fields_not_used_here_d[0xA98 - 0xA90];
     AnimSfx anim_sfx;
-    BE(u8) fields_not_used_here_c[0xC80 - 0xA9C];
+    BE(s32) request; // set to 1 by XObjActor_RequestValue, with the last two fields of the four after it
+    BE(f32) request_number_a;
+    BE(f32) request_number_b;
+    BE(f32) requested_value;
+    BE(s32) request_argument;
+    ActorSequence sequences[8];
+    BE(u8) fields_not_used_here_e[0xC78 - 0xC70];
 
     GC_CONSTRUCTOR(XObjActor)
     {
@@ -198,7 +282,7 @@ public:
 
 class XObjActorDeca : public XObjActor {
 public:
-    BE(u8) fields_not_used_here[0xC90 - 0xC80];
+    BE(u8) fields_not_used_here[0xC90 - 0xC78];
     CStatus status_a;
     CStatus status_b;
 
@@ -206,10 +290,18 @@ public:
     GAME_DESTRUCTOR(XObjActorDeca)
 };
 
+// The characters of the family: the method of their present state, then the same reset fields (roles not known yet).
 class XObjActorTao : public XObjActor {
 public:
-    BE(u8) fields_not_used_here[0xC8C - 0xC80];
+    StateMethod state_method;
+    BE(f32) copied_number; // number_b, as it is after a reset
+    BE(s32) word_c88;
     CStatus actor_status;
+    BE(u8) fields_not_used_here[0xCF4 - 0xC94];
+    BE(s16) voice; // [hypothesis on the three names]: a number, -1 for none, and its state
+    BE(s16) fields_not_used_here_b;
+    BE(s32) voice_state;
+    BE(s32) voice_word;
 
     GC_CONSTRUCTOR(XObjActorTao);
     GAME_DESTRUCTOR(XObjActorTao)
@@ -217,8 +309,11 @@ public:
 
 class XObjActorPapa : public XObjActor {
 public:
-    BE(u8) fields_not_used_here[0xC8C - 0xC80];
+    StateMethod state_method;
+    BE(f32) copied_number;
+    BE(s32) word_c88;
     CStatus actor_status;
+    BE(u8) byte_c94;
 
     GC_CONSTRUCTOR(XObjActorPapa);
     GAME_DESTRUCTOR(XObjActorPapa)
@@ -226,7 +321,9 @@ public:
 
 class XObjActorMama : public XObjActor {
 public:
-    BE(u8) fields_not_used_here[0xC8C - 0xC80];
+    StateMethod state_method;
+    BE(f32) copied_number;
+    BE(s32) word_c88;
     CStatus actor_status;
 
     GC_CONSTRUCTOR(XObjActorMama);
@@ -235,9 +332,13 @@ public:
 
 class XObjActorJenny : public XObjActor {
 public:
-    BE(u8) fields_not_used_here[0xC90 - 0xC80];
+    StateMethod state_method;
+    BE(f32) copied_number;
+    BE(f32) number_c88;
+    BE(s32) word_c8c;
     CStatus status_a;
     CStatus status_b;
+    BE(u8) byte_ca0;
 
     GC_CONSTRUCTOR(XObjActorJenny);
     GAME_DESTRUCTOR(XObjActorJenny)
@@ -246,7 +347,7 @@ public:
 // A character that holds two other objects.
 class XObjActorToy : public XObjActor {
 public:
-    BE(u32) fields_not_used_here;
+    StateMethod state_method;
     CStatus status_a;
     BE(u32) padding; // the next object starts on a multiple of 8
     XObj object_a;
@@ -260,9 +361,32 @@ public:
     GAME_DESTRUCTOR(XObjActorToy)
 };
 
+// Its fields are only reset by the code decompiled so far; roles not known yet.
 class XObjLeticker : public XObj {
 public:
-    BE(u8) fields_not_used_here[0xA48 - 0x980];
+    StateMethod state_method;
+    BE(u8) fields_not_used_here[0x998 - 0x98C];
+    BE(s32) word_998;
+    BE(s32) word_99c;
+    BE(u8) fields_not_used_here_b[0x9B4 - 0x9A0];
+    BE(s32) word_9b4;
+    BE(s16) short_9b8; // -1: none
+    BE(u8) fields_not_used_here_c[0x9D8 - 0x9BA];
+    BE(s16) short_9d8; // -1: none
+    BE(u8) fields_not_used_here_d[0x9F8 - 0x9DA];
+    BE(f32) number_9f8;
+    BE(u32) fields_not_used_here_e;
+    BE(f32) number_a00;
+    BE(u8) fields_not_used_here_f[0xA28 - 0xA04];
+    BE(f32) number_a28;
+    BE(u8) byte_a2c;
+    BE(u8) byte_a2d;
+    BE(u8) fields_not_used_here_g[2];
+    BE(s32) word_a30;
+    BE(u32) fields_not_used_here_h;
+    BE(s32) word_a38;
+    PTR(AnimSfxLine) anim_sfx_lines;
+    BE(u8) fields_not_used_here_i[0xA48 - 0xA40];
     AnimSfx anim_sfx;
 
     GC_CONSTRUCTOR(XObjLeticker);
@@ -271,8 +395,11 @@ public:
 
 class XObjSound : public XObj {
 public:
-    BE(u8) fields_not_used_here[0x98C - 0x980];
+    PTR(AnimSfxLine) anim_sfx_lines;
+    BE(u8) fields_not_used_here[0x98C - 0x984];
     AnimSfx anim_sfx;
+    BE(s32) word_990; // reset to zero; roles not known yet
+    BE(s32) word_994;
 
     GC_CONSTRUCTOR(XObjSound);
     GAME_DESTRUCTOR(XObjSound)
@@ -289,6 +416,8 @@ struct XObjHolder {
 // What Chibi-Robo can be equipped with [hypothesis, from the class's name].
 class XObjAttachment : public XObj {
 public:
+    BE(s32) value; // role not known yet
+
     GC_CONSTRUCTOR(XObjAttachment)
     {
         GC_CONSTRUCT(XObj, *this);
@@ -323,6 +452,11 @@ public:
 
 class XObjWireEff : public XObj {
 public:
+    BE(s32) word_980; // reset to -1, -1 and 0; roles not known yet
+    BE(u32) fields_not_used_here;
+    BE(s32) word_988;
+    BE(s32) word_98c;
+
     GC_CONSTRUCTOR(XObjWireEff);
     GAME_DESTRUCTOR(XObjWireEff)
 };
@@ -330,6 +464,7 @@ public:
 class XObjCamera : public XObj {
 public:
     CCamera camera;
+    BE(s32) number; // reset to -1: none [hypothesis]
 
     GC_CONSTRUCTOR(XObjCamera);
     GAME_DESTRUCTOR(XObjCamera)
@@ -340,11 +475,12 @@ public:
 // One particle: three vectors. Its constructor is only seen inside those of the dust particles.
 class CPtclOne {
 public:
-    BE(u32) fields_not_used_here;
+    BE(s32) in_use; // 0: the particle is free [hypothesis]
     CVec vec_a;
     CVec vec_b;
     CVec vec_c;
-    BE(u8) fields_not_used_here_b[0x4C - 0x34];
+    BE(u8) fields_not_used_here_b[0x48 - 0x34];
+    BE(s32) word_48; // cleared with `in_use`, role not known yet
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CPtclOne)
@@ -421,7 +557,9 @@ public:
 // A queue of messages between threads; where the object starts is [hypothesis].
 class CMsgQueue {
 public:
-    BE(u8) fields_not_used_here[0x28];
+    BE(u8) fields_not_used_here[0x20]; // the SDK's queue
+    PTR(void) messages;                // the memory of its messages (CMsgQueue_Create)
+    BE(u32) fields_not_used_here_b;
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CMsgQueue) { GC_SET_VTABLE(CMsgQueue_vtable); }

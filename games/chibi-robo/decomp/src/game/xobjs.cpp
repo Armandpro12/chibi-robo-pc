@@ -22,7 +22,43 @@
 extern XObjSharedData dust_shared_data;
 extern XObjSharedData item_shared_data;
 extern XObjSharedData coin_shared_data;
+
+extern s32 gFileHeap; // the heap of the files (system/cfile.cpp)
+
+struct OSMessageQueue; // the SDK's, reached only through its functions
+
+extern "C" {
+void CMsgQueue_Create(CMsgQueue* queue, s32 count);
+CObjArchive* CObjArchive_FindFree(CObjArchive* archives);
+
+// Functions of the SDK this unit calls.
+void* OSAllocFromHeap(s32 heap, u32 size);
+void OSInitMessageQueue(OSMessageQueue* queue, void* messages, s32 count);
+}
 #endif
+
+// How many archives of objects the game holds [hypothesis on what the table is].
+#define OBJECT_ARCHIVE_COUNT 0x400
+
+// --- queue of messages, archives ------------------------------------------------------------------------------------
+
+// Gives the queue the memory of its messages (one word each), from the heap of the files, and starts it empty.
+void CMsgQueue_Create(PTR(CMsgQueue) queue, s32 count)
+{
+    queue->messages = OSAllocFromHeap(gFileHeap, count * 4);
+    OSInitMessageQueue(GC_PTR_CAST(OSMessageQueue, queue), queue->messages, count);
+}
+
+// The first archive of the table without a buffer, or null when they are all in use.
+PTR(CObjArchive) CObjArchive_FindFree(PTR(CObjArchive) archives)
+{
+    for (s32 i = 0; i < OBJECT_ARCHIVE_COUNT; i++) {
+        if (GC_FALLS_THROUGH(archives[i].file.buffer == NULL))
+            return GC_ADDRESS_OF(archives[i]);
+        (void)GC_TAKEN(i + 1 < OBJECT_ARCHIVE_COUNT); // the original counts the turns down in CTR (bdnz)
+    }
+    return NULL;
+}
 
 // --- objects of the game --------------------------------------------------------------------------------------------
 

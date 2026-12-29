@@ -13,11 +13,36 @@
 // the libraries'. Written from the disassembly of both versions (identical code in US and PAL).
 #include "decomp/gcsrc.h"
 #include "game.h"
+#include "main_game.h"
 #include "xobj_constructors.h"
+#include "xobjlight.h"
+#include "xobjmap.h"
+
+class CScrnFade; // the class of a function that does nothing: nothing of it is read here
 
 #if GC_ORIGINAL_COMPILER
 extern "C" {
 // Methods of the unit, under the names of the tables.
+s32 CGame_GetMode8(CGame* game);
+CCamera* GetMotionCamera(CGame* game);
+s32 CGame_GetWordBeforeFlags(CGame* game);
+CCamera* CGame_GetCamera(CGame* game);
+u32* CGame_GetMember14(CGame* game);
+void XObj_NoOp46(XObj* object);
+void CLight_SetPosition(CLight* light, f32 x, f32 y, f32 z);
+void CCamera_SetVecA4(CCamera* camera, f32 x, f32 y, f32 z);
+CVec CVec_Add(const CVec* vec, const Vec* other);
+CVec CVec_Scale(const CVec* vec, f32 scale);
+void CGame_ListActiveObjects(CGame* game);
+void CGame_SelectLights(CGame* game);
+void CCamera_SetScissor(CCamera* camera, u16 left, u16 right, u16 top, u16 bottom);
+void CCamera_SetViewport(CCamera* camera, f32 left, f32 right, f32 top, f32 bottom);
+void CScrnFade_NoOp1(CScrnFade* fade);
+void CCamera_SetFov(CCamera* camera, f32 fov);
+void CCamera_SetFloatE4(CCamera* camera, f32 value);
+void FbSubwin_Clear(FbSubwin* window);
+void CCamera_SetVec94(CCamera* camera, f32 x, f32 y, f32 z);
+void FbMirror_NoOp1(FbMirror* mirror);
 f32 CCameraActionArea_GetGlobalDistance(CCameraAction* action);
 void CCameraActionAnim_NoOp1(CCameraAction* action);
 void CCameraActionDefault_NoOp5(CCameraAction* action);
@@ -47,11 +72,19 @@ void vi_draw_done_xfb(s32 idx);
 
 // Functions of the SDK and of the HSD library this unit calls.
 void PSMTXScale(Mtx34* matrix, f32 x, f32 y, f32 z);
+void PSVECAdd(const Vec* vec, const Vec* other, Vec* result);
+void PSVECScale(const Vec* vec, Vec* result, f32 scale);
 s32 DVDSetAutoFatalMessaging(s32 enable);
 s32 DVDChangeDir(const char* path);
 u32 ARInit(u32* block_table, u32 block_count);
 void ARQInit(void);
 void HSD_LObjSetInterest(HSD_LObj* lobj, Vec* interest);
+void HSD_LObjSetPosition(HSD_LObj* lobj, Vec* position);
+void HSD_CObjSetFov(HSD_CObj* cobj, f32 fov);
+void HSD_CObjSetScissorx4(HSD_CObj* cobj, u16 left, u16 right, u16 top, u16 bottom);
+void HSD_CObjSetViewportfx4(HSD_CObj* cobj, f32 left, f32 right, f32 top, f32 bottom);
+void HSD_CObjSetProjectionType(HSD_CObj* cobj, u8 projection_type);
+void HSD_ShadowSetActive(HSD_Shadow* shadow, s32 active);
 void HSD_JObjSetMtxDirtySub(HSD_JObj* jobj);
 void HSD_VIDrawDoneXFB(s32 idx);
 s32 EulerToQuat(Vec* angles, Quaternion* result);
@@ -78,6 +111,225 @@ extern u32 aram_block_table[8];
 #define JOBJ_USER_DEF_MTX 0x00800000u // its matrix is set by the game, never computed
 #define JOBJ_ROTATE_IS_QUATERNION 0x00020000u // its rotation is a quaternion, otherwise three angles
 #define JOBJ_MTX_NOT_FROM_SRT 0x02000000u     // a new scale, rotation or translation does not change its matrix
+
+// Flags of the state of an object [hypothesis on the names, from the lists they decide].
+#define OBJECT_STATUS_ACTIVE 1
+#define OBJECT_STATUS_LISTED_FIRST 0x4000
+
+// The kind of projection of an HSD camera, by its number in sysdolphin/baselib/cobj.h.
+#define PROJ_ORTHO 3
+
+// Declares the local CVec `name`, a copy of `*vec` made by the copy constructor the original compiler adds: the three
+// components as words, then the vtable pointer. Its address may be given to other code.
+#if GC_ORIGINAL_COMPILER
+#define LOCAL_VEC_COPY(name, vec) CVec name(*(vec))
+#else
+#define LOCAL_VEC_COPY(name, vec)                                                                                      \
+    GC_GUEST_LOCAL(CVec, name);                                                                                        \
+    static_cast<Vec&>(name) = *(vec);                                                                                  \
+    GC_CONSTRUCT(CVec, name)
+#endif
+
+// --- the game's state -----------------------------------------------------------------------------------------------
+
+// __dt__4CVecFv comes before these functions: the original compiler makes it (game_exports.cpp has clang's).
+
+static inline bool IsInRange(s32 value, s32 first, s32 end)
+{
+    return GC_FALLS_THROUGH(value >= first) && GC_FALLS_THROUGH(value < end);
+}
+
+static inline bool IsEitherWordInRange(PTR(CGame) game)
+{
+    bool in_range = false;
+    if (GC_TAKEN(IsInRange(game->word_472c, 1, 15)) || GC_FALLS_THROUGH(IsInRange(game->word_4930, 1, 23)))
+        in_range = true;
+    return in_range;
+}
+
+// 1 when one of two numbers is in its range, otherwise 2 [hypothesis on the name: what the numbers are is not known].
+s32 CGame_GetMode8(PTR(CGame) game)
+{
+    return IsEitherWordInRange(game) ? 1 : 2;
+}
+
+PTR(CCamera) GetMotionCamera(PTR(CGame) game)
+{
+    return GC_ADDRESS_OF(game->motion_camera);
+}
+
+s32 CGame_GetWordBeforeFlags(PTR(CGame) game)
+{
+    return game->word_before_flags;
+}
+
+PTR(CCamera) CGame_GetCamera(PTR(CGame) game)
+{
+    return GC_ADDRESS_OF(game->camera);
+}
+
+PTR(BE(u32)) CGame_GetMember14(PTR(CGame) game)
+{
+    return GC_ADDRESS_OF(game->member_14);
+}
+
+// A virtual function with nothing to do in the base class.
+void XObj_NoOp46(PTR(XObj) object)
+{
+}
+
+// --- light, camera and vectors --------------------------------------------------------------------------------------
+
+// Moves the light. The object starts with its HSD light object.
+void CLight_SetPosition(PTR(CLight) light, f32 x, f32 y, f32 z)
+{
+    light->vec_a.Set(x, y, z);
+    HSD_LObjSetPosition(GC_PTR_CAST(HSD_LObj, light), GC_ADDRESS_OF(light->vec_a));
+}
+
+void CCamera_SetVecA4(PTR(CCamera) camera, f32 x, f32 y, f32 z)
+{
+    camera->vec_b.Set(x, y, z);
+}
+
+// The sum of two vectors, computed in a copy of the first one.
+CVec CVec_Add(PTR(const CVec) vec, PTR(const Vec) other)
+{
+    LOCAL_VEC_COPY(result, vec);
+    PSVECAdd(GC_ADDRESS_OF(result), other, GC_ADDRESS_OF(result));
+    return result;
+}
+
+CVec CVec_Scale(PTR(const CVec) vec, f32 scale)
+{
+    LOCAL_VEC_COPY(result, vec);
+    PSVECScale(GC_ADDRESS_OF(result), GC_ADDRESS_OF(result), scale);
+    return result;
+}
+
+// --- objects and lights of the scene --------------------------------------------------------------------------------
+
+// Lists the active objects of the scene in the first group, each one with its number: first the ones with the flag
+// OBJECT_STATUS_LISTED_FIRST, then the others. Two special objects come last, without a number.
+void CGame_ListActiveObjects(PTR(CGame) game)
+{
+    s32 count = 0;
+    s32 i;
+    for (i = 0; GC_TAKEN(i < game->object_count); i++) {
+        PTR(XObj) object = game->objects[i];
+        if (GC_FALLS_THROUGH(object != game->object_bc) && GC_FALLS_THROUGH(object != game->object_94) &&
+            GC_FALLS_THROUGH((object->status.flags & OBJECT_STATUS_ACTIVE) != 0) &&
+            GC_FALLS_THROUGH((object->status.flags & OBJECT_STATUS_LISTED_FIRST) != 0)) {
+            game->object_groups[0].objects[count] = object;
+            game->object_groups[0].shorts[count] = i;
+            count++;
+        }
+    }
+    for (i = 0; GC_TAKEN(i < game->object_count); i++) {
+        PTR(XObj) object = game->objects[i];
+        if (GC_FALLS_THROUGH(object != game->object_bc) && GC_FALLS_THROUGH(object != game->object_94) &&
+            GC_FALLS_THROUGH((object->status.flags & OBJECT_STATUS_ACTIVE) != 0) &&
+            GC_FALLS_THROUGH((object->status.flags & OBJECT_STATUS_LISTED_FIRST) == 0)) {
+            game->object_groups[0].objects[count] = object;
+            game->object_groups[0].shorts[count] = i;
+            count++;
+        }
+    }
+    if (GC_FALLS_THROUGH((game->object_bc->status.flags & OBJECT_STATUS_ACTIVE) != 0))
+        game->object_groups[0].objects[count++] = game->object_bc;
+    if (GC_FALLS_THROUGH((game->object_94->status.flags & OBJECT_STATUS_ACTIVE) != 0))
+        game->object_groups[0].objects[count++] = game->object_94;
+    game->object_groups[0].count = count;
+}
+
+// The first light of an object that holds lights, or null when it has none.
+static inline PTR(CLight) FirstMapLight(PTR(XObjMap) map)
+{
+    return GC_FALLS_THROUGH(map->light_count > 0) ? GC_ADDRESS_OF(map->lights[0]) : NULL;
+}
+
+static inline PTR(CLight) FirstObjectLight(PTR(XObjLight) object)
+{
+    return GC_FALLS_THROUGH(object->light_count > 0) ? GC_ADDRESS_OF(object->lights[0]) : NULL;
+}
+
+static inline bool HasActiveShadow(PTR(CLight) light)
+{
+    return GC_FALLS_THROUGH(light->shadow.hsd_shadow != NULL) && GC_FALLS_THROUGH(light->shadow.in_use != 0);
+}
+
+// Chooses the lights of the scene: those of the map, otherwise those of the light object, otherwise the game's own
+// ones. With lights of the scene, the cameras of their shadows become orthographic and the shadows of the game's own
+// lights stop.
+void CGame_SelectLights(PTR(CGame) game)
+{
+    PTR(CLight) light;
+    game->lights_in_use = NULL;
+    PTR(XObjMap) map = GC_PTR_CAST(XObjMap, game->object_d0);
+    if (GC_FALLS_THROUGH((map->status.flags & OBJECT_STATUS_ACTIVE) != 0) &&
+        GC_FALLS_THROUGH(FirstMapLight(map) != NULL)) {
+        game->lights_in_use = FirstMapLight(GC_PTR_CAST(XObjMap, game->object_d0));
+    } else {
+        PTR(XObjLight) object = GC_PTR_CAST(XObjLight, game->object_a8);
+        if (GC_FALLS_THROUGH((object->status.flags & OBJECT_STATUS_ACTIVE) != 0))
+            game->lights_in_use = FirstObjectLight(object);
+    }
+    if (GC_FALLS_THROUGH(game->lights_in_use != NULL)) {
+        for (light = game->lights_in_use; GC_TAKEN(light != NULL); light = light->next) {
+            if (GC_FALLS_THROUGH(HasActiveShadow(light)))
+                HSD_CObjSetProjectionType(light->shadow.hsd_shadow->camera, PROJ_ORTHO);
+        }
+        for (light = GC_ADDRESS_OF(game->lights[0]); GC_TAKEN(light != NULL); light = light->next) {
+            if (GC_FALLS_THROUGH(HasActiveShadow(light)))
+                HSD_ShadowSetActive(light->shadow.hsd_shadow, light->shadow.in_use = 0);
+        }
+    } else {
+        game->lights_in_use = GC_ADDRESS_OF(game->lights[0]);
+    }
+}
+
+// --- camera, effects on the screen ----------------------------------------------------------------------------------
+
+// The part of the screen the camera draws in. A CCamera starts with its HSD camera object.
+void CCamera_SetScissor(PTR(CCamera) camera, u16 left, u16 right, u16 top, u16 bottom)
+{
+    HSD_CObjSetScissorx4(GC_PTR_CAST(HSD_CObj, camera), left, right, top, bottom);
+}
+
+void CCamera_SetViewport(PTR(CCamera) camera, f32 left, f32 right, f32 top, f32 bottom)
+{
+    HSD_CObjSetViewportfx4(GC_PTR_CAST(HSD_CObj, camera), left, right, top, bottom);
+}
+
+void CScrnFade_NoOp1(PTR(CScrnFade) fade)
+{
+}
+
+void CCamera_SetFov(PTR(CCamera) camera, f32 fov)
+{
+    camera->fov = fov;
+    HSD_CObjSetFov(GC_PTR_CAST(HSD_CObj, camera), fov);
+}
+
+void CCamera_SetFloatE4(PTR(CCamera) camera, f32 value)
+{
+    camera->float_e4 = value;
+}
+
+void FbSubwin_Clear(PTR(FbSubwin) window)
+{
+    window->word_124 = 0;
+    window->float_130 = 0.0f;
+}
+
+void CCamera_SetVec94(PTR(CCamera) camera, f32 x, f32 y, f32 z)
+{
+    camera->vec_a.Set(x, y, z);
+}
+
+void FbMirror_NoOp1(PTR(FbMirror) mirror)
+{
+}
 
 // --- camera actions -------------------------------------------------------------------------------------------------
 
@@ -345,8 +597,8 @@ inline GC_CONSTRUCTOR_OF(CShadow)
 {
     GC_SET_VTABLE(CShadow_vtable);
     GC_CONSTRUCT(CCamera, camera);
-    cleared_first = 0;
-    cleared_last = 0;
+    in_use = 0;
+    hsd_shadow = 0;
 }
 
 inline GC_CONSTRUCTOR_OF(PrimitiveImage)
