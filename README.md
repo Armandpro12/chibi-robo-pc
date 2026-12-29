@@ -24,7 +24,7 @@
   repository or in the installer; the decompiled source may contain the program's own strings and constant tables.
 - **Next**: finish the C++ version and port it to PS Vita and Android. That faithful version is then kept as it is;
   multiplayer, a technical remaster (unlimited frame rate, widescreen), mods, and remastered models and textures are
-  built separately on top of it.
+  built separately on top of it, then ported too.
 
 > **Early beta (0.1.x).** The beginning of the game runs and was compared with Dolphin, but nobody has played the whole
 > game on it yet. [What works, known problems and how to help](guide/status-and-testing.md)
