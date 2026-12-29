@@ -322,3 +322,15 @@ hsd_texp_simplify2	dol	801DCFB4	801DF8B0	0x1FC	unverified	-
 hsd_save_context	dol	801DD1B0	801DFAAC	0x98	disabled	-
 hsd_debug_assert	dol	801DD248	801DFB44	0x5C	disabled	-
 hsd_debug_panic	dol	801DD2A4	801DFBA0	0x98	disabled	-
+hsd_obj_set_heap	dol	801D0684	801D2F80	0x1C	disabled	-
+hsd_obj_get_heap_remain	dol	801D0704	801D3000	0x38	disabled	-
+hsd_obj_alloc_add_free	dol	801D0794	801D3090	0x250	disabled	-
+hsd_obj_alloc	dol	801D09E4	801D32E0	0x150	disabled	-
+hsd_obj_alloc_init	dol	801D0B5C	801D3458	0x124	disabled	-
+hsd_slist_prepend_list	dol	801D3D20	801D661C	0x50	disabled	-
+hsd_slist_remove	dol	801D3D70	801D666C	0x50	disabled	-
+hsd_mem_set_callbacks	dol	801D41F8	801D6AF4	0x74	disabled	-
+hsd_mem_alloc	dol	801D426C	801D6B68	0x2C	disabled	-
+hsd_mem_get_remain	dol	801D4298	801D6B94	0x30	disabled	-
+hsd_free	dol	801D42F8	801D6BF4	0x30	disabled	-
+hsd_alloc	dol	801D4328	801D6C24	0x38	disabled	-

@@ -48,6 +48,9 @@ runtime = ["-use_lmw_stmw on", "-str reuse,pool,readonly", "-gccinc", "-common o
 # pilot P2, decisions.md 2026-12-13 ("P2: second set of options frozen"); no other option may be tried.
 system = ["-Cpp_exceptions on", "-str reuse,readonly"]
 
+# A unit whose source does not hold every function of the original yet lists the starts of the missing ones, one
+# address per version, in `undecompiled`: split needs them to bound the functions around them; they are not compared.
+#
 # A unit of a REL module adds `module = "<name>"` (the file <rel_dir>/<name>.rel). Its values are offsets in the
 # module's sections, as the functions table counts a REL row: `text` and `functions` in its code section, `sections`
 # and `section_ends` in the named section (dtk's names: .text, .ctors, .dtors, .rodata, .data, .bss); an `externals`
@@ -303,3 +306,51 @@ sections = { ".data" = [0x8025A840, 0x80261360], ".sdata" = [0x8065AFA8, 0x80661
 # Function the original linker removed, rebuilt for its string (decisions.md, 2026-12-16; checked by
 # tools/mwcc_match.py stripped).
 stripped = ["HSD_WObjSetDefaultClass"]
+
+[[unit]]
+name = "sysdolphin/baselib/objalloc.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/objalloc.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801D0684, 0x801D0C80], GGTP01 = [0x801D2F80, 0x801D357C] }
+functions = { HSD_ObjSetHeap = [0x801D0684, 0x801D2F80], HSD_ObjGetHeapRemain = [0x801D0704, 0x801D3000], HSD_ObjAllocAddFree = [0x801D0794, 0x801D3090], HSD_ObjAlloc = [0x801D09E4, 0x801D32E0], HSD_ObjFree = [0x801D0B34, 0x801D3430], HSD_ObjAllocInit = [0x801D0B5C, 0x801D3458] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { HSD_GetNbBits = [0x801D0524, 0x801D2E20], _HSD_MemAlloc = [0x801D426C, 0x801D6B68], _HSD_MemGetRemain = [0x801D4298, 0x801D6B94], alloc_data_list = [0x8065BA50, 0x806628F0], obj_heap = [0x8025A690, 0x802611B0] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801D06A0, 0x801D2F9C], [0x801D06D0, 0x801D2FCC], [0x801D073C, 0x801D3038], [0x801D0768, 0x801D3064]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".data" = [0x8025A690, 0x802611B0], ".sdata" = [0x8065AF60, 0x80661DF8] }
+
+[[unit]]
+name = "sysdolphin/baselib/list.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/list.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801D3B10, 0x801D3DC0], GGTP01 = [0x801D640C, 0x801D66BC] }
+functions = { HSD_SListPrependList = [0x801D3D20, 0x801D661C], HSD_SListRemove = [0x801D3D70, 0x801D666C] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { HSD_ObjFree = [0x801D0B34, 0x801D3430], slist_alloc_data = [0x8064CA18, 0x80653898] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801D3B10, 0x801D640C], [0x801D3B54, 0x801D6450], [0x801D3BB0, 0x801D64AC], [0x801D3C30, 0x801D652C], [0x801D3CB0, 0x801D65AC]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".sdata" = [0x8065AFE8, 0x80661E80] }
+
+[[unit]]
+name = "sysdolphin/baselib/memory.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/memory.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801D41F8, 0x801D4360], GGTP01 = [0x801D6AF4, 0x801D6C5C] }
+functions = { _HSD_MemSetCallbacks = [0x801D41F8, 0x801D6AF4], _HSD_MemAlloc = [0x801D426C, 0x801D6B68], _HSD_MemGetRemain = [0x801D4298, 0x801D6B94], HSD_Free = [0x801D42F8, 0x801D6BF4], HSD_Alloc = [0x801D4328, 0x801D6C24] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { memory_callbacks = [0x8064CA70, 0x806538F0] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801D42C8, 0x801D6BC4]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".data" = [0x8025A9F0, 0x80261510] }
