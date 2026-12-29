@@ -24,7 +24,7 @@ one has been validated.
 
 The stages are numbered in the order they are done (project owner's decision, 2026-12-29: the ports come first). Some GitHub issues and milestones still carry older numbers; the rows above are the reference.
 
-**The fully decompiled game is kept intact.** Once stage 2 is finished, that version is preserved for good: afterwards it only receives fidelity fixes and what the faithful ports need. Multiplayer, the remaster and mods (stages 5 to 8) are built in a separate place that uses it without changing it, and are then ported to PS Vita and Android as far as each platform allows.
+**The fully decompiled game is kept intact.** Once stage 2 is finished, that version is preserved for good: afterwards it only receives fidelity fixes and what the faithful ports need. Multiplayer, the remaster and mods (stages 5 to 8) are planned in a second repository, started from a full copy of this one after the ports, where the game code can be changed. Bugs of the original game are fixed here and merged there. The result is then ported to PS Vita and Android as far as each platform allows.
 
 From stage 5 onwards, every stage must keep multiplayer working (automated two-instance test).
 
@@ -622,7 +622,7 @@ picks their own disc image on the device. Anything published (package, store, do
 
 ## Stage 5 — Multiplayer ⬜
 
-Built in a separate place, without changing the decompiled game. Four ways to play: over a virtual private network (Tailscale first, other clients as widely as possible), over the Internet without
+Built in the second repository, so that this one stays faithful. Four ways to play: over a virtual private network (Tailscale first, other clients as widely as possible), over the Internet without
 one, on a local network, and on the same screen. The milestones go from the broadest to the most specific:
 
 1. Study what must be synchronized (player, objects, NPCs, scene state, area loading) and settle the open design questions.
@@ -641,7 +641,7 @@ one, on a local network, and on the same screen. The milestones go from the broa
 
 ## Stage 6 — Technical remaster ⬜
 
-Right after multiplayer, in the same separate place. Every improvement can be switched off to get the faithful
+Right after multiplayer, in the same repository. Every improvement can be switched off to get the faithful
 behaviour back.
 
 - **Display**: free resolution and window, widescreen (16:9 and beyond) without stretching the image, and an unlimited frame
