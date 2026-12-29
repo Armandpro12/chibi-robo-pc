@@ -721,7 +721,7 @@ Recompiled and decompiled game code (not licensed by this project)
 Version: the version of the disc image the player chose
 Shipped in: the game executable
 Licence: None granted by this project. The game executable also contains the original game's program code, translated into C by DolRecomp or rewritten in C and C++, and compiled for the PC. That code is derived from the original game, belongs to the game's rights holders, and is NOT covered by the GNU GPL v3.0 or by any other licence of this project. This package contains no game data (no disc image, and none of the game's files, textures, sounds or models): the player provides their own disc image.
-Origin: the original game, translated when the executable is built or rewritten by hand
+Origin: the original game, translated when the executable is built or rewritten by this project
 
 ====================================================================================================
 DolRecomp (CPU runtime)

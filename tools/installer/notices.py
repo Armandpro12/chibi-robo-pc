@@ -77,7 +77,7 @@ COMPONENTS = [
      "rights holders, and is NOT covered by the GNU GPL v3.0 or by any other licence of this project. This package "
      "contains no game data (no disc image, and none of the game's files, textures, sounds or models): the player "
      "provides their own disc image.",
-     "the original game, translated when the executable is built or rewritten by hand", None),
+     "the original game, translated when the executable is built or rewritten by this project", None),
     ("DolRecomp (CPU runtime)", f"commit {DOLRECOMP_COMMIT[:12]} of github.com/ExpansionPak/DolRecomp: src/cpu/cpu.c, "
      "src/cpu/cpu.h and src/common/types.h, unmodified", "the game executable",
      "GNU General Public License v3.0 or later (SPDX header of src/cpu/cpu.c: GPL-3.0-or-later, "
