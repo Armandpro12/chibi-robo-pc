@@ -89,7 +89,7 @@
 // cases, differences, one summary per function, end); without it, only the summary lines on stdout at exit
 // ("ORACLE ..."). Every case and difference line is flushed when written, so that a run cut short keeps them (its
 // missing summaries and end line tell tools/decomp_oracle.py it did not finish). GCRT_DECOMP_ORACLE_CASES=<n>: cases
-// stored per function (default 64).
+// stored per function (default 64). GCRT_DECOMP_ORACLE_CHECK_WRITES=1: check of the oracle itself (s_check_writes).
 // Every setting that changes what is compared or stored (dead stack, stored cases, cross-check, test mode of the
 // journal, content of the synthetic cases) is written in the header, with a run identifier; tools/decomp_oracle.py
 // refuses to promote results whose settings are not the defaults, and counts one run only once.
@@ -183,7 +183,9 @@ struct call_record {
     oracle::reg_state before{}, after{}; // registers at the call and after the callee
     bool reserve_valid_after = false;
     u32 reserve_addr_after = 0;
-    std::vector<byte_write> written_before; // bytes the function wrote before the call (current values), not the dead stack
+    // Bytes the function wrote before the call (current values), not the dead stack: those that are new or changed
+    // since the call before (oracle::live_writes). all_written: all of them, GCRT_DECOMP_ORACLE_CHECK_WRITES only.
+    std::vector<byte_write> written, all_written;
     std::vector<byte_write> callee_writes;  // bytes the callee wrote (value before, value after)
     // Argument registers that point into the original's own frame, and the bytes from the lowest one up to the entry
     // r1 ("Arguments in a guest frame", gc_oracle_compare.h).
@@ -369,6 +371,21 @@ std::unordered_set<u32> s_file_starts;
 oracle::write_set* s_callee_writes = nullptr;     // journal segment of the running callee
 std::vector<std::size_t> s_call_ends;             // writes of the original journaled when each recorded call ended
 bool s_frame_given = false;                       // a recorded call was given an address in the original's frame
+oracle::live_writes s_original_live;              // bytes the original wrote before its last recorded call
+// The same for each version while the calls are replayed (oracle_replay_call).
+oracle::live_writes s_theirs_live, s_mine_live;
+// GCRT_DECOMP_ORACLE_CHECK_WRITES=1 (check of the oracle itself, slow): at every call the bytes written so far are also
+// taken from the whole journal, as before oracle::live_writes, and the run stops if the two differ.
+bool s_check_writes = false;
+// Stores of the original into its own frame [low, high) so far (record_pointees): 1 + the calls completed before the
+// last store to each byte, 0 if never written; `journaled`: entries of the journal taken in.
+struct frame_stores {
+    u32 low = 0, high = 0;
+    std::size_t journaled = 0;
+    u32 calls = 0;
+    std::vector<u32> since;
+};
+frame_stores s_frame_stores;
 std::vector<difference> s_call_diffs;             // differences found at the calls of the decompiled version
 u32 s_entry_r1 = 0, s_compare_dead_stack = 0;     // r1 at the entry of the compared run and its dead stack
 // LR the original of the compared run was entered with (the nested run's return address, oracle_bypassed_entry; 0
@@ -610,16 +627,39 @@ u32 frame_helper_end(u32 target) {
     return end;
 }
 
-// Bytes of `writes` (sorted, current values read now) outside the dead stack of the compared run (the LR save word
-// included: replay_call applies its rule).
-std::vector<byte_write> live_writes(oracle::write_set writes) {
+// Not followed: the dead stack of the compared run (the LR save word is: replay_call applies its rule).
+bool skipped_write(u32 address) {
+    return oracle::detail::in_dead_stack(address, s_entry_r1, s_compare_dead_stack);
+}
+// Brings `live` up to date with `writes` (bytes sorted, current values read now). Returns what is new or changed.
+std::vector<byte_write> update_live(oracle::live_writes& live, const oracle::write_set& writes) {
+    return live.update(writes.bytes(), &skipped_write, &read_byte);
+}
+
+// The same bytes from the whole journal (s_check_writes), and the stop if `live` holds anything else.
+std::vector<byte_write> all_live_writes(oracle::write_set writes) {
     writes.finish(&read_byte);
     std::vector<byte_write> out;
-    for (const byte_write& b : writes.bytes()) {
-        if (!oracle::detail::in_dead_stack(b.address, s_entry_r1, s_compare_dead_stack))
+    for (const byte_write& b : writes.bytes())
+        if (!skipped_write(b.address))
             out.push_back(b);
-    }
     return out;
+}
+void check_live(const std::vector<byte_write>& live, const std::vector<byte_write>& all, const char* side) {
+    const auto same = [](const byte_write& a, const byte_write& b) {
+        return a.address == b.address && a.before == b.before && a.after == b.after;
+    };
+    if (std::equal(live.begin(), live.end(), all.begin(), all.end(), same))
+        return;
+    std::size_t i = 0;
+    while (i < live.size() && i < all.size() && same(live[i], all[i]))
+        i++;
+    std::fprintf(stderr, "gc_oracle: CHECK_WRITES FAILED %s, %s, call %zu: %zu bytes followed, %zu in the whole "
+                         "journal, first difference at %08X\n", s_running ? s_running->name : "?", side,
+                 s_replaying ? s_replay_index - 1 : s_calls.size(), live.size(), all.size(),
+                 static_cast<unsigned>(i < all.size() ? all[i].address : live[i].address));
+    std::fflush(nullptr);
+    std::_Exit(3);
 }
 
 // --- calls of the original -----------------------------------------------------------------------------------------
@@ -714,19 +754,22 @@ void record_pointees(call_record& rec, u32 r1) {
     s.start = low;
     for (u32 a = low; a < high; a++)
         s.bytes.push_back(read_byte(a));
-    s.defined.resize(high - low);
-    s.since.resize(high - low);
     s.first.resize(high - low);
     const std::vector<byte_write>& writes = s_original_writes.bytes(); // unsorted here: every store of the run so far
-    u32 calls = 0; // completed before the store at hand
-    for (std::size_t i = 0; i < writes.size(); i++) {
-        while (calls < s_call_ends.size() && s_call_ends[calls] <= i)
-            calls++;
-        if (const u32 at = writes[i].address - low; at < high - low) {
-            s.defined[at] = 1;
-            s.since[at] = calls + 1u;
-        }
+    frame_stores& known = s_frame_stores;
+    if (known.low != low || known.high != high) { // the first time, or r1 moved
+        known = frame_stores{low, high, 0, 0, {}};
+        known.since.resize(high - low);
     }
+    for (; known.journaled < writes.size(); known.journaled++) {
+        while (known.calls < s_call_ends.size() && s_call_ends[known.calls] <= known.journaled)
+            known.calls++;
+        if (const u32 at = writes[known.journaled].address - low; at < high - low)
+            known.since[at] = known.calls + 1u;
+    }
+    s.since = known.since;
+    for (const u32 since : s.since)
+        s.defined.push_back(since != 0);
 }
 
 // The dispatcher of the native replacements while a callee is watched ("First access"): the hooks of the oracle and
@@ -792,7 +835,11 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
     const u32 return_to = lk ? address + 4u : c->lr;
     if (lk)
         c->lr = address + 4u;
-    rec.written_before = live_writes(s_original_writes);
+    rec.written = update_live(s_original_live, s_original_writes);
+    if (s_check_writes) {
+        rec.all_written = all_live_writes(s_original_writes);
+        check_live(s_original_live.bytes(), rec.all_written, "original");
+    }
     rec.before = take(c).regs;
     record_pointees(rec, c->gpr[1]);
     {
@@ -1393,6 +1440,8 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     s_original_writes.clear();
     s_calls.clear();
     s_call_ends.clear();
+    s_original_live.clear();
+    s_frame_stores = frame_stores{};
     s_frame_given = false;
     s_synthetic_call_missing = false;
     s_original_no_return = false;
@@ -1513,6 +1562,8 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     s_call_diffs.clear();
     s_replay_index = 0;
     s_frame_pairs.clear();
+    s_theirs_live.clear();
+    s_mine_live.clear();
     s_observer = &observer;
     s_depth++;
     s_running = &f;
@@ -1804,6 +1855,8 @@ void initialize() {
         s_test_free_original = static_cast<unsigned>(std::strtoul(n, nullptr, 0));
     if (s_test_free_original)
         std::fprintf(stderr, "gc_oracle: TEST: the cycles of the oracle's runs of the originals are not charged\n");
+    if (const char* n = std::getenv("GCRT_DECOMP_ORACLE_CHECK_WRITES"); n && n[0])
+        s_check_writes = std::strtoul(n, nullptr, 0) != 0;
     if (const char* n = std::getenv("GCRT_DECOMP_ORACLE_TEST_PATH_SKEW"); n && n[0])
         s_test_path_skew = std::strtoull(n, nullptr, 0);
     if (s_test_path_skew)
@@ -2110,14 +2163,19 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
     // comparison (written by one side only = a difference; the LR save word rule, gc_oracle_compare.h: a function
     // with a call site). The callee may read any of them.
     if (s_observer) {
-        const std::vector<byte_write> mine = live_writes(s_observer->writes);
-        const std::vector<byte_write>& theirs = k.written_before;
+        s_theirs_live.apply(k.written);
+        update_live(s_mine_live, s_observer->writes);
+        const std::vector<byte_write>& mine = s_mine_live.bytes();
+        const std::vector<byte_write>& theirs = s_theirs_live.bytes();
+        if (s_check_writes) {
+            check_live(theirs, k.all_written, "original, replayed");
+            check_live(mine, all_live_writes(s_observer->writes), "decompiled");
+        }
         const bool mask_lr =
             oracle::lr_word_masked(oracle::lr_save_rule{s_entry_lr != 0, s_entry_lr}, theirs, s_entry_r1);
         std::size_t i = 0, j = 0;
         while (i < theirs.size() || j < mine.size()) {
             difference d{};
-            std::snprintf(d.what, sizeof(d.what), "callmem%zu", index);
             if (j == mine.size() || (i < theirs.size() && theirs[i].address < mine[j].address)) {
                 d.address = theirs[i].address, d.original = theirs[i].after, d.decompiled = oracle::not_written;
                 i++;
@@ -2133,6 +2191,7 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
                 if (same)
                     continue;
             }
+            std::snprintf(d.what, sizeof(d.what), "callmem%zu", index);
             s_call_diffs.push_back(d);
             break; // the first one tells
         }

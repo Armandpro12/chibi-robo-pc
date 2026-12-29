@@ -22,6 +22,7 @@
 #define GC_ORACLE_COMPARE_H
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -110,6 +111,65 @@ public:
 
 private:
     std::vector<byte_write> bytes_;
+};
+
+// The bytes a run wrote so far, each once, sorted, with their current values: what finish() gives on a copy of the
+// whole journal, without sorting it again at every call of the compared function (a function that makes 10,000 calls
+// spent a minute there). Only the stores journaled since the last update are sorted in. Every byte already known is
+// still read again: it may have changed without the journal (a native replacement that stores through the host).
+// shortcut: one read per known byte and per call; many calls AND megabytes written would need more.
+class live_writes {
+public:
+    // Takes in what `journal` (write_set::bytes() before its finish(), only added to between two updates) gained, but
+    // the addresses `skip` tells. Returns the bytes that are new or whose value changed, sorted.
+    template <class Skip, class ReadByte>
+    std::vector<byte_write> update(const std::vector<byte_write>& journal, Skip skip, ReadByte read_byte) {
+        write_set added;
+        for (; journaled_ < journal.size(); journaled_++)
+            if (const byte_write& b = journal[journaled_]; !skip(b.address) && !find(b.address))
+                added.add(b.address, 1, b.before);
+        std::vector<byte_write> changed;
+        for (byte_write& b : bytes_)
+            if (const u8 now = read_byte(b.address); now != b.after) {
+                b.after = now;
+                changed.push_back(b);
+            }
+        added.finish(read_byte);
+        insert(bytes_, added.bytes());
+        insert(changed, added.bytes());
+        return changed;
+    }
+    // Follows another object: `changed` is what its update() returned.
+    void apply(const std::vector<byte_write>& changed) {
+        std::vector<byte_write> added;
+        for (const byte_write& b : changed)
+            if (byte_write* known = find(b.address))
+                known->after = b.after;
+            else
+                added.push_back(b);
+        insert(bytes_, added);
+    }
+    const std::vector<byte_write>& bytes() const noexcept { return bytes_; }
+    void clear() noexcept {
+        bytes_.clear();
+        journaled_ = 0;
+    }
+
+private:
+    static bool before(const byte_write& a, const byte_write& b) noexcept { return a.address < b.address; }
+    byte_write* find(u32 address) noexcept {
+        const auto it = std::lower_bound(bytes_.begin(), bytes_.end(), byte_write{address, 0, 0}, before);
+        return it != bytes_.end() && it->address == address ? &*it : nullptr;
+    }
+    static void insert(std::vector<byte_write>& into, const std::vector<byte_write>& sorted) {
+        if (sorted.empty())
+            return;
+        const auto old_size = static_cast<std::ptrdiff_t>(into.size());
+        into.insert(into.end(), sorted.begin(), sorted.end());
+        std::inplace_merge(into.begin(), into.begin() + old_size, into.end(), before);
+    }
+    std::vector<byte_write> bytes_;
+    std::size_t journaled_ = 0; // entries of the journal taken in
 };
 
 namespace detail {
