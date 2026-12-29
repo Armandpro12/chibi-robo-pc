@@ -2,13 +2,13 @@
 
 Where the project stands, what has been done and what remains. Updated at every milestone.
 
-**Last update: 2026-10-28.**
+**Last update: 2026-12-29.**
 
 Legend: ✅ done · 🟡 in progress or partly done · ⬜ not started
 
 ## The plan at a glance
 
-The project moves through seven stages, **strictly one after the other**. A stage starts only once the previous
+The project moves through eight stages, **strictly one after the other**. A stage starts only once the previous
 one has been validated.
 
 | # | Stage | Goal | State |
