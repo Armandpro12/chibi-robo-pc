@@ -1905,10 +1905,28 @@ def find_clang() -> str:
     return str(clang)
 
 
+def object_names(sources: list[Path]) -> dict[Path, str]:
+    """{source: name of its object}: the file name, with its folder in front when two sources share it (a library and
+    the game's own code can both have a cobj_exports.cpp; their objects go to one folder)."""
+    from collections import Counter
+    count = Counter(s.stem.lower() for s in sources)
+    names = {s: s.stem if count[s.stem.lower()] == 1 else f"{s.parent.name}-{s.stem}" for s in sources}
+    if len({n.lower() for n in names.values()}) != len(sources):
+        raise SystemExit("replay: two sources share the name of their file and of their folder")
+    return names
+
+
 def build_replay(game: str, game_cfg: dict, out: Path, negative: Path | None, extra: list[Path]) -> Path:
     clang = find_clang()
     src, table = replay_sources(game, game_cfg, out, negative, extra)
     exe = out / f"oracle_replay{tc.EXE}"
+    # One command compiles every source, so an object cannot be named there: a source whose object needs another name
+    # than its own is compiled through a file of that name which includes it.
+    for i, (source, name) in enumerate(object_names(src).items()):
+        if name != source.stem:
+            wrapper = out / f"{name}.cpp"
+            wrapper.write_text(f'#include "{source.resolve().as_posix()}"\n', encoding="utf-8", newline="\n")
+            src[i] = wrapper
     cmd = [clang, "/nologo", *replay_flags(game, game_cfg, out, negative),
            str(tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp"), str(REPLAY_GATEWAY), str(table),
            *[str(s) for s in src], f"/Fo{out}\\", f"/Fe{exe}"]
@@ -1927,8 +1945,10 @@ def build_replay_objects(game: str, game_cfg: dict, out: Path, extra: list[Path]
     flags, env = replay_flags(game, game_cfg, out, None), tc.msvc_env()
     others = [tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp", REPLAY_GATEWAY, table]
 
+    names = object_names([*src, *others])
+
     def compile_one(source: Path) -> Path:
-        obj = out / f"{source.stem}.obj"
+        obj = out / f"{names[source]}.obj"
         r = subprocess.run([clang, "/nologo", "/c", *flags, str(source), f"/Fo{obj}"], capture_output=True, text=True,
                            env=env)
         if r.returncode != 0:

@@ -352,6 +352,9 @@ static inline void HSD_JObjRef(PTR(HSD_JObj) jobj)
         HSD_ObjRef(GC_ADDRESS_OF(jobj->object));
 }
 
+/* Defined below; not in jobj.h, which units that call it as guest code include. */
+void HSD_JObjUnref(PTR(HSD_JObj) jobj);
+
 /* Makes a loaded joint refer to what its description names by an identifier: the joint an instance repeats, and what
  * its reference objects and its display objects refer to. */
 void HSD_JObjResolveRefs(PTR(HSD_JObj) jobj, PTR(HSD_Joint) joint)

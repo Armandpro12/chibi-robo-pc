@@ -139,8 +139,7 @@ typedef struct HSD_JObjInfo {
     GC_FUNCTION_POINTER(void, update, (PTR(void) object, s32 type, PTR(HSD_ObjData) value));
 } HSD_JObjInfo;
 
-/* Functions of the unit called before their definition. */
-void HSD_JObjUnref(PTR(HSD_JObj) jobj);
+/* Function of the unit called before its definition. */
 void HSD_JObjSetMtxDirtySub(PTR(HSD_JObj) jobj);
 
 #endif /* HSD_JOBJ_H */
