@@ -51,8 +51,10 @@ release, not a merge: notes/decisions.md, 2026-11-02).
 
 Coverage digests. The functions fully compared but not verified (rule: tools/decomp_oracle.py) are listed the same way
 in a file beside the first one, COVERED_NAME, by report --record-covered. The file holds the last report only: it is
-replaced whole, so a function a later report finds different is gone. A labels cell with `grid:` says that some blocks
-only ran on generated cases. A row counts while it is not `verified` and is `fresh` in EVERY version.
+replaced whole, so a function a later report finds different is gone, and renamed (withdraw_covered) when a later
+report refuses to write a list. A labels cell with `grid:` says that some blocks only ran on generated cases; one with
+`aside:`, here or in the proof digests, names a label left out on purpose and why. A row counts while it is not
+`verified` and is `fresh` in EVERY version.
 
 No code of the game is written anywhere: only states, counts, names, addresses and hashes.
 """
@@ -608,6 +610,17 @@ def record_covered(game_cfg: dict, bench: Path, covered: dict[str, bool], versio
     part.replace(path)
     return (f"--record-covered: {len(covered) - len(missing)} functions written to {shown_path(path, bench)} (local "
             f"file, not in Git)" + (f"; no single source unit, left out: {', '.join(missing)}" if missing else ""))
+
+
+def withdraw_covered(game_cfg: dict, bench: Path) -> str:
+    """Renames the coverage digests, so that nothing counts them any more, and says what was done."""
+    path = covered_path(proof_path(game_cfg, bench))
+    if path is None or not path.exists():
+        return "--record-covered: no previous list to withdraw"
+    kept = path.with_name(path.name + ".withdrawn")
+    path.replace(kept)
+    return (f"--record-covered: the previous list is withdrawn, no longer counted (renamed "
+            f"{shown_path(kept, bench)}): this report could not confirm it")
 
 
 def covered_report(game_cfg: dict, path: Path | None, versions: list[str], src: Path | None = None,
