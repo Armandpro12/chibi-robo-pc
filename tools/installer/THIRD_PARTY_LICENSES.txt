@@ -2,13 +2,13 @@ THIRD-PARTY SOFTWARE NOTICES AND LICENCES
 
 This package contains the native PC executable of a recompiled GameCube game and the components listed
 below with their licences. The executable is made of this project's native runtime, the third-party code
-listed below, and the original game's program code translated by DolRecomp: that recompiled game code is
-derived from the original game and is not licensed by this project (see "Recompiled game code"). The
-package contains no game data: the player provides their own disc image.
+listed below, and the original game's program code, translated by DolRecomp or rewritten: that game code is
+derived from the original game and is not licensed by this project (see "Recompiled and decompiled game
+code"). The package contains no game data: the player provides their own disc image.
 
 Contents:
   - This project (native runtime, gcextract, installer script, build scripts) (see BUILD-INFO.txt)
-  - Recompiled game code (not licensed by this project) (the version of the disc image the player chose)
+  - Recompiled and decompiled game code (not licensed by this project) (the version of the disc image the player chose)
   - DolRecomp (CPU runtime) (commit c876e2b9e022 of github.com/ExpansionPak/DolRecomp: src/cpu/cpu.c, src/cpu/cpu.h and src/common/types.h, unmodified)
   - Dolphin (adapted code) (commit e6f3ae17627e of github.com/dolphin-emu/dolphin)
   - Aurora (commit 50e5be30ec12 with the project's patches (tools/patches/aurora/ of this project's repository))
@@ -35,7 +35,7 @@ Contents:
 This project (native runtime, gcextract, installer script, build scripts)
 ====================================================================================================
 Version: see BUILD-INFO.txt
-Shipped in: the game executable (its native runtime part, not the recompiled game code: see the next entry), gcextract.exe, the installer script
+Shipped in: the game executable (its native runtime part, not the recompiled and decompiled game code: see the next entry), gcextract.exe, the installer script
 Licence: GNU General Public License v3.0
 Origin: https://github.com/Armandpro12/chibi-robo-pc (source code of the exact build: commit in BUILD-INFO.txt)
 
@@ -716,12 +716,12 @@ Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
 
 ====================================================================================================
-Recompiled game code (not licensed by this project)
+Recompiled and decompiled game code (not licensed by this project)
 ====================================================================================================
 Version: the version of the disc image the player chose
 Shipped in: the game executable
-Licence: None granted by this project. The game executable also contains the original game's program code, translated into C by DolRecomp and compiled for the PC. That code is derived from the original game, belongs to the game's rights holders, and is NOT covered by the GNU GPL v3.0 or by any other licence of this project. This package contains no game data (no disc image, and none of the game's files, textures, sounds or models): the player provides their own disc image.
-Origin: the original game, translated when the executable is built
+Licence: None granted by this project. The game executable also contains the original game's program code, translated into C by DolRecomp or rewritten in C and C++, and compiled for the PC. That code is derived from the original game, belongs to the game's rights holders, and is NOT covered by the GNU GPL v3.0 or by any other licence of this project. This package contains no game data (no disc image, and none of the game's files, textures, sounds or models): the player provides their own disc image.
+Origin: the original game, translated when the executable is built or rewritten by hand
 
 ====================================================================================================
 DolRecomp (CPU runtime)

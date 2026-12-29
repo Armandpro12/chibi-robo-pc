@@ -29,9 +29,9 @@ the code and documents of this repository only, not the game or its data. Code g
 CPU runtime (GPL-3.0). A game executable built from this repository also contains the recompiled game code, derived
 from the original game: that part is not licensed by this project.
 
-**Decompiled game code.** The files of `games/chibi-robo/decomp/` that rewrite the game's functions in C and C++ are
-derived from the original game too. The GPL-3.0 covers only what this project wrote itself: it gives no right on the
-original game's code, which belongs to its owners.
+**Decompiled game code.** The game functions rewritten in C and C++ in `games/chibi-robo/decomp/`, and the program
+data they define, are derived from the original game too. This project grants no license on them, even though it wrote
+that source text: the original game's code belongs to its owners. The GPL-3.0 covers only the project's own code.
 
 To make reuse easy for other Chibi-Robo! projects (decompilations, research, tools), some parts are offered under
 more permissive terms:
@@ -44,7 +44,7 @@ more permissive terms:
 | `tools/`, except `tools/patches/dolrecomp/` and `tools/ghidra/hw_inventory.py` (this includes the Aurora patches in `tools/patches/aurora/`) | GPL-3.0 **or** [MIT](../LICENSES/MIT.txt), at your choice |
 | `tools/patches/dolrecomp/` (patches to DolRecomp) | GPL-3.0 only |
 | `tools/ghidra/hw_inventory.py` (its hardware register names come from Dolphin's headers) | GPL-3.0 only |
-| `games/chibi-robo/decomp/` (game code rewritten from the original executable) | Not licensed by this project, except what the project wrote itself, such as the bridges to the runtime (`*_exports.cpp`), the tests and the tracking tables: GPL-3.0 |
+| `games/chibi-robo/decomp/` | Rewritten game functions and program data, in any file (test functions and their wrong variants included): not licensed by this project. The project's own code around them (runtime bridges, test code, tracking tables): GPL-3.0 |
 | Everything else, including `runtime/` (part of it is derived from Dolphin, GPL-2.0-or-later) | GPL-3.0 |
 
 The installer also contains `THIRD_PARTY_LICENSES.txt`, the licences of the bundled libraries (generated from the
