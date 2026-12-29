@@ -2,11 +2,12 @@
  * initialize.c, which reads the display mode.
  *
  * GXRenderModeObj and its fields: the names of the SDK's public interface. The status name HSD_VI_XFB_WAITDONE and the
- * fields xfb and status come from the assertion text of HSD_VIDrawDoneXFB; the other names are this project's, from
- * what the code does with each field [hypothesis]. HSD_RenderPass and its values: names of cbr_decomp's video.h
- * (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0) [hypothesis but for
- * the first three values, from HSD_VICopyEFB2XFBPtr]. Layouts read in this game's code (both versions):
- * offsets checked by static asserts in video_exports.cpp. */
+ * fields xfb and status come from the assertion text of HSD_VIDrawDoneXFB. HSD_VIStatus, HSD_VIData, HSD_VIInfo, the
+ * other HSD_VI_XFB_* states, HSD_RenderPass and its values: names of doldecomp/melee's sysdolphin, also in cbr_decomp's
+ * baselib (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src/sysdolphin/baselib), names only, project
+ * rules [hypothesis but for the first three passes, from HSD_VICopyEFB2XFBPtr]. The other names are this project's,
+ * from what the code does with each field [hypothesis]. Layouts read in this game's code (both versions): offsets
+ * checked by static asserts in video_exports.cpp. */
 #ifndef HSD_VIDEO_H
 #define HSD_VIDEO_H
 

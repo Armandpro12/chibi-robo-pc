@@ -17,20 +17,20 @@ constexpr gc::global<BE(u16), global_id::hsd_generator_ps_generator_peak> ps_gen
 #define ps_generator_peak (*ps_generator_peak_global)
 constexpr gc::global<BE(u16), global_id::hsd_generator_ps_generator_count> ps_generator_count_global{};
 #define ps_generator_count (*ps_generator_count_global)
-constexpr gc::global<BE(u32), global_id::hsd_generator_ps_generator_state98> ps_generator_state98_global{};
-#define ps_generator_state98 (*ps_generator_state98_global)
-constexpr gc::global<BE(u32), global_id::hsd_generator_ps_generator_state9_c> ps_generator_state9C_global{};
-#define ps_generator_state9C (*ps_generator_state9C_global)
+constexpr gc::global<BE(u32), global_id::hsd_generator_ps_generator_cleared_word0> ps_generator_cleared_word0_global{};
+#define ps_generator_cleared_word0 (*ps_generator_cleared_word0_global)
+constexpr gc::global<BE(u32), global_id::hsd_generator_ps_generator_cleared_word1> ps_generator_cleared_word1_global{};
+#define ps_generator_cleared_word1 (*ps_generator_cleared_word1_global)
 constexpr gc::global<PTR(HSD_Generator), global_id::hsd_generator_ps_generator_used> ps_generator_used_global{};
 #define ps_generator_used (*ps_generator_used_global)
 constexpr gc::global<PTR(HSD_Generator), global_id::hsd_generator_ps_generator_free> ps_generator_free_global{};
 #define ps_generator_free (*ps_generator_free_global)
-constexpr gc::global<BE(u32), global_id::hsd_generator_ps_generator_state_a8> ps_generator_stateA8_global{};
-#define ps_generator_stateA8 (*ps_generator_stateA8_global)
-constexpr gc::global<BE(u32), global_id::hsd_generator_ps_generator_state_ac> ps_generator_stateAC_global{};
-#define ps_generator_stateAC (*ps_generator_stateAC_global)
-constexpr gc::global<BE(u32), global_id::hsd_generator_ps_generator_state_b0> ps_generator_stateB0_global{};
-#define ps_generator_stateB0 (*ps_generator_stateB0_global)
+constexpr gc::global<BE(u32), global_id::hsd_generator_ps_generator_cleared_word2> ps_generator_cleared_word2_global{};
+#define ps_generator_cleared_word2 (*ps_generator_cleared_word2_global)
+constexpr gc::global<BE(u32), global_id::hsd_generator_ps_generator_cleared_word3> ps_generator_cleared_word3_global{};
+#define ps_generator_cleared_word3 (*ps_generator_cleared_word3_global)
+constexpr gc::global<BE(u32), global_id::hsd_generator_ps_generator_cleared_word4> ps_generator_cleared_word4_global{};
+#define ps_generator_cleared_word4 (*ps_generator_cleared_word4_global)
 
 // --- functions of other units and libraries (guest code) ---------------------------------------------------------
 // The source passes sizeof (a 64-bit size_t here, which the gateway would pass as a register pair); the original passes
@@ -46,13 +46,13 @@ template <class D> static void memset(D destination, s32 value, u32 size) {
 
 #undef ps_generator_peak
 #undef ps_generator_count
-#undef ps_generator_state98
-#undef ps_generator_state9C
+#undef ps_generator_cleared_word0
+#undef ps_generator_cleared_word1
 #undef ps_generator_used
 #undef ps_generator_free
-#undef ps_generator_stateA8
-#undef ps_generator_stateAC
-#undef ps_generator_stateB0
+#undef ps_generator_cleared_word2
+#undef ps_generator_cleared_word3
+#undef ps_generator_cleared_word4
 
 } // namespace hsd_generator
 

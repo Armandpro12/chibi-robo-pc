@@ -3,7 +3,8 @@
  * memory functions memory.c's (memory.h).
  *
  * GX_PF_RGB565_Z16, HSD_INIT_MEMORY_CALLBACKS, HSD_INIT_HEAP_MAX_NUM and HSD_INIT_AUDIO_HEAP_SIZE are in the texts of
- * the unit; the other names are this project's, from what the code does [hypothesis], or the SDK's public ones
+ * the unit; HSD_InitParam, its values' names and HSD_MemReport are doldecomp/melee's (sysdolphin, names only, project
+ * rules); the other names are this project's, from what the code does [hypothesis], or the SDK's public ones
  * (GX_ZC_LINEAR, GX_ZC_MID). Layouts read in this game's code (both versions): offsets checked by static asserts in
  * initialize_exports.cpp. */
 #ifndef HSD_INITIALIZE_H

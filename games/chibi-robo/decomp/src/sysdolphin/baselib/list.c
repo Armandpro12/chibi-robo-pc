@@ -1,4 +1,5 @@
-/* HSD lists (sysdolphin/baselib/list.c): singly linked lists whose cells come from a pool of the object allocator.
+/* HSD lists (sysdolphin/baselib/list.c): singly linked lists whose cells come from a pool of the object allocator, and
+ * the set-up of the pools of both kinds of lists.
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
@@ -6,9 +7,10 @@
  * program data, defined for the original compiler only; clang reads the game's, in its memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names from the project's supplement table
- * (games/chibi-robo/symbols/supplement.tsv); HSD_SListRemove is [hypothesis]. The code was written from the disassembly
- * of both versions (identical in US and PAL, the addresses aside). The assertion lines are the original's, read in
- * its code. */
+ * (games/chibi-robo/symbols/supplement.tsv), except HSD_SListAllocAndPrepend, from doldecomp/melee (names only, project
+ * rules); HSD_SListAllocAndPrepend and HSD_SListRemove are [hypothesis]. The code was written from the disassembly of
+ * both versions (identical in US and PAL, the addresses aside). The assertion lines are the original's, read in its
+ * code. */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw (as the other

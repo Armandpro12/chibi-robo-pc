@@ -7,9 +7,10 @@
  * program data, defined for the original compiler only; clang reads the game's, in its memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names from the project's symbol supplement
- * (games/chibi-robo/symbols/supplement.tsv); HSD_VISetConfigure and HSD_VISetBlack are [hypothesis]. The code was
- * written from the disassembly of both versions (identical in US and PAL, the addresses aside). The assertion line is
- * the original's, read in its code; its text says that the original reaches the state through a pointer _p. */
+ * (games/chibi-robo/symbols/supplement.tsv); HSD_VISetConfigure and HSD_VISetBlack are [hypothesis]. The inline
+ * HSD_VISearchXFBByStatus has doldecomp/melee's name (names only, project rules) [hypothesis]. The code was written
+ * from the disassembly of both versions (identical in US and PAL, the addresses aside). The assertion line is the
+ * original's, read in its code; its text says that the original reaches the state through a pointer _p. */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw (as the other

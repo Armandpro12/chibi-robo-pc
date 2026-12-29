@@ -261,7 +261,8 @@ static inline f32 HSD_ClampUnit(f32 value)
     return value;
 }
 
-/* Records the colours of the material, and its opacity (0 to 1, clamped) as a byte. */
+/* Records the colours of the material, and its opacity (0 to 1, clamped) as a byte.
+ * NonMatching (CodeWarrior): the original has three instructions of the start in another order. */
 void HSD_SetMaterialColor(GXColor ambient, GXColor diffuse, GXColor specular, f32 alpha)
 {
     state_material.ambient = ambient;

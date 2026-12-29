@@ -120,9 +120,10 @@ void setupTevReg(PTR(HSD_Particle) particle)
 }
 
 /* Gives a lit particle its colour channel: the material is the primary colour (white for a particle with two colours,
- * whose colours are in the TEV registers), and the ambient colour is the particle's times the ambient light's, or
- * black without an ambient light. The alpha of the white material is never set: the original passes on what its stack
- * holds there, and the comparison with the last colour leaves the alpha out. */
+ * whose colours are in the TEV registers), and the ambient colour is the particle's (times the primary colour for a
+ * particle with one colour) times the ambient light's, or black without an ambient light. The alpha of the white
+ * material is never set: the original passes on what its stack holds there, and the comparison with the last colour
+ * leaves the alpha out. */
 void setupChanReg(PTR(HSD_Particle) particle)
 {
     GC_GUEST_LOCAL(GXColor, material);

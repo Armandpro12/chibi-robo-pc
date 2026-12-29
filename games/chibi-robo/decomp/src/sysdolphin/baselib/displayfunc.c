@@ -39,7 +39,7 @@ HSD_ZList** zlist_texedge_tail = &zlist_texedge;
 HSD_ZList** zlist_xlu_tail = &zlist_xlu;
 
 /* The axis of the view's depth. */
-static const Vec3 billboard_up_axis = { 0.0f, 0.0f, 1.0f };
+static const Vec3 billboard_view_axis = { 0.0f, 0.0f, 1.0f };
 
 /* Functions of other units and libraries this unit calls. */
 void PSMTXCopy(Mtx34* source, Mtx34* result);
@@ -129,7 +129,7 @@ void mkHBillBoardMtx(PTR(HSD_JObj) jobj, PTR(Mtx34) mtx, PTR(Mtx34) result)
     } else {
         GC_GUEST_LOCAL(Vec3, view_axis);
 
-        view_axis = billboard_up_axis;
+        view_axis = billboard_view_axis;
         PSVECCrossProduct(GC_ADDRESS_OF(unit_y), GC_ADDRESS_OF(view_axis), GC_ADDRESS_OF(x_axis));
     }
 
@@ -155,8 +155,8 @@ void mkHBillBoardMtx(PTR(HSD_JObj) jobj, PTR(Mtx34) mtx, PTR(Mtx34) result)
     }
 }
 
-/* Sorts the `count` entries of a list linked at the place `link_offset`, the least depth first: each half is sorted,
- * then the two are merged. Returns the new first entry. */
+/* Sorts the `count` entries of a list linked at the place `link_offset`, by increasing depth number: each half is
+ * sorted, then the two are merged. Returns the new first entry. */
 PTR(HSD_ZList) zlist_sort(PTR(HSD_ZList) list, s32 count, s32 link_offset)
 {
     PTR(HSD_ZList) first;

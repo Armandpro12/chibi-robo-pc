@@ -7,9 +7,9 @@
  * strings and constants are program data, defined for the original compiler only; clang reads the game's, in its
  * memory.
  *
- * Unit bounds, function names and order: games/chibi-robo/matching.toml. Function names from the project's supplement
- * table and doldecomp/melee (names only, project rules) [hypothesis]. The code was written from the disassembly of both
- * versions (identical in US and PAL, the addresses aside). */
+ * Unit bounds, function names and order: games/chibi-robo/matching.toml. Function names from doldecomp/melee's
+ * sysdolphin (names only, project rules) [hypothesis]. The code was written from the disassembly of both versions
+ * (identical in US and PAL, the addresses aside). */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw (as the other

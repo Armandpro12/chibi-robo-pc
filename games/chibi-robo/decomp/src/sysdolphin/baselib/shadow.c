@@ -7,8 +7,9 @@
  * shadow_exports.cpp, which binds the texts and the calls below to guest memory and guest code.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names from the symbol supplement of this
- * project (doldecomp/melee's sysdolphin: names only, project rules). The code was written from the disassembly of both
- * versions (identical in US and PAL, the addresses aside). The assertion line is the original's, read in its code. */
+ * project and, for HSD_ShadowAlloc, from doldecomp/melee's sysdolphin (names only, project rules) [hypothesis]. The
+ * code was written from the disassembly of both versions (identical in US and PAL, the addresses aside). The assertion
+ * lines are the original's, read in its code. */
 
 #include "decomp/gcsrc.h"
 #include "shadow.h"

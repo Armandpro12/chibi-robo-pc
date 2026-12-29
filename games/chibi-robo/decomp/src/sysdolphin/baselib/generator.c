@@ -6,9 +6,9 @@
  * strings and constants are program data, defined for the original compiler only; clang reads the game's, in its
  * memory.
  *
- * Unit bounds, function names and order: games/chibi-robo/matching.toml. Function name from the project's supplement
- * table; the names of the data are this project's [hypothesis]. The code was written from the disassembly of both
- * versions (identical in US and PAL, the addresses aside). */
+ * Unit bounds, function names and order: games/chibi-robo/matching.toml. Function name from TeamOrre/xd-decomp's
+ * symbols (CC0 1.0) [hypothesis]; the names of the data are this project's [hypothesis]. The code was written from the
+ * disassembly of both versions (identical in US and PAL, the addresses aside). */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw (as the other
@@ -23,13 +23,13 @@
  * the free ones, and five words the functions written so far only clear [hypothesis: their roles are not known]. */
 extern u16 ps_generator_peak;
 extern u16 ps_generator_count;
-extern u32 ps_generator_state98;
-extern u32 ps_generator_state9C;
+extern u32 ps_generator_cleared_word0;
+extern u32 ps_generator_cleared_word1;
 extern HSD_Generator* ps_generator_used;
 extern HSD_Generator* ps_generator_free;
-extern u32 ps_generator_stateA8;
-extern u32 ps_generator_stateAC;
-extern u32 ps_generator_stateB0;
+extern u32 ps_generator_cleared_word2;
+extern u32 ps_generator_cleared_word3;
+extern u32 ps_generator_cleared_word4;
 
 /* Functions of other units and libraries this unit calls. */
 void* HSD_Alloc(u32 size);
@@ -55,9 +55,9 @@ void psInitGenerator(s32 count)
     }
     ps_generator_count = 0;
     ps_generator_peak = 0;
-    ps_generator_state98 = 0;
-    ps_generator_stateA8 = 0;
-    ps_generator_stateB0 = 0;
-    ps_generator_stateAC = 0;
-    ps_generator_state9C = 0;
+    ps_generator_cleared_word0 = 0;
+    ps_generator_cleared_word2 = 0;
+    ps_generator_cleared_word4 = 0;
+    ps_generator_cleared_word3 = 0;
+    ps_generator_cleared_word1 = 0;
 }

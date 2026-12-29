@@ -29,8 +29,8 @@ constexpr gc::global<BE(s32), global_id::hsd_displayfunc_zsort_listing> zsort_li
 constexpr gc::global<BE(s32), global_id::hsd_displayfunc_zsort_sorting> zsort_sorting_global{};
 #define zsort_sorting (*zsort_sorting_global)
 
-constexpr gc::global<Vec3, global_id::hsd_displayfunc_billboard_up_axis> billboard_up_axis_global{};
-#define billboard_up_axis (*billboard_up_axis_global)
+constexpr gc::global<Vec3, global_id::hsd_displayfunc_billboard_view_axis> billboard_view_axis_global{};
+#define billboard_view_axis (*billboard_view_axis_global)
 constexpr gc::global<HSD_ObjAllocData, global_id::hsd_displayfunc_zlist_alloc_data> zlist_alloc_data_global{};
 #define zlist_alloc_data (*zlist_alloc_data_global)
 constexpr gc::global<PTR(PTR(HSD_ZList)), global_id::hsd_displayfunc_zlist_top_tail> zlist_top_tail_global{};
@@ -97,7 +97,7 @@ static void list_middle_path(s32 half) {
 
 #undef ZLIST_LINK_OFFSET
 #undef LIST_MIDDLE_PATH
-#undef billboard_up_axis
+#undef billboard_view_axis
 #undef zlist_alloc_data
 #undef zlist_top_tail
 #undef zlist_texedge_tail

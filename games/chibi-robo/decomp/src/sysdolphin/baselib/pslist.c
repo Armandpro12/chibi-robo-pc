@@ -6,10 +6,10 @@
  * pslist_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's strings are
  * program data, defined for the original compiler only; clang reads the game's, in its memory.
  *
- * Unit bounds, function names and order: games/chibi-robo/matching.toml. Function names from the project's supplement
- * table [hypothesis]; psAllocParticle and the names of the data are this project's [hypothesis]. The code was written
- * from the disassembly of both versions (identical in US and PAL, the addresses aside). Assertion lines are the
- * original's, read in its code. */
+ * Unit bounds, function names and order: games/chibi-robo/matching.toml. _psLinkInit, _psListDelete and _psListGetFirst
+ * are from TeamOrre/xd-decomp's symbols (CC0 1.0) [hypothesis]; _psListSortByKind, psAllocParticle and the names of the
+ * data are this project's [hypothesis]. The code was written from the disassembly of both versions (identical in US and
+ * PAL, the addresses aside). Assertion lines are the original's, read in its code. */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw (as the other

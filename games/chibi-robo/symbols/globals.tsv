@@ -620,13 +620,13 @@ hsd_particle_ps_float_buffer	ps_float_buffer (particle.c)	8065BA90	80662930	4	.s
 hsd_alloc	HSD_Alloc	801D4328	801D6C24	4	.text	function	ps_init_generator,ps_init_app_srt,ps_link_init,hsd_shadow_set_active,hsd_shadow_set_size	hypothesis	callee of generator.c, same place in both versions
 hsd_generator_ps_generator_peak	ps_generator_peak (generator.c)	8065BA86	80662926	2	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
 hsd_generator_ps_generator_count	ps_generator_count (generator.c)	8065BA8C	8066292C	2	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
-hsd_generator_ps_generator_state98	ps_generator_state98 (generator.c)	8065BA98	80662938	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
-hsd_generator_ps_generator_state9_c	ps_generator_state9C (generator.c)	8065BA9C	8066293C	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
+hsd_generator_ps_generator_cleared_word0	ps_generator_cleared_word0 (generator.c)	8065BA98	80662938	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
+hsd_generator_ps_generator_cleared_word1	ps_generator_cleared_word1 (generator.c)	8065BA9C	8066293C	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
 hsd_generator_ps_generator_used	ps_generator_used (generator.c)	8065BAA0	80662940	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
 hsd_generator_ps_generator_free	ps_generator_free (generator.c)	8065BAA4	80662944	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
-hsd_generator_ps_generator_state_a8	ps_generator_stateA8 (generator.c)	8065BAA8	80662948	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
-hsd_generator_ps_generator_state_ac	ps_generator_stateAC (generator.c)	8065BAAC	8066294C	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
-hsd_generator_ps_generator_state_b0	ps_generator_stateB0 (generator.c)	8065BAB0	80662950	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
+hsd_generator_ps_generator_cleared_word2	ps_generator_cleared_word2 (generator.c)	8065BAA8	80662948	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
+hsd_generator_ps_generator_cleared_word3	ps_generator_cleared_word3 (generator.c)	8065BAAC	8066294C	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
+hsd_generator_ps_generator_cleared_word4	ps_generator_cleared_word4 (generator.c)	8065BAB0	80662950	4	.sbss	data	ps_init_generator	hypothesis	variable reached by generator.c, same offsets in both versions
 hsd_psappsrt_ps_appsrt_peak	ps_appsrt_peak (psappsrt.c)	8065BA84	80662924	2	.sbss	data	ps_add_generator_app_srt_begin,ps_init_app_srt	hypothesis	variable reached by psappsrt.c, same offsets in both versions
 hsd_psappsrt_ps_appsrt_count	ps_appsrt_count (psappsrt.c)	8065BA8A	8066292A	2	.sbss	data	ps_add_generator_app_srt_begin,ps_init_app_srt	hypothesis	variable reached by psappsrt.c, same offsets in both versions
 hsd_psappsrt_ps_appsrt_free	ps_appsrt_free (psappsrt.c)	8065BAC0	80662960	4	.sbss	data	ps_add_generator_app_srt_begin,ps_init_app_srt	hypothesis	variable reached by psappsrt.c, same offsets in both versions
@@ -821,7 +821,7 @@ hsd_shadow_shadow_alloc_data	shadow_alloc_data (shadow.c)	8064A4C0	80651340	30	.
 hsd_shadow_rect	text rect (shadow.c)	8065F890	806669D8	5	.sdata2	data	hsd_viewing_rect_add_rect,hsd_viewing_rect_check	hypothesis	text used by shadow.c, same text in both versions
 ps_mtx_copy	PSMTXCopy	8016B88C	8016E13C	4	.text	function	mk_h_bill_board_mtx	verified	read in both versions, same code: copies the 0x30 bytes of a matrix from the first argument to the second
 hsd_mtx_free	HSD_MtxFree	801D0424	801D2D20	4	.text	function	hsd_zlist_clear,cobj_release,jobj_release	hypothesis	callee of displayfunc.c, same place in both versions
-hsd_displayfunc_billboard_up_axis	billboard_up_axis (displayfunc.c)	8020FAC8	802161D0	C	.rodata	data	mk_h_bill_board_mtx	hypothesis	variable reached by displayfunc.c, same offsets in both versions
+hsd_displayfunc_billboard_view_axis	billboard_view_axis (displayfunc.c)	8020FAC8	802161D0	C	.rodata	data	mk_h_bill_board_mtx	hypothesis	variable reached by displayfunc.c, same offsets in both versions
 hsd_displayfunc_zlist_alloc_data	zlist_alloc_data (displayfunc.c)	8064AED0	80651D50	30	.bss	data	hsd_zlist_clear,hsd_zlist_init_alloc_data	hypothesis	variable reached by displayfunc.c, same offsets in both versions
 hsd_displayfunc_zlist_top_tail	zlist_top_tail (displayfunc.c)	8065AEF8	80661D90	4	.sdata	data	hsd_zlist_clear	hypothesis	variable reached by displayfunc.c, same offsets in both versions
 hsd_displayfunc_zlist_texedge_tail	zlist_texedge_tail (displayfunc.c)	8065AEFC	80661D94	4	.sdata	data	hsd_zlist_clear	hypothesis	variable reached by displayfunc.c, same offsets in both versions

@@ -10,12 +10,12 @@
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names, all [hypothesis]: doldecomp/melee's
  * sysdolphin (names only, project rules) for HSD_AllocateXFB, HSD_AllocateFifo, HSD_GetHeap, HSD_StartRender and
- * HSD_SetInitParameter; the project's symbol supplement for HSD_GXInit, HSD_OSInit and HSD_ObjInit;
- * TeamOrre/xd-decomp's symbols (CC0 1.0) for the three default memory functions, by role;
- * cbr_decomp (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src, CC0 1.0) for HSD_GetCurrentRenderPass;
- * the project's symbol supplement for HSD_DVDInit; this project, by effect, for HSD_EndRender, HSD_RequestGXInvalidate
- * and HSD_SetRenderPixelFormat. The code was written from the disassembly of both versions (identical in US and PAL,
- * the addresses aside). The lines given to the assertions and panics are the original's, read in its code. */
+ * HSD_SetInitParameter, for the variables current_heap, current_render_pass, iparam_fifo_size, iparam_xfb_max_num and
+ * init_done, and, through the project's symbol supplement, for HSD_GXInit, HSD_OSInit, HSD_ObjInit, HSD_DVDInit and
+ * HSD_GetCurrentRenderPass; TeamOrre/xd-decomp's symbols (CC0 1.0) for the three default memory functions, by role;
+ * this project, by effect, for HSD_EndRender, HSD_RequestGXInvalidate and HSD_SetRenderPixelFormat. The code was
+ * written from the disassembly of both versions (identical in US and PAL, the addresses aside). The lines given to the
+ * assertions and panics are the original's, read in its code. */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw (as the other
