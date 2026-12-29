@@ -5,9 +5,10 @@
  * psdisptev_exports.cpp, which binds the data and the calls below to guest memory and guest code.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Function names from doldecomp/melee (names
- * only, project rules); cbr_decomp's psdisptev.c (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src,
- * CC0 1.0) declares psSetupTevInvalidState without a body. The name of the data is this project's. The code was
- * written from the disassembly of both versions (identical in US and PAL, the addresses aside). */
+ * only, project rules); cbr_decomp's psdisptev.c (https://github.com/eavpsp/cbr_decomp, folder
+ * decomp_dtk_main/src/sysdolphin/baselib, names only, project rules) declares psSetupTevInvalidState without a body.
+ * The name of the data is this project's. The code was written from the disassembly of both versions (identical in US
+ * and PAL, the addresses aside). */
 
 #include "decomp/gcsrc.h"
 #include "psdisptev.h"

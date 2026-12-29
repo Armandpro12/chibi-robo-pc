@@ -1,7 +1,8 @@
 /* HSD identifier table (sysdolphin, id.c): types of the unit, shared by id.c and its clang companion id_exports.cpp.
  *
- * Names of the types and fields: cbr_decomp's id.h (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src,
- * CC0 1.0). Offsets checked by static asserts in id_exports.cpp. */
+ * Names of the types and fields: cbr_decomp's id.h (https://github.com/eavpsp/cbr_decomp, folder
+ * decomp_dtk_main/src/sysdolphin/baselib, names only, project rules). Offsets checked by static asserts in
+ * id_exports.cpp. */
 #ifndef HSD_ID_H
 #define HSD_ID_H
 

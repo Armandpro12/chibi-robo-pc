@@ -9,11 +9,11 @@
  * its memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names, all [hypothesis]: doldecomp/melee's
- * symbols (names only, project rules) for AXDriverUnlink, by role; the project's symbol supplement for
- * HSD_AudioSFXStartParam, HSD_AudioSFXSetVolumeEx and HSD_AudioSFXCountPlaying (this last one contradicts what the
- * function does: it counts sounds); this project, by effect, for the others and for the inline functions. The code was
- * written from the disassembly of both versions (identical in US and PAL, the addresses aside). Assertion lines are the
- * original's, read in its code. */
+ * symbols (names only, project rules) for AXDriverUnlink, by role, and, through the project's symbol supplement, for
+ * HSD_AudioSFXStartParam and HSD_AudioSFXSetVolumeEx; this project, by effect, for HSD_AudioSFXCountPlaying (it counts
+ * the voices of a sound effect that still play), the others and the inline functions. The code was written from the
+ * disassembly of both versions (identical in US and PAL, the addresses aside). Assertion lines are the original's,
+ * read in its code. */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw (as the other
