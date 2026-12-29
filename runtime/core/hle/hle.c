@@ -14,10 +14,10 @@
  * Table of replacements (open addressing, guest address -> callback)
  * ------------------------------------------------------------------------------------------- */
 
-/* Power of 2 (the hash masks with REPL_SLOTS - 1). An oracle build also hooks every block and call site of each
- * original here: a measured oracle build needed 4145 entries (issue #80), more than the 4096 slots there were. 8192
- * slots cost 160 KiB of zero-initialized memory (.bss), in a production build too. */
-#define REPL_SLOTS 8192u
+/* Smallest table; the real size (s_repl_slots) is a power of 2, since the hash masks with it. It is set once, at the
+ * first registration (start-up), from the number of entry points the executable was compiled with a hook for: nearly
+ * every replacement has one, and an oracle build adds one per block and call site of each original (issue #80). */
+#define REPL_SLOTS_MIN 8192u
 typedef struct {
     u32 address; /* 0: free */
     GcrtHleFn fn;
@@ -26,7 +26,8 @@ typedef struct {
     u64 hook_calls; /* of `calls`: those offered by a hook compiled at the entry (direct calls), not the chassis */
 } Replacement;
 
-static Replacement s_repl[REPL_SLOTS];
+static Replacement* s_repl; /* NULL until the first registration */
+static u32 s_repl_slots;
 static unsigned s_repl_count;
 static bool s_trace;
 static FILE* s_guest_log;
@@ -37,10 +38,23 @@ static FILE* s_guest_log;
 static u32 s_declined_pc;
 static u64 s_declined_blocks = ~0ull;
 
+/* At least twice the compiled hooks, so that the table stays at most about half full: the few replacements without a
+ * compiled hook (addresses outside guest memory, GCRT_FORCE_ARG) fit in the other half. */
+static void repl_table_alloc(void) {
+    u32 slots = REPL_SLOTS_MIN;
+    while (slots / 2u < gcrt_build_info.hle_hook_count)
+        slots *= 2u;
+    s_repl = calloc(slots, sizeof(*s_repl));
+    if (!s_repl)
+        gcrt_fatal_error("HLE replacement table", "Not enough memory for the table of replaced functions.");
+    s_repl_slots = slots;
+}
+
 static Replacement* repl_slot(u32 address, bool insert) {
-    u32 h = ((address >> 2) * 2654435761u) & (REPL_SLOTS - 1u);
-    for (u32 i = 0; i < REPL_SLOTS; i++) {
-        Replacement* r = &s_repl[(h + i) & (REPL_SLOTS - 1u)];
+    const u32 mask = s_repl_slots - 1u;
+    const u32 h = ((address >> 2) * 2654435761u) & mask;
+    for (u32 i = 0; i < s_repl_slots; i++) {
+        Replacement* r = &s_repl[(h + i) & mask];
         if (r->address == address)
             return r;
         if (r->address == 0)
@@ -357,7 +371,9 @@ static void register_fiber_locals(void);
 
 void gcrt_hle_init(GcrtCpu* g, bool trace) {
     register_fiber_locals();
-    memset(s_repl, 0, sizeof(s_repl));
+    free(s_repl);
+    s_repl = NULL;
+    s_repl_slots = 0;
     memset(s_returns, 0, sizeof(s_returns));
     s_returns_in_use = 0;
     s_returns_peak = 0;
@@ -406,15 +422,17 @@ static bool compiled_with_hook(u32 address) {
 }
 
 bool gcrt_hle_register(GcrtCpu* g, u32 address, const char* name, GcrtHleFn fn) {
+    if (!s_repl)
+        repl_table_alloc();
     Replacement* r = repl_slot(address, true);
     if (!r) {
         /* Deterministic for a given executable and disc (the registrations are made at start-up): a replacement left
          * out would silently not run, or an oracle probe would silently miss its block. Stop instead. */
         char text[300];
         snprintf(text, sizeof(text),
-                 "all %u HLE replacement slots are in use; %s (%08X) could not be registered. Raise REPL_SLOTS in "
-                 "hle/hle.c.",
-                 REPL_SLOTS, name ? name : "?", address);
+                 "all %u HLE replacement slots are in use; %s (%08X) could not be registered (%u compiled hooks; see "
+                 "repl_table_alloc in hle/hle.c).",
+                 s_repl_slots, name ? name : "?", address, gcrt_build_info.hle_hook_count);
         fprintf(stderr, "gcrt hle: ERROR: %s\n", text);
         gcrt_fatal_error("HLE replacement table full", text);
     }
@@ -1015,7 +1033,7 @@ void gcrt_hle_report(FILE* out) {
             unique, multiple, absent, gcrt_sdk_catalog_count, s_repl_count);
     if (!s_trace)
         return;
-    for (u32 k = 0; k < REPL_SLOTS; k++)
+    for (u32 k = 0; k < s_repl_slots; k++)
         if (s_repl[k].address)
             fprintf(out, "  replacement %-10s %08X: %llu calls\n", s_repl[k].name, s_repl[k].address,
                     (unsigned long long)s_repl[k].calls);
