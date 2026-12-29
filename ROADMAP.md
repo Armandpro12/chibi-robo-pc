@@ -537,7 +537,7 @@ third batch (`lobj.c`).
   addresses come from the transposition of the US symbols and from the gap filling of
   `games/chibi-robo/symbols/GGTP01-gaps.tsv` (levels strong and graph); `tools/build.py` refuses to enable a function
   whose address and size are not established that way in each version.
-- **HAL library (sysdolphin) names** (#46): 67 of the 742 functions of the HSD range are now named in the symbol maps,
+- **HAL library (sysdolphin) names** (#46): 67 of the 757 functions of the HSD range are now named in the symbol maps,
   in US and PAL. Before, only 2 were named: the cbr_decomp names `THPSimpleAudioStop__Fv` and
   `THPSimpleAudioResume__Fv` (US `0x801B66EC` / `0x801B6700`), which sit in the middle of `dobj.c` in the Melee
   decompilation and are doubtful. 64 of the 65 new names come from the Melee decompilation (names only, with its

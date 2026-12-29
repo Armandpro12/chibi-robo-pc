@@ -206,10 +206,10 @@ end = 0x8018D43C
 [[decomp.ranges]]
 category = "game"
 start = 0x8018D43C
-end = 0x801AAABC
+end = 0x801A9F7C
 [[decomp.ranges]]
-category = "hsd"        # sysdolphin (HSD) and the sound drivers linked with the game (hypothesis on the bounds)
-start = 0x801AAABC
+category = "hsd"        # sysdolphin (HSD), from state.c on, and the sound drivers linked with the game (hypothesis on the bounds)
+start = 0x801A9F7C
 end = 0x801F2DA8
 [[decomp.ranges]]
 category = "game"       # no end: up to the last function
