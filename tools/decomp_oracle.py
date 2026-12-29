@@ -847,9 +847,7 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                     if int(rec.get("synthetic_path_mismatches", 0)):
                         a["synthetic_path_mismatches"] = (a.get("synthetic_path_mismatches", 0)
                                                           + int(rec["synthetic_path_mismatches"]))
-                        problems.append(f"{path.name}: {name}: {rec['synthetic_path_mismatches']} synthetic cases whose "
-                                        f"cost by path differs from the original's cycles (ORACLE-PATH-CASE ... "
-                                        f"MISMATCH in stdout)")
+                        problems.append(f"{path.name}: {name}: {rec['synthetic_path_mismatches']} {CASE_COST_DIFFERS}")
                     if "restore_errors" not in rec:
                         problems.append(f"{path.name}: {name}: summary without restore_errors (old oracle executable)")
                     elif int(rec["restore_errors"]):
@@ -1089,10 +1087,17 @@ def verdict(a: dict | None, min_cases: int, saturation: int = 0, problems: list[
     return True, f"{a['compared']} comparisons, {n} distinct cases, {cov}, 0 differences"
 
 
+# Problem of read_results (its count and the function's name before it).
+CASE_COST_DIFFERS = ("synthetic cases whose cost by path differs from the original's cycles (ORACLE-PATH-CASE ... MISMATCH "
+                     "in stdout)")
+
+
 def fully_compared(a: dict | None, grid: dict | None, max_not_compared: int = DEFAULT_MAX_NOT_COMPARED) -> bool:
     """The promotion rule without its number of states, `grid` (the same function in the grid labels) added: its blocks
-    count as run, and what would refuse a promotion there (a difference, even one the triage table sorts, or a case not
-    compared) refuses here. The function must be called and compared by the game in the labels of `a`."""
+    count as run, and what would refuse a promotion there (a difference, even one the triage table sorts, a case not
+    compared, or a cost by path that differs) refuses here. The function must be called and compared by the game in the labels of `a`."""
+    if grid and grid.get("synthetic_path_mismatches"):
+        return False
     if a and grid:
         a = {**a, **{k: a.get(k, 0) + grid.get(k, 0) for k in ("mismatches", "not_compared", "refused_switches",
                                                                "synthetic_mismatches", "synthetic_not_compared")},
@@ -1104,14 +1109,15 @@ def fully_compared(a: dict | None, grid: dict | None, max_not_compared: int = DE
 
 def read_grid_results(bench: Path, game: str, labels: list[str], version: str, sources: str, seen: dict,
                       addresses: dict[str, int], kinds: dict[str, str]) -> tuple[dict, list[str]]:
-    """read_results of grid labels, with its checks. No hash of cases is expected: each grid has its own."""
+    """read_results of grid labels, with its checks. No hash of cases is expected: each grid has its own. A generated
+    case whose cost by path differs is no problem with the results: it refuses its function (fully_compared)."""
     problems = []
     for label in labels:
         info = oracle_dir(bench, game, label, version) / f"run-{version}.json"
         if info.exists() and not json.loads(info.read_text(encoding="utf-8")).get("grid"):
             problems.append(f"{label}/{version}: not a grid run (run --grid)")
     agg, found = read_results(bench, game, labels, version, {"sources": sources}, seen, addresses, kinds)
-    return agg, problems + found
+    return agg, problems + [p for p in found if not p.endswith(CASE_COST_DIFFERS)]
 
 
 def folder_key(path: Path) -> str:
@@ -1441,6 +1447,9 @@ def cmd_report(args) -> int:
               f"counted apart, never verified): {len(covered)}")
         print(f"  too few real states: {len(apart[False])}: {', '.join(apart[False]) or '-'}")
         print(f"  some blocks only on generated cases: {len(apart[True])}: {', '.join(apart[True]) or '-'}")
+        cost = sorted({n for v in versions for n, g in grid_results[v].items() if g.get("synthetic_path_mismatches")})
+        if cost:
+            print(f"  never counted, the cost by path of a generated case differs: {len(cost)}: {', '.join(cost)}")
     for p in problems:
         print(f"WARNING: {p}")
     # Required kinds: information only, printed whatever the promotion says.
