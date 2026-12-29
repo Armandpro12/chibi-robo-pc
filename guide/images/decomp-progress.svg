@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="278" viewBox="0 0 760 278" role="img" aria-label="Decompilation progress. Rewritten in C++, built into the development version: 23.22 % of the functions; Verified against the original on every version: 3.36 % of the functions; Same machine code as the original (original compiler): 22.90 % of the functions" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="278" viewBox="0 0 760 278" role="img" aria-label="Decompilation progress. Rewritten in C++, built into the development version: 23.17 % of the functions; Verified against the original on every version: 3.36 % of the functions; Same machine code as the original (original compiler): 22.90 % of the functions" font-family="Segoe UI, Helvetica, Arial, sans-serif">
   <rect x="0.5" y="0.5" width="759" height="277" rx="8" fill="#ffffff" stroke="#d0d7de"/>
   <text x="24" y="32" font-size="18" font-weight="600" fill="#1f2328">Decompilation progress</text>
   <text x="24" y="52" font-size="12" fill="#59636e">3,772 functions, 1,910,996 bytes of code (GGTE01 and GGTP01). Bars: share of the functions.</text>
   <text x="24" y="88" font-size="14" fill="#1f2328">Rewritten in C++, built into the development version</text>
-  <text x="736" y="88" font-size="13" text-anchor="end" fill="#1f2328"><tspan font-weight="600">23.22 %</tspan> (876 functions), 10.27 % of the code</text>
+  <text x="736" y="88" font-size="13" text-anchor="end" fill="#1f2328"><tspan font-weight="600">23.17 %</tspan> (874 functions), 10.17 % of the code</text>
   <rect x="24" y="98" width="712" height="14" rx="4" fill="#eaeef2"/>
-  <rect x="24" y="98" width="165.4" height="14" rx="4" fill="#8250df"/>
+  <rect x="24" y="98" width="165.0" height="14" rx="4" fill="#8250df"/>
   <text x="24" y="150" font-size="14" fill="#1f2328">Verified against the original on every version</text>
   <text x="736" y="150" font-size="13" text-anchor="end" fill="#1f2328"><tspan font-weight="600">3.36 %</tspan> (127 functions), 0.58 % of the code</text>
   <rect x="24" y="160" width="712" height="14" rx="4" fill="#eaeef2"/>
