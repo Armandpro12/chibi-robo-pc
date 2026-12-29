@@ -76,6 +76,8 @@ Game-specific parameters: [decomp] section of `games/<game>/game.toml` (all path
                  {ref}, {id} replaced; default games/{slug}/symbols/{ref}-to-{id}.tsv)
   oracle_columns optional sub-table [decomp.oracle_columns], <version ID> = "<column name>": column of the
                  table that says "yes" once the oracle has passed on that version (see the gaps below)
+  size_columns   optional sub-table [decomp.size_columns], <version ID> = "<column name>": size of the function in
+                 that version where it is not the reference's
   excluded       partition categories not to decompile (e.g. libraries replaced by native code)
   ranges         [[decomp.ranges]] category, start, end (end optional = no upper bound): DOL partition in
                  reference addresses, [start, end); a function belongs to the range holding its start
@@ -413,6 +415,7 @@ def load_config(slug: str, root: Path) -> dict:
         "columns": dc.get("columns", {}),
         "statuses": dcom.status_sets(dc),
         "oracle_columns": dcom.oracle_columns(dc),
+        "size_columns": dc.get("size_columns", {}),
         "excluded": set(dc.get("excluded", [])),
         "ranges": ranges,
         "overrides": {parse_int(o["addr"]): (o.get("name"), o["category"]) for o in dc.get("overrides", [])},
@@ -570,11 +573,14 @@ def map_version(cfg: dict, fns: list[Fn], vid: str, warnings: list[str]) -> dict
 
 
 def column_aliases(cfg: dict) -> dict[str, str]:
-    """lower-case header name -> canonical key ("name", "status", "size", "module", "v:<ID>", "o:<ID>")."""
+    """lower-case header name -> canonical key ("name", "status", "size", "module", "v:<ID>", "o:<ID>",
+    "s:<ID>")."""
     al = {"name": "name", "function": "name", "symbol": "name", "status": "status", "state": "status",
           "size": "size", "module": "module", "rel": "module"}
     for vid, column in cfg.get("oracle_columns", {}).items():
         al[column.lower()] = f"o:{vid}"
+    for vid, column in cfg.get("size_columns", {}).items():
+        al[column.lower()] = f"s:{vid}"
     for vid, region in cfg["versions"]:
         keys = {vid.lower(), f"{vid.lower()}_addr", f"{vid.lower()}_address"}
         reg = REGION_ALIASES.get(region.lower())
@@ -741,7 +747,13 @@ def apply_table(cfg: dict, fns: list[Fn] | None, rows: list[dict], warnings: lis
                 else:
                     pending.append((n, f, vid, a, f"gap-{gated[1]}-oracle", (kind, status)))
                 continue
-            why, how = check_table_address(cfg, f, vid, a, by_version[vid], maps[vid])
+            own = row.get(f"s:{vid}", "")
+            try:
+                size = f.size if own in ("", "-") else parse_size(own)
+            except ValueError:
+                warnings.append(f"{loc}:{n}: unreadable {vid} size {own}: not counted in {vid}")
+                continue
+            why, how = check_table_address(cfg, f, vid, a, by_version[vid], maps[vid], size)
             if why:
                 warnings.append(f"{loc}:{n}: {vid} address {a[1]:X} of {row.get('name', '?')} not counted: {why}")
             else:
@@ -770,13 +782,14 @@ def parse_size(text: str) -> int:
 
 
 def check_table_address(cfg: dict, f: Fn, vid: str, a: tuple[str, int], taken: dict,
-                        vmap: dict) -> tuple[str | None, str]:
+                        vmap: dict, table_size: int) -> tuple[str | None, str]:
     """A version address given by the table for a function that has none from the transposition (absent,
     ambiguous, collision...). It counts only when verified: (1) not already the address of another function in
     that version, and (2) either the only one of the function's candidates (starts where the matcher found code
     equal to the reference, relocations masked: same start, same size) that no other function holds, from a
     complete candidate list (elimination, as the matcher's neighbors), or the start of a function of the same size in
-    that version's symbol map (<ID>.map / <ID>-rel.tsv) whose name does not contradict. Returns (reason it does
+    that version's symbol map (<ID>.map / <ID>-rel.tsv) whose name does not contradict (`table_size`: the size the
+    table gives the function in that version). Returns (reason it does
     not count, or None; address status)."""
     if a[0] != f.module:
         return f"module {a[0]} is not the function's module ({f.module})", ""
@@ -796,8 +809,8 @@ def check_table_address(cfg: dict, f: Fn, vid: str, a: tuple[str, int], taken: d
     entry = vmap.get(a)
     if entry:
         size, name = entry
-        if size != f.size:
-            return f"the {vid} symbol map gives a function of size 0x{size:X} there, not 0x{f.size:X}", ""
+        if size != table_size:
+            return f"the {vid} symbol map gives a function of size 0x{size:X} there, not 0x{table_size:X}", ""
         if name != f.name and not is_auto(name, []) and not is_auto(f.name, []):
             return f"the {vid} symbol map names the function there {name}, not {f.name}", ""
         return None, "table-map"

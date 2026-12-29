@@ -1784,7 +1784,8 @@ def write_status(game_cfg: dict, names: list[str], versions: list[str]) -> None:
         if not raw.strip() or raw.startswith("#"):
             continue
         cells = raw.split("\t")
-        cells += ["-"] * (len(header) - len(cells))
+        # Padded up to the oracle columns only: a row may leave out the size columns after them.
+        cells += ["-"] * (max((header.index(c) + 1 for c in oracle_cols.values()), default=0) - len(cells))
         if cells[header.index("name")] in names:
             cells[header.index("status")] = "verified"
             for col in oracle_cols.values():

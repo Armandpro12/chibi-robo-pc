@@ -256,8 +256,8 @@ def masked_code(code: VersionCode, f: df.Function, version: str) -> list[int] | 
     image = code.image(f.module)
     if isinstance(image, str):
         return f"{version}: {image}"
-    words = parity_words(image, address, f.size)
-    return words if words else f"{version} {address:08X}+0x{f.size:X} is outside the code"
+    words = parity_words(image, address, f.size_in(version))
+    return words if words else f"{version} {address:08X}+0x{f.size_in(version):X} is outside the code"
 
 
 def compare_row(f: df.Function, reference: str, codes: dict[str, VersionCode]) -> tuple[str, str]:
@@ -273,12 +273,14 @@ def compare_row(f: df.Function, reference: str, codes: dict[str, VersionCode]) -
         if isinstance(other, str):
             unknown = unknown or other
             continue
+        if len(base) != len(other):
+            return DIFFERS, f"{version}: {len(other)} compared words, {len(base)} in {reference}"
         changed = [4 * i for i, (a, b) in enumerate(zip(base, other)) if a != b]
         if changed:
             return DIFFERS, f"{version}: {len(changed)} of {len(base)} compared words, first at +0x{changed[0]:X}"
         if f.module == "dol":
-            ours = constants(codes[reference], f.addresses[reference], f.size)
-            theirs = constants(code, f.addresses[version], f.size)
+            ours = constants(codes[reference], f.addresses[reference], f.size_in(reference))
+            theirs = constants(code, f.addresses[version], f.size_in(version))
             moved = sorted(o for o in ours.keys() | theirs.keys() if ours.get(o) != theirs.get(o))
             if moved:
                 return DIFFERS, f"{version}: same compared words, {len(moved)} constants differ, first at +0x{moved[0]:X}"
@@ -334,9 +336,9 @@ def masked_twins(game_cfg: dict, functions: list[df.Function], codes: dict[str, 
     """Rows whose compared words are those of another function of the symbol maps, in a version: a wrong address on that
     function reads `same`. None when no version could be read."""
     map_dir = game_cfg["_dir"] / game_cfg.get("symbols", {}).get("map_dir", "symbols")
-    keys = {(f.module, f.size) for f in functions}
     exposed, read = set(), False
     for version, code in codes.items():
+        keys = {(f.module, f.size_in(version)) for f in functions}
         entries = {**df._map_entries(map_dir / f"{version}.map"), **df._map_entries(map_dir / f"{version}-rel.tsv")}
         holders: dict[tuple, set[tuple[str, int]]] = {}
         for (module, address), size in entries.items():
@@ -348,8 +350,8 @@ def masked_twins(game_cfg: dict, functions: list[df.Function], codes: dict[str, 
         for f in functions:
             address = f.addresses.get(version)
             image = code.image(f.module)
-            words = parity_words(image, address, f.size) if address is not None and not isinstance(image, str) else None
-            if words and holders.get((f.module, f.size, tuple(words)), set()) - {(f.module, address)}:
+            words = parity_words(image, address, f.size_in(version)) if address is not None and not isinstance(image, str) else None
+            if words and holders.get((f.module, f.size_in(version), tuple(words)), set()) - {(f.module, address)}:
                 exposed.add(f.name)
     return len(exposed) if read else None
 
@@ -481,7 +483,7 @@ def unit_digest(f: df.Function, version: str, files: list[Path], roots: list[Pat
     """Digest of the row of `f` in `version` and of its source unit. Files are named relative to their root, so that a
     worktree and the main checkout give the same digest."""
     resolved = [r.resolve() for r in roots]
-    h = hashlib.sha256(f"{f.name}\t{f.module}\t{f.addresses.get(version) or 0:08X}\t{f.size:X}\n".encode())
+    h = hashlib.sha256(f"{f.name}\t{f.module}\t{f.addresses.get(version) or 0:08X}\t{f.size_in(version):X}\n".encode())
     for path in files:
         root = next((r for r in resolved if path.is_relative_to(r)), path.parent)
         h.update(path.relative_to(root).as_posix().encode() + b"\0" + normalized(path) + b"\0")

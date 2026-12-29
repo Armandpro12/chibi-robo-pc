@@ -183,6 +183,11 @@ data7 = ".sdata2"
 # address that symbols/<ID>-gaps.tsv places at the level position or sized is enabled (tools/decomp_functions.py)
 # and counted (tools/decomp_progress.py) only on a row with "yes" there; strong and graph need no mark (activation
 # lock, notes in tools/decomp_common.py). GGTE01 is the reference version: it has no gaps file.
+# Size of the original in a version whose code of that function is longer or shorter than the reference's: last column of
+# the functions table, left out by the rows of one size.
+[decomp.size_columns]
+GGTP01 = "pal_size"
+
 [decomp.oracle_columns]
 GGTP01 = "pal_oracle"
 

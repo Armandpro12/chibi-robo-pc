@@ -439,7 +439,7 @@ def version_graph(game: str, game_cfg: dict, version: str) -> dict:
         def from_index(a: int) -> int:
             return next((a - d for lo, hi, d in shifts if lo + d <= a < hi + d), a)
 
-        rel_bounds = [(a, a + f.size) for a, f in entries if f.module != "dol"]  # ProgramIndex knows the DOL's only
+        rel_bounds = [(a, a + f.size_in(version)) for a, f in entries if f.module != "dol"]  # ProgramIndex knows the DOL's only
 
         def function_of(at: int) -> int | None:
             return next((lo for lo, hi in rel_bounds if lo <= at < hi), None) or index.function_of(at)

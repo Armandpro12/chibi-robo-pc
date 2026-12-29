@@ -622,7 +622,7 @@ class Functions:
     def _rel_range(self, name: str, module: str, version: str, lay: Layout | None) -> tuple[int, int] | str:
         f = self.table.get(name)
         if f is not None:
-            offset, size = f.addresses.get(version), f.size
+            offset, size = f.addresses.get(version), f.size_in(version)
             if offset is None:
                 return f"{name} has no {version} address in the functions table"
         else:
@@ -654,7 +654,7 @@ class Functions:
         f = self.table.get(name)
         if f is not None:
             a = f.addresses.get(version)
-            return (a, f.size) if a is not None else f"{name} has no {version} address in the functions table"
+            return (a, f.size_in(version)) if a is not None else f"{name} has no {version} address in the functions table"
         try:
             ref_addr = int(name, 16)
         except ValueError:
