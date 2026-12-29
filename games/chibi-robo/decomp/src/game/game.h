@@ -1,0 +1,570 @@
+// Classes of the game's main C++ unit (game/game.cpp), shared by the units whose objects are built from them: vectors,
+// the wrapper of an HSD joint (CJObj) and the game objects derived from it, camera, light, sprite, interpolations.
+//
+// One header for two compilers (runtime/core/decomp/gcsrc.h): real C++ classes for the console's original compiler, a
+// guest view without `virtual` under clang, where the vtable pointer is an explicit field (GC_VTABLE_POINTER).
+//
+// Under clang, the companion of a unit that includes this header declares these vtables before it, because inline
+// constructors store them: CVec_vtable, CCamera_vtable, CInterfaceInterpolation_vtable, CInterpolationEaseInOut_vtable.
+// The other constructors are defined in game.cpp; another unit defines the ones it calls as guest calls.
+//
+// Class names: the game's type descriptors (RTTI), except the ones marked [hypothesis]. Field names are [hypothesis]:
+// they say what the constructors and the few methods decompiled so far do with the field. Only the fields this code
+// reaches are named: fields_not_used_here holds the bytes between them. Where such bytes separate two objects, which of
+// the two they belong to is [hypothesis]. Every vtable starts with the class's destructor (slot 0), the only virtual
+// function declared here: the others are not decompiled as methods yet. Written from the disassembly of both versions;
+// the layouts are the same in US and PAL.
+#ifndef GAME_GAME_H
+#define GAME_GAME_H
+
+#include "decomp/gcsrc.h"
+#include "system/cfile.h"
+
+#if GC_ORIGINAL_COMPILER
+typedef unsigned long long u64;
+#else
+using gc::u64;
+#endif
+
+// The inline virtual destructor of a class whose vtable the original compiler must not make here. The original has
+// these vtables in this unit, but most of the functions they point to are not decompiled yet, so what the compiler
+// would make could not be compared with them. It makes a class's vtable where the first virtual function that is not
+// inline is defined: VtableMadeElsewhere, which is not the original's and is never defined nor called, keeps it from
+// doing so. Scaffolding: to be removed from a class when the functions its vtable points to are decompiled; until then
+// the vtables of this unit are not compared with the original's.
+#if GC_ORIGINAL_COMPILER
+#define GAME_DESTRUCTOR(Class)                                                                                         \
+    virtual void VtableMadeElsewhere();                                                                                \
+    virtual ~Class() {}
+#else
+#define GAME_DESTRUCTOR(Class)
+#endif
+
+// --- vectors --------------------------------------------------------------------------------------------------------
+
+struct Vec {
+    BE(f32) x, y, z;
+
+    void CopyFrom(const Vec& other)
+    {
+        x = other.x;
+        y = other.y;
+        z = other.z;
+    }
+
+    void Set(f32 new_x, f32 new_y, f32 new_z)
+    {
+        x = new_x;
+        y = new_y;
+        z = new_z;
+    }
+    // The original compares with a copy of the other vector. A component that is not a number always differs.
+    bool DiffersFrom(Vec other)
+    {
+        return GC_TAKEN(x != other.x) || GC_TAKEN(y != other.y) || GC_FALLS_THROUGH(z != other.z);
+    }
+};
+
+// A 3x4 matrix of the matrix library, row after row (Mtx34 of sysdolphin/baselib/mtx.h).
+struct Mtx34 {
+    BE(f32) rows[3][4];
+};
+
+// A rotation as a quaternion: its vector part, then its scalar part.
+struct Quaternion {
+    BE(f32) x, y, z, w;
+};
+
+// A vector with a destructor (0x10 bytes). Its components are left as they are by the constructor.
+class CVec : public Vec {
+public:
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CVec) { GC_SET_VTABLE(CVec_vtable); }
+    GAME_DESTRUCTOR(CVec)
+};
+
+class CObjVec : public CVec {
+public:
+    GC_CONSTRUCTOR(CObjVec);
+    GAME_DESTRUCTOR(CObjVec)
+};
+
+// --- game objects ---------------------------------------------------------------------------------------------------
+
+// The fields of an HSD joint this unit reaches (sysdolphin/baselib/jobj.h describes it whole; the original compiler
+// does not find that header's own includes from this folder).
+struct HSD_JObj {
+    BE(u8) fields_not_used_here[0x14];
+    BE(u32) flags; // the JOBJ_* flags of game.cpp
+    BE(u8) fields_not_used_here_b[4];
+    Quaternion rotate;
+    Vec scale;
+    Vec translate;
+};
+struct HSD_LObj; // a light of sysdolphin/baselib/lobj.h, reached only through its functions
+
+// An HSD joint with its own copy of the joint's translation, rotation (angles) and scale (0x38 bytes).
+class CJObj {
+public:
+    PTR(HSD_JObj) jobj;
+    CVec translate;
+    CVec rotate;
+    CVec scale;
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CJObj);
+#if GC_ORIGINAL_COMPILER
+    virtual void VtableMadeElsewhere(); // GAME_DESTRUCTOR, but defined in game.cpp
+    virtual ~CJObj();
+#endif
+};
+
+// 0x90 bytes. Its constructor stores the vtable only.
+class CJArchive {
+public:
+    BE(u8) fields_not_used_here[0x8C];
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CJArchive);
+    GAME_DESTRUCTOR(CJArchive)
+};
+
+class CJAnim : public CJArchive {
+public:
+    GC_CONSTRUCTOR(CJAnim);
+    GAME_DESTRUCTOR(CJAnim)
+};
+
+// A joint loaded from an archive, with three groups of three vectors, all zero at first (one group for each of the
+// translation, rotation and scale? [hypothesis]).
+class CXObj : public CJObj {
+public:
+    CJArchive archive;
+    CObjVec group1_object_vec;
+    CVec group1_vec_a;
+    CVec group1_vec_b;
+    CObjVec group2_object_vec;
+    CVec group2_vec_a;
+    CVec group2_vec_b;
+    CObjVec group3_object_vec;
+    CVec group3_vec_a;
+    CVec group3_vec_b;
+
+    GC_CONSTRUCTOR(CXObj);
+    GAME_DESTRUCTOR(CXObj)
+};
+
+// A CXObj with a second joint wrapper (for an interpolation, from the class's name [hypothesis]).
+class CXObjIntp : public CXObj {
+public:
+    BE(u8) fields_not_used_here[0x1E8 - 0x158];
+    CJObj interpolated;
+
+    GC_CONSTRUCTOR(CXObjIntp);
+    GAME_DESTRUCTOR(CXObjIntp)
+};
+
+// 64 flags (sister of the flag set of decomp/src/flag_set64.cpp, which reaches the same field of an XObj).
+class CStatus64 {
+public:
+    BE(u64) flags;
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CStatus64);
+    GAME_DESTRUCTOR(CStatus64)
+};
+
+class CoordInfo {
+public:
+    BE(s32) coord; // [hypothesis]
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CoordInfo);
+    GAME_DESTRUCTOR(CoordInfo)
+};
+
+class AttrInfo {
+public:
+    BE(s32) attribute; // [hypothesis]
+    BE(s32) not_set_by_constructor;
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(AttrInfo);
+    GAME_DESTRUCTOR(AttrInfo)
+};
+
+class CEvtData {
+public:
+    BE(s32) first_word; // [hypothesis]
+    BE(s32) second_word;
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CEvtData);
+    GAME_DESTRUCTOR(CEvtData)
+};
+
+// A stack; which of the three words is its storage, its size and its top is [hypothesis].
+class CStack {
+public:
+    BE(s32) storage;
+    BE(s32) top;
+    BE(s32) size;
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CStack);
+    GAME_DESTRUCTOR(CStack)
+};
+
+// The event script of an object [hypothesis, from the class's name].
+class CEvt {
+public:
+    CEvtData data;
+    BE(u8) fields_not_used_here[0x14];
+    CStack stack_a;
+    CStack stack_b;
+    CStack stack_c;
+    BE(u8) fields_not_used_here_b[0x10];
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CEvt);
+    GAME_DESTRUCTOR(CEvt)
+};
+
+// Animations waiting to be played [hypothesis, from the class's name]; where the object starts is [hypothesis], only
+// its vtable pointer is reached.
+class CAnmQueue {
+public:
+    BE(u8) fields_not_used_here[0x88];
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CAnmQueue);
+    GAME_DESTRUCTOR(CAnmQueue)
+};
+
+// An object of the game (0x980 bytes, the distance between the two XObj members of XObjActorToy).
+class XObj : public CXObjIntp {
+public:
+    BE(u8) fields_not_used_here_b[0x228 - 0x220];
+    CStatus64 status;
+    CoordInfo coord_info;
+    AttrInfo attr_info;
+    BE(u8) fields_not_used_here_c[0x264 - 0x24C];
+    CVec vec_a;
+    BE(u8) fields_not_used_here_d[0x794 - 0x274];
+    CVec vec_b;
+    BE(u8) fields_not_used_here_e[0x7A8 - 0x7A4];
+    CEvt evt;
+    CAnmQueue anm_queue;
+    BE(u8) fields_not_used_here_f[0x8EC - 0x898];
+    CJAnim anim;
+    BE(u8) fields_not_used_here_g[0x980 - 0x97C];
+
+    GC_CONSTRUCTOR(XObj);
+    GAME_DESTRUCTOR(XObj)
+};
+
+// --- cursors --------------------------------------------------------------------------------------------------------
+
+class Cursor : public XObj {
+public:
+    GC_CONSTRUCTOR(Cursor);
+    GAME_DESTRUCTOR(Cursor)
+};
+
+class MenuCursor : public Cursor {
+public:
+    GC_CONSTRUCTOR(MenuCursor);
+    GAME_DESTRUCTOR(MenuCursor)
+};
+
+// A record that starts with a cursor and has no vtable of its own [hypothesis on the name].
+struct CursorHolder {
+    Cursor cursor;
+
+    GC_CONSTRUCTOR(CursorHolder);
+};
+
+// A menu and its cursor.
+class MenuEx {
+public:
+    BE(u8) fields_not_used_here[0x28];
+    MenuCursor cursor;
+    BE(u8) fields_not_used_here_b[8]; // or the end of MenuCursor or Cursor [hypothesis]
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(MenuEx);
+    GAME_DESTRUCTOR(MenuEx)
+};
+
+// --- camera, light, images ------------------------------------------------------------------------------------------
+
+// A camera (0x194 bytes).
+class CCamera {
+public:
+    BE(u8) fields_not_used_here[0x94];
+    CVec vec_a; // roles not known yet: only constructed here, and vec_c set by CCamera_SetVecB4
+    CVec vec_b;
+    CVec vec_c;
+    CVec vec_d;
+    BE(u8) fields_not_used_here_b[0x118 - 0xD4];
+    CVec scale;         // CCamera_SetScale
+    Mtx34 scale_matrix; // the scaling matrix of `scale`
+    BE(u8) fields_not_used_here_c[0x190 - 0x158];
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CCamera)
+    {
+        GC_SET_VTABLE(CCamera_vtable);
+        GC_CONSTRUCT(CVec, vec_a);
+        GC_CONSTRUCT(CVec, vec_b);
+        GC_CONSTRUCT(CVec, vec_c);
+        GC_CONSTRUCT(CVec, vec_d);
+        GC_CONSTRUCT(CVec, scale);
+    }
+    GAME_DESTRUCTOR(CCamera)
+};
+
+class CColor {
+public:
+    BE(u32) color; // [hypothesis]: only the vtable pointer after it is reached
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CColor);
+    GAME_DESTRUCTOR(CColor)
+};
+
+// The shadow of a light, drawn from a camera of its own (0x23C bytes).
+class CShadow {
+public:
+    BE(u8) fields_not_used_here[0x44];
+    BE(s32) cleared_last; // set to zero after the next one; roles not known yet
+    BE(s32) cleared_first;
+    BE(u8) fields_not_used_here_b[0xA0 - 0x4C];
+    CCamera camera;
+    BE(u32) fields_not_used_here_c;
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CShadow);
+    GAME_DESTRUCTOR(CShadow)
+};
+
+// A light (0x358 bytes); it starts with its HSD light object (CLight_SetInterest).
+class CLight {
+public:
+    BE(u8) fields_not_used_here[0xD8];
+    CVec vec_a;
+    CVec interest; // the point the light aims at
+    CVec vec_b;
+    CColor color_a;
+    CColor color_b;
+    CShadow shadow;
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CLight);
+    GAME_DESTRUCTOR(CLight)
+};
+
+// A texture (0x100 bytes).
+class CTexObj {
+public:
+    BE(u8) fields_not_used_here[0xFC];
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CTexObj);
+    GAME_DESTRUCTOR(CTexObj)
+};
+
+// The part of CPrimitive built before its vtable pointer is stored [hypothesis on the class, which has no name].
+struct PrimitiveImage {
+    CTexObj texture;
+    BE(u8) fields_not_used_here[0x264 - 0x100];
+
+    GC_CONSTRUCTOR(PrimitiveImage);
+};
+
+class CPrimitive : public PrimitiveImage {
+public:
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CPrimitive);
+    GAME_DESTRUCTOR(CPrimitive)
+};
+
+class CSprite : public CPrimitive {
+public:
+    GC_CONSTRUCTOR(CSprite);
+    GAME_DESTRUCTOR(CSprite)
+};
+
+// An effect drawn from the frame buffer copied into a texture; then the mirror, which adds its camera (0x2BC bytes).
+class CFbTexEff {
+public:
+    BE(u8) fields_not_used_here[0x1C];
+    CTexObj texture;
+    BE(u32) fields_not_used_here_b;
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CFbTexEff);
+    GAME_DESTRUCTOR(CFbTexEff)
+};
+
+class FbMirror : public CFbTexEff {
+public:
+    BE(u32) fields_not_used_here_c;
+    CCamera camera;
+
+    GC_CONSTRUCTOR(FbMirror);
+    GAME_DESTRUCTOR(FbMirror)
+};
+
+class FbMirrorEx : public FbMirror {
+public:
+    GC_CONSTRUCTOR(FbMirrorEx);
+    GAME_DESTRUCTOR(FbMirrorEx)
+};
+
+// Settings of the graphics processor: a colour channel, a texture environment stage.
+class CGsChannel {
+public:
+    BE(u8) fields_not_used_here[0x34];
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CGsChannel);
+    GAME_DESTRUCTOR(CGsChannel)
+};
+
+class CGsTevStage {
+public:
+    BE(u8) fields_not_used_here[0x94];
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CGsTevStage);
+    GAME_DESTRUCTOR(CGsTevStage)
+};
+
+// --- files, generators, time ----------------------------------------------------------------------------------------
+
+// An archive of joints and the file it is read from (0x138 bytes).
+class CObjArchive {
+public:
+    BE(u8) fields_not_used_here[0x44]; // the size of an HSD_Archive [hypothesis]
+    CFile file;
+    BE(s32) loaded; // [hypothesis]
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CObjArchive);
+    GAME_DESTRUCTOR(CObjArchive)
+};
+
+// A particle generator [hypothesis, from the class's name].
+class CGenerator {
+public:
+    BE(s32) id;        // -1: none
+    BE(s32) generator; // 0: none
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CGenerator);
+    GAME_DESTRUCTOR(CGenerator)
+};
+
+class CStopwatch {
+public:
+    BE(u8) fields_not_used_here[0x38];
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CStopwatch);
+    GAME_DESTRUCTOR(CStopwatch)
+};
+
+// --- interpolations -------------------------------------------------------------------------------------------------
+
+// What the interpolations have in common: four pure virtual functions in the original (null slots 1 to 4), which are,
+// from CInterpolationEaseOutDivide's: start, one step, a role not known yet, the current value. The fields of the
+// derived classes other than CInterpolationEaseOutDivide are not described, so their sizes are not known here.
+class CInterfaceInterpolation {
+public:
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CInterfaceInterpolation) { GC_SET_VTABLE(CInterfaceInterpolation_vtable); }
+    GAME_DESTRUCTOR(CInterfaceInterpolation)
+};
+
+class CInterpolationNone : public CInterfaceInterpolation {
+public:
+    GC_CONSTRUCTOR(CInterpolationNone);
+    GAME_DESTRUCTOR(CInterpolationNone)
+};
+
+class CInterpolationLinear : public CInterfaceInterpolation {
+public:
+    GC_CONSTRUCTOR(CInterpolationLinear);
+    GAME_DESTRUCTOR(CInterpolationLinear)
+};
+
+class CInterpolationEaseOut : public CInterfaceInterpolation {
+public:
+    GC_CONSTRUCTOR(CInterpolationEaseOut);
+    GAME_DESTRUCTOR(CInterpolationEaseOut)
+};
+
+class CInterpolationEaseInOut : public CInterfaceInterpolation {
+public:
+    GC_CONSTRUCTOR(CInterpolationEaseInOut)
+    {
+        GC_CONSTRUCT(CInterfaceInterpolation, *this);
+        GC_SET_VTABLE(CInterpolationEaseInOut_vtable);
+    }
+    GAME_DESTRUCTOR(CInterpolationEaseInOut)
+};
+
+// At each step, `value` goes 1 / `divisor` of the way that separates it from `target` (0x10 bytes).
+class CInterpolationEaseOutDivide : public CInterfaceInterpolation {
+public:
+    BE(f32) value;
+    BE(f32) target;
+    BE(f32) divisor;
+
+    GC_CONSTRUCTOR(CInterpolationEaseOutDivide);
+    GAME_DESTRUCTOR(CInterpolationEaseOutDivide)
+};
+
+// --- camera actions, records of the game ----------------------------------------------------------------------------
+
+// What the camera does (CCameraActionDefault, ...Anim and ...Area derive from it [hypothesis]): three vectors, taken
+// for CVec objects because they are 0x10 bytes apart [hypothesis], and three values whose roles are not known yet.
+struct CCameraAction {
+    CVec vec_a;
+    CVec vec_b;
+    CVec vec_c;
+    BE(f32) float_a;
+    BE(f32) float_b;
+    BE(s32) result; // what CCameraAction_GetResult returns
+};
+
+// The game's state (0x3C34 bytes); only the distance camera actions share is reached here.
+struct GameWork {
+    BE(u8) fields_not_used_here[0x10];
+    BE(f32) camera_area_distance;
+};
+
+// A record constructed when the program starts (0x18 bytes); roles of the fields not known yet.
+struct GameRecord {
+    BE(s32) state;
+    BE(s32) number; // -1: none [hypothesis]
+    BE(f32) value;
+    BE(s32) not_set_by_constructor;
+    BE(s32) first_count;
+    BE(s32) second_count;
+
+    GC_CONSTRUCTOR(GameRecord)
+    {
+        state = 0;
+        number = -1;
+        value = 0.0f;
+        first_count = 0;
+        second_count = 0;
+    }
+};
+
+#endif
