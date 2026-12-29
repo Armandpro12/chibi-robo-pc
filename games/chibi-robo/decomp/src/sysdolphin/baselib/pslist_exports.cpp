@@ -39,17 +39,10 @@ constexpr text<0x24, global_id::hsd_pslist_linkno_0_linkno_ps_num_link> pslist_l
     (gc::ptr_from_guest_address<BE(u8)>(gc::guest_address(pslist_file_pslist_c.address()) + 0x30))
 
 // --- functions of other units and libraries (guest code) ---------------------------------------------------------
-// A guest function called with the source's arguments (gcsrc::guest_argument converts each one).
-#define PSLIST_GUEST(result, name, id)                                                                                 \
-    constexpr gc::guest_function<id> name##_function{};                                                                \
-    template <class... A> static result name(A... args) {                                                              \
-        return gcsrc::call_guest<result>(name##_function.address(), args...);                                          \
-    }
-PSLIST_GUEST(PTR(void), HSD_Alloc, global_id::hsd_alloc)
-#undef PSLIST_GUEST
-
 // The source passes sizeof (a 64-bit size_t here, which the gateway would pass as a register pair); the original passes
 // a word.
+constexpr gc::guest_function<global_id::hsd_alloc> hsd_alloc{};
+static PTR(void) HSD_Alloc(u32 size) { return gcsrc::call_guest<PTR(void)>(hsd_alloc.address(), size); }
 constexpr gc::guest_function<global_id::msl_memset> msl_memset{};
 template <class D> static void memset(D destination, s32 value, u32 size) {
     gcsrc::call_guest<void>(msl_memset.address(), destination, value, size);

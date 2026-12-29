@@ -72,6 +72,7 @@ typedef struct HSD_PadLibraryData {
     BE(u8) reset_switch_held;
     BE(u8) reset_requested;
     BE(u16) rumble_list_count;
+    BE(u8) padding[2];               /* named: the original's copy of the structure writes it */
     PTR(HSD_PadRumbleNode) rumble_list;
 } HSD_PadLibraryData;
 

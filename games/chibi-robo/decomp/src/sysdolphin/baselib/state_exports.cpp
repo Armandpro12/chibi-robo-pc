@@ -179,7 +179,7 @@ GC_DECOMP_EXPORT(hsd_state_invalidate_primitive, hsd_state::_HSD_StateInvalidate
 GC_DECOMP_EXPORT(hsd_state_set_alpha_update, hsd_state::HSD_StateSetAlphaUpdate, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_state_set_color_update, hsd_state::HSD_StateSetColorUpdate, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_state_set_point_size, hsd_state::HSD_StateSetPointSize, gc::abi::flag_path_marked);
-GC_DECOMP_EXPORT(hsd_state_set_z_mode, hsd_state::HSD_StateSetZMode, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_state_set_z_mode, hsd_state::HSD_StateSetZMode, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_state_set_cull_mode, hsd_state::HSD_StateSetCullMode, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_state_set_line_width, hsd_state::HSD_StateSetLineWidth, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_set_material_shininess, hsd_state::HSD_SetMaterialShininess, gc::abi::flag_none);
