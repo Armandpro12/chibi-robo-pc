@@ -45,7 +45,8 @@ This work is in the development version (branch `dev`), not yet in release 0.1.1
 - **Verified**: it was compared with the recompiled function on real calls of the game, in both versions, without any
   difference, and on enough cases.
 - **Same machine code**: built with the original compiler, it gives exactly the original's instructions. Some of these
-  are not running in the game yet.
+  are not running in the game yet. That compiler (CodeWarrior for GameCube) is proprietary: this project neither
+  includes it nor links to it, and you do not need it to build or play the game.
 
 The bars count functions; the share of the code is written beside them. It is lower because the functions done first
 are smaller than the average. The image is updated with each batch of functions. Batch by batch:
