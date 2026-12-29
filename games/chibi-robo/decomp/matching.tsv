@@ -643,7 +643,7 @@ HSD_JObjSetSPtclCallback	GGTP01	801CD170	matched	GC/1.3.2	base
 HSD_JObjCheckDepend	GGTE01	801C3B4C	matched	GC/1.3.2	base
 HSD_JObjMtxIsDirty	GGTE01	801C3C78	matched	GC/1.3.2	base
 JObjSortAnim	GGTE01	801C4B10	matched	GC/1.3.2	base
-HSD_JObjUnref	GGTE01	801C6CD8	95.1%	GC/1.3.2	base
+HSD_JObjUnref	GGTE01	801C6CD8	matched	GC/1.3.2	base
 HSD_JObjUnrefThis	GGTE01	801C6E20	matched	GC/1.3.2	base
 HSD_JObjAddChild	GGTE01	801C6EC8	92.8%	GC/1.3.2	base
 HSD_JObjGetDObj	GGTE01	801C7014	matched	GC/1.3.2	base
@@ -664,7 +664,7 @@ JObjInfoInit	GGTE01	801C9328	95.7%	GC/1.3.2	base
 HSD_JObjCheckDepend	GGTP01	801C6448	matched	GC/1.3.2	base
 HSD_JObjMtxIsDirty	GGTP01	801C6574	matched	GC/1.3.2	base
 JObjSortAnim	GGTP01	801C740C	matched	GC/1.3.2	base
-HSD_JObjUnref	GGTP01	801C95D4	95.1%	GC/1.3.2	base
+HSD_JObjUnref	GGTP01	801C95D4	matched	GC/1.3.2	base
 HSD_JObjUnrefThis	GGTP01	801C971C	matched	GC/1.3.2	base
 HSD_JObjAddChild	GGTP01	801C97C4	92.8%	GC/1.3.2	base
 HSD_JObjGetDObj	GGTP01	801C9910	matched	GC/1.3.2	base
@@ -893,7 +893,7 @@ HSD_ObjInit	GGTP01	801CD92C	matched	GC/1.3.2	base
 HSD_RObjAlloc	GGTP01	801D4D14	matched	GC/1.3.2	base
 HSD_CObjGetInvViewingMtxPtrDirect	GGTP01	801C3654	matched	GC/1.3.2	base
 CObjRelease	GGTP01	801C445C	matched	GC/1.3.2	base
-MakeTextureMtx	GGTP01	801B37CC	97.4%	GC/1.3.2	base+system
+MakeTextureMtx	GGTP01	801B37CC	matched	GC/1.3.2	base+system
 HSD_FObjInitAllocData	GGTP01	801C46CC	matched	GC/1.3.2	base
 HSD_FObjReqAnimAll	GGTP01	801C4848	matched	GC/1.3.2	base
 HSD_FObjLoadDesc	GGTP01	801C6198	matched	GC/1.3.2	base

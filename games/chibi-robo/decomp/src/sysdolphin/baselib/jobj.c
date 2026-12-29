@@ -14,7 +14,7 @@
  * for HSD_JObjModifyFlags and HSD_JObjSetJSoundCallback. The code was written from the disassembly of both versions
  * (identical in US and PAL, the addresses aside). Assertion lines are the original's, read in its code.
  *
- * NonMatching (CodeWarrior) for one reason in HSD_JObjUnref, HSD_JObjAddChild, HSD_JObjSetCurrent and JObjInfoInit: the
+ * NonMatching (CodeWarrior) for one reason in HSD_JObjAddChild, HSD_JObjSetCurrent and JObjInfoInit: the
  * original places the texts and the jump table of functions not written yet between hsdJObj and the texts these
  * functions use. */
 
