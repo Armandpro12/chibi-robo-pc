@@ -161,6 +161,7 @@ public:
     BE(u8) fields_not_used_here[0x9B0 - 0x980];
     CStatus status;
     BE(u8) fields_not_used_here_b[0x9BC - 0x9B8];
+    // version-differs: ct_10_x_obj_spider_fv (the members after this one are 4 bytes further in the European version)
 #if VERSION == 1
     // European version only: the animation frame its code compares with the current one, to see which frames were
     // passed [hypothesis on the role]. The members before it are at the same offsets in both versions.
