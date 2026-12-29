@@ -1014,7 +1014,10 @@ def decomp_registry(game: str, version: str, disc_root: Path, build_dir: Path, o
                                                                                  decomp_functions.no_return_addresses(
                                                                                      game_cfg, version))
                                                                              if oracle else None,
-                                                                             file_starts=file_starts))
+                                                                             file_starts=file_starts,
+                                                                             paired={
+                                                                                 a: decomp_functions.paired_saves(w)
+                                                                                 for a, w in words.items()}))
     print(f"== Decompiled functions: {len(entries)} registered for {version} ({path.name}), "
           f"{sum(1 for a, _ in entries if fpu.get(a))} with floating-point instructions")
     for line in unregistered_abi_calls(game, game_cfg, {f.name for _, f in entries}, oracle):

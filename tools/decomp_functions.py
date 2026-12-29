@@ -1091,6 +1091,17 @@ def fpu_instructions(ranges: list[tuple[int, bytes]], address: int, size: int) -
     return []
 
 
+def paired_saves(words: list[int]) -> int:
+    """Bit n set for each fN (14..31) that the original (its instruction `words`) saves as a pair on its stack and gives
+    back: psq_st fN, d(r1), 0, 0 and psq_l fN, d(r1), 0, 0 at the same d (registration::paired_fprs, gc_abi.h)."""
+    slots: dict[int, set[tuple[int, int]]] = {60: set(), 56: set()}  # psq_st, psq_l: (register, displacement)
+    for word in words:
+        op, reg = word >> 26, (word >> 21) & 31
+        if op in slots and reg >= 14 and (word >> 16) & 31 == 1 and (word >> 12) & 15 == 0:
+            slots[op].add((reg, word & 0xFFF))
+    return sum(1 << reg for reg in {reg for reg, _ in slots[60] & slots[56]})
+
+
 # Files outside the decompiled sources that decide what an oracle run measures, relative to the repository root
 # (folders: every file below them): the basic-block analysis and the table checks (this file, decomp_common.py, the
 # globals table checks and generation decomp_globals.py, the
@@ -3028,7 +3039,7 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                     asserts: dict[int, list[int]] | None = None, globals: list[str] | None = None,
                     costs: dict[str, int] | None = None, paths: list[str] | None = None,
                     path_names: dict[int, str] | None = None, no_return: list[int] | None = None,
-                    file_starts: list[int] | None = None) -> str:
+                    file_starts: list[int] | None = None, paired: dict[int, int] | None = None) -> str:
     """C++ registration table of `version` (build folder only: it holds addresses). `oracle`: oracle build
     (tools/build.py --oracle), the table also gives the oracle each function's size, its basic blocks (`blocks`,
     code_blocks(): reachable starts, then unreachable ones marked by bit 0) and the hash of the sources
@@ -3046,7 +3057,8 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
     builds, guest addresses in `version` of the functions that do not return (no_return_addresses), given to the
     oracle by gcrt_decomp_oracle_no_return (a synthetic case ends at a call to one of them). `file_starts`: oracle
     builds, the addresses where an enabled function goes on in another file of the generated code
-    (decomp_path_cost.file_starts_for), given by gcrt_decomp_oracle_file_starts (each heads a cost group)."""
+    (decomp_path_cost.file_starts_for), given by gcrt_decomp_oracle_file_starts (each heads a cost group). `paired`:
+    paired_saves() of each function (registration::paired_fprs)."""
     records = records or {}
     blocks = blocks or {}
     # Oracle builds: call_sites() (the oracle records the calls made at these instructions) and assertion_blocks()
@@ -3082,7 +3094,9 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                 "no floating-point instruction" if fpu is not None else "not scanned")
             cost = (costs or {}).get(f.name, 0)
             graph = (path_names or {}).get(a)
-            path = f", &{graph}" if graph else ""
+            pairs = (paired or {}).get(a, 0)
+            path = f", &{graph}" if graph else ", nullptr" if pairs else ""
+            path += f", 0x{pairs:08X}u" if pairs else ""
             note = "; cost by path, mean" if graph else "; guest cost"
             lines.append(f"    {{0x{a:08X}u, &gc_decomp_export_{records.get(f.name, f.name)}, {flags}, {cost}u{path}}}, "
                          f"// {first}{note} {cost / GUEST_COST_FRACTION:.4f} cycles")

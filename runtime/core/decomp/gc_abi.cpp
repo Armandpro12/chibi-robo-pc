@@ -178,6 +178,7 @@ void install(GcrtCpu* g, const registration* table, unsigned count) {
         // Cost by path (gc_path.h): the graph of the original, unless the costs are off or the decompiled code does
         // not mark the original's branches (then the mean, a debt the message below counts).
         cost->address = table[i].address;
+        cost->paired_fprs = table[i].paired_fprs;
         // A graph without conditional branch (a straight-line original with call sites: its call table gives the
         // prefixes of its calls, issue #68) needs no marks: its walk is complete from the entry.
         const bool marked = (table[i].record->flags & flag_path_marked) ||
