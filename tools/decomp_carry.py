@@ -190,9 +190,10 @@ DIRECTIVE = re.compile(rb"^[ \t]*#[^\n]*", re.M)
 SPLICE = re.compile(rb"\\\n")
 # Forms that two compilers, or a compiler and this file, may read differently: a byte order mark, control characters and a
 # carriage return alone, a backslash and spaces at the end of a line, trigraphs and digraphs, raw strings, a header
-# name with a comment mark, and the line number, which a comment on several lines changes.
+# name with a comment mark, the line number, which a comment on several lines changes, and assembly, where the end of a
+# line ends an instruction.
 UNSURE = re.compile(rb"""\A\xef\xbb\xbf|[\x00-\x08\x0b-\x1f\x7f]|\\[ \t]+\n|\?\?[=/'()!<>-]|%:|R"|include[^\n]*<[^>\n]*/[/*]"""
-                    rb"""|__LINE__""")
+                    rb"""|__LINE__|\basm\b""")
 
 
 def code_only(content: bytes) -> bytes:
