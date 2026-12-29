@@ -429,8 +429,26 @@ template <class T> auto va_argument(::gc::ptr<void> where) {
  * the call's guest frame (gc::abi::frame_argument), the guest address of an object given by a host pointer (a field
  * or `this` in guest memory as it is; a local of the decompiled code copied into a slot, and back after the call),
  * or of a copy of an aggregate passed by value. */
-template <class T> T guest_argument(T value) { return value; }
-template <class T> T guest_argument(::gc::be<T> value) { return ::gc::load(value); }
+/* A 64-bit integer the original passes in two registers, said so explicitly: guest_argument refuses a bare one. */
+struct register_pair {
+    ::gc::u64 value;
+};
+/* sizeof is 64 bits here and 32 bits for the original compiler, which converts it to the parameter's type: a wrapper
+ * that forwards its arguments would pass it in two registers and shift the arguments after it. */
+template <class T> constexpr void check_guest_argument() {
+    static_assert(!(std::is_integral_v<T> && sizeof(T) > 4),
+                  "gcsrc: 64-bit integer passed to a guest function, in two registers. If the original passes 32 bits "
+                  "(sizeof), declare the wrapper's parameter as u32; if it passes 64 bits, use gcsrc::register_pair{value}");
+}
+template <class T> T guest_argument(T value) {
+    check_guest_argument<T>();
+    return value;
+}
+template <class T> T guest_argument(::gc::be<T> value) {
+    check_guest_argument<T>();
+    return ::gc::load(value);
+}
+inline ::gc::u64 guest_argument(register_pair pair) { return pair.value; }
 template <class T, auto Id> auto guest_argument(const ::gc::global<T, Id>& global) { return global.address(); }
 
 template <class R, class... A> R call_guest(u32 address, A... args) {

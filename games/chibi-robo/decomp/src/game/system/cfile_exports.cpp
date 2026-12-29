@@ -78,10 +78,14 @@ CFILE_GUEST(s32, ARCClose, global_id::arc_close)
 CFILE_GUEST(PTR(void), OSAllocFromHeap, global_id::os_alloc_from_heap)
 CFILE_GUEST(void, OSFreeToHeap, global_id::os_free_to_heap)
 CFILE_GUEST(void, strcpy, global_id::msl_strcpy)
-CFILE_GUEST(void, memcpy, global_id::msl_memcpy)
 CFILE_GUEST(PTR(void), HeapAllocNamed, global_id::heap_alloc_named)
 CFILE_GUEST(void, HeapFreeBlock, global_id::heap_free_block)
 #undef CFILE_GUEST
+
+// The source passes sizeof (64 bits here); the original passes a word.
+template <class D, class S> static void memcpy(D destination, S source, u32 size) {
+    gcsrc::call_guest<void>(gc::guest_function<global_id::msl_memcpy>{}.address(), destination, source, size);
+}
 
 template <class... A> [[noreturn]] static void OSPanic(A... args) {
     gcsrc::call_guest_no_return(gc::guest_function<global_id::os_panic>{}.address(), args...);
