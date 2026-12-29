@@ -498,7 +498,7 @@ def run_version(args, game: str, game_cfg: dict, bench: Path, version: str, exe:
         console(f"== {version}: tools/ab.py check started, output in {log.name}")
         rc = call_logged(cmd, log, cwd=bench)
         console(f"== {version}: tools/ab.py check returned {rc} (bench verdict of the oracle executable)")
-    play = run_play(args, game, game_cfg, bench, version, exe, out, own, log) if args.play else {}
+    play, play_cut = run_play(args, game, game_cfg, bench, version, exe, out, own, log) if args.play else ({}, {})
     if any(play.values()):
         rc = rc or max(play.values())
     info = {"version": version, "exe": str(exe), "exe_sha1": sha1_file(exe), "scenarios": scenarios,
@@ -512,8 +512,9 @@ def run_version(args, game: str, game_cfg: dict, bench: Path, version: str, exe:
             "gcrt_env": {k: v for k, v in {**env_inherited, **own, **env_cli}.items()
                          if k.upper().startswith("GCRT_")},
             "env_restricted": env_restricted, "allow_env": bool(args.allow_env),
-            # --play: progression scenarios run after the bench, {name: exit code of tools/run.py} (in rc).
-            "play": play}
+            # --play: progression scenarios run after the bench, {name: exit code of tools/run.py, or PLAY_CUT} (in
+            # rc), and {name: why} of those that stopped before their end.
+            "play": play, "play_cut": play_cut}
     (out / f"run-{version}.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     return rc
 
@@ -611,17 +612,47 @@ def stop_children() -> None:
                 proc.kill()
 
 
+PLAY_CUT = 3  # code of a --play scenario that stopped before its end, although tools/run.py returned 0
+
+
+def play_max_seconds(end: int) -> float:
+    """Real-time limit of a --play scenario of `end` frames on an oracle executable. Measured (2026-12-29, 465 functions
+    compared, 6 games at the same time): party reached frame 10744 of 16140 in 1914 s, 0.18 s per frame. 0.3 s per
+    frame leaves room for more functions and for the later frames, plus a margin."""
+    return max(900.0, 0.3 * end + 300.0)
+
+
+def play_cut_reason(run_out: Path) -> str:
+    """Why the --play run of folder `run_out` did not play its scenario to the end ("": it did). tools/run.py returns
+    0 for a run stopped by the real-time limit: the calls it compared are real, but the end of the scenario is
+    missing. Read from run.json: the stop must be the scenario's own, with every checkpoint captured."""
+    try:
+        run = json.loads((run_out / "run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return f"no readable run.json ({type(e).__name__})"
+    reasons = []
+    if run.get("stop") != "Stop: stop requested":
+        reasons.append(run.get("stop") or "no stop line")
+    missing = [c["name"] for c in run.get("checkpoints", []) if c.get("center") is None]
+    if missing:
+        reasons.append(f"{len(missing)} checkpoints not reached, the first one {missing[0]}")
+    return "; ".join(reasons)
+
+
 def run_play(args, game: str, game_cfg: dict, bench: Path, version: str, exe: Path, out: Path,
-             own: dict[str, str], log=None) -> dict[str, int]:
+             own: dict[str, str], log=None) -> tuple[dict[str, int], dict[str, str]]:
     """--play: progression scenarios games/<game>/scenarios/play/<ID>/<name>.scn, in the order given, through
     tools/run.py of the bench checkout (isolated user folder, no sound), writing their oracle files into the same
     folder as the bench's. A scenario with an `after <name>` line starts from the user folder of that scenario's run,
-    which must come earlier in the list. Verdict of each: the exit code of tools/run.py (0 = ok). A scenario whose
+    which must come earlier in the list. Returns the verdict of each, the exit code of tools/run.py (0 = ok) or
+    PLAY_CUT if it stopped before its end, and {name: why} of the latter. A scenario whose
     header asks for other options (--stage, a save of its own) is not run here: give only self-contained ones."""
     import os
+    import scenario as scn_format
     folder = game_cfg["_dir"] / "scenarios" / "play" / version
     done: dict[str, Path] = {}
     codes: dict[str, int] = {}
+    cut: dict[str, str] = {}
     env = dict(os.environ)
     for key, value in own.items():
         env[key] = value
@@ -638,6 +669,7 @@ def run_play(args, game: str, game_cfg: dict, bench: Path, version: str, exe: Pa
             if len(words) >= 2 and words[0] == "after":
                 after = words[1]
         run_out = out / f"play-{name}"
+        limit = args.play_max_seconds or play_max_seconds(scn_format.load(scn).end)
         cmd = [sys.executable, str(bench / "tools" / "run.py"), game, "--version", version, "--exe", str(exe),
                "--audio", "off", "--scenario", str(scn), "--out", str(run_out)]
         if after:
@@ -645,6 +677,8 @@ def run_play(args, game: str, game_cfg: dict, bench: Path, version: str, exe: Pa
                 raise SystemExit(f"--play {name}: needs the user folder of {after!r} ('after' line): list {after} "
                                  f"before it")
             cmd += ["--user-seed", str(done[after] / "user")]
+        # To the executable itself (the last value wins over the one of tools/run.py), so that any bench checkout will do.
+        cmd += ["--", "--max-seconds", f"{limit:g}"]
         print("+", " ".join(cmd), file=log, flush=True)
         if log is None:
             codes[name] = subprocess.run(cmd, cwd=bench, env=env).returncode
@@ -654,8 +688,13 @@ def run_play(args, game: str, game_cfg: dict, bench: Path, version: str, exe: Pa
             print(f"== {version}: play {name}: tools/run.py returned {codes[name]}")
         else:
             console(f"== {version}: play {name}: tools/run.py returned {codes[name]}")
+        reason = play_cut_reason(run_out)
+        if reason:
+            cut[name] = reason
+            codes[name] = codes[name] or PLAY_CUT
+            console(f"== {version}: play {name}: STOPPED BEFORE ITS END ({reason}): this label promotes nothing")
         done[name] = run_out
-    return codes
+    return codes, cut
 
 
 def cmd_hash(args) -> int:
@@ -734,6 +773,12 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                             f"tools/decomp_oracle.py run)")
         else:
             info = json.loads(info_path.read_text(encoding="utf-8"))
+            if info.get("play") and "play_cut" not in info:
+                problems.append(f"{label}/{version}: --play {', '.join(info['play'])} run by an older tool that did not "
+                                f"check that the scenarios reached their end (rerun)")
+            for name, reason in (info.get("play_cut") or {}).items():
+                problems.append(f"{label}/{version}: --play {name} stopped before its end ({reason}): raise "
+                                f"--play-max-seconds or run fewer games at a time, then rerun")
             if info.get("bench_returncode") != 0:
                 problems.append(f"{label}/{version}: bench verdict of the oracle run {info.get('bench_returncode')} "
                                 f"(scenario not ok: crash or regression)")
@@ -2493,6 +2538,9 @@ def main() -> int:
     r.add_argument("--play", metavar="NAME,...",
                    help="also run these progression scenarios (scenarios/play/<ID>/<name>.scn, tools/run.py) on the "
                         "oracle executable, in order, after the bench: more real starting states")
+    r.add_argument("--play-max-seconds", type=float, metavar="S",
+                   help="real-time limit of each --play scenario (default: 0.3 s per frame plus 300 s, at least 900 s); "
+                        "a scenario it stops fails the run, and the report refuses its label")
     r.add_argument("--no-synthetic", action="store_true",
                    help="do not run the synthetic cases (the report then refuses the promotion)")
     r.add_argument("--grid", metavar="DIR", help="run the generated cases of DIR/<ID> (cases --grid) instead of the "
