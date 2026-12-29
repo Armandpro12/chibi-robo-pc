@@ -1003,6 +1003,7 @@ def decomp_registry(game: str, version: str, disc_root: Path, build_dir: Path, o
                                   bool(oracle), allow_no_guest_cost)
     paths, path_names = path_costs_for_build(version, entries, words, recomp_dir, costs, bool(oracle),
                                              path_marked_functions(game_cfg, oracle))
+    paired = decomp_functions.paired_saves_of(words, {a: f.name for a, f in entries})
     file_starts = oracle_file_starts(version, words, recomp_dir) if oracle else None
     decomp_functions.write_if_changed(path, decomp_functions.registry_source(version, entries, oracle=bool(oracle),
                                                                              records=records, blocks=blocks,
@@ -1015,9 +1016,7 @@ def decomp_registry(game: str, version: str, disc_root: Path, build_dir: Path, o
                                                                                      game_cfg, version))
                                                                              if oracle else None,
                                                                              file_starts=file_starts,
-                                                                             paired={
-                                                                                 a: decomp_functions.paired_saves(w)
-                                                                                 for a, w in words.items()}))
+                                                                             paired=paired))
     print(f"== Decompiled functions: {len(entries)} registered for {version} ({path.name}), "
           f"{sum(1 for a, _ in entries if fpu.get(a))} with floating-point instructions")
     for line in unregistered_abi_calls(game, game_cfg, {f.name for _, f in entries}, oracle):
