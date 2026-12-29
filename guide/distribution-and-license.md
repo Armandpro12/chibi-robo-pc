@@ -51,7 +51,8 @@ REL modules, SDK libraries, identified functions and engine behavior.
 ## Legal notice
 
 *Chibi-Robo!* is a trademark of its respective owners. This project is not affiliated with or endorsed by
-Nintendo or skip Ltd. This repository contains no game code or assets, and requires a legally obtained copy of the game.
+Nintendo or skip Ltd. This repository contains no disc image, disc file or game asset; its decompiled source is written
+from the original program. Playing requires a legally obtained copy of the game.
 
 ## Development
 

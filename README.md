@@ -5,7 +5,7 @@
 <h1 align="center">Chibi-Robo! PC</h1>
 
 <p align="center">
-  <b>A native Windows port of <i>Chibi-Robo!</i> (GameCube), made by static recompilation, with nothing emulated at the hardware level.</b><br>
+  <b>A native Windows port of <i>Chibi-Robo!</i> (GameCube), made by static recompilation and now being rewritten as readable C++, with nothing emulated at the hardware level.</b><br>
   <a href="https://github.com/Armandpro12/chibi-robo-pc/releases/latest">Download</a> ·
   <a href="guide/installation.md">Install guide</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
@@ -16,6 +16,7 @@
 
 - [What it is](#what-it-is)
 - [Current state](#current-state)
+- [Decompilation progress](#decompilation-progress)
 - [Download and install](#download-and-install)
 - [Requirements](#requirements)
 - [Help test it](#help-test-it)
@@ -25,14 +26,15 @@
 
 ## What it is
 
-- The game's PowerPC code is recompiled to C, and every Nintendo SDK function that talks to the console hardware is
-  replaced by native PC code. **Nothing is emulated at the hardware level**: no hardware registers, no cycle-driven
+- The game's PowerPC code is recompiled to C (in the development version, readable C++ replaces it function by
+  function), and every Nintendo SDK function that talks to the console hardware is replaced by native PC code. **Nothing is emulated at the hardware level**: no hardware registers, no cycle-driven
   devices, no interpreter.
 - Both the **US** (GGTE01) and **PAL** (GGTP01) versions are supported.
 - **You provide your own disc image.** No disc image, disc file or asset (textures, sounds, models, levels) is in this
   repository or in the installer; the decompiled source may contain the program's own strings and constant tables.
-- Next steps: a fully decompiled C++ game (started: a first dozen functions are rewritten and checked against the
-  recompiled ones, in the source but not yet in release 0.1.1), then multiplayer, a technical remaster (unlimited frame rate, widescreen), mods, a PS Vita port, an Android port and a remaster of models and textures ([ROADMAP.md](ROADMAP.md)).
+- Next steps: a fully decompiled C++ game (under way, see [Decompilation progress](#decompilation-progress); in the
+  source, not yet in release 0.1.1), then multiplayer, a technical remaster (unlimited frame rate, widescreen), mods, a
+  PS Vita port, an Android port and a remaster of models and textures ([ROADMAP.md](ROADMAP.md)).
 
 ## Current state
 
@@ -49,6 +51,22 @@
   graphics hardware, a PC without a GPU (only simulated), and listening and playing by a human.
 
 More detail: [guide/technical.md](guide/technical.md#current-state-in-detail-october-2026) and [ROADMAP.md](ROADMAP.md).
+
+## Decompilation progress
+
+The recompiled code is being rewritten as readable C++, function by function, for the US and PAL versions together.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Armandpro12/chibi-robo-pc/dev/guide/images/decomp-progress.svg" width="760" alt="Decompilation progress: share of the functions rewritten, verified and identical to the original">
+</p>
+
+- **Rewritten**: the C++ function replaces the recompiled one in the development version.
+- **Verified**: it was compared with the recompiled function on real calls of the game, in both versions, without any
+  difference, and on enough cases.
+- **Same machine code**: built with the original compiler, it gives exactly the original's instructions. Some of these
+  are not running in the game yet.
+
+The image is updated with each batch of functions. Details: [ROADMAP.md on `dev`](https://github.com/Armandpro12/chibi-robo-pc/blob/dev/ROADMAP.md).
 
 ## Download and install
 
@@ -129,9 +147,10 @@ The code is **GPL-3.0** ([LICENSE](LICENSE)); some parts are CC0 1.0, or GPL-3.0
 ([details](guide/distribution-and-license.md#license)). The recompiled game code inside the executable is derived from
 the original game and is not licensed by this project. Built on [DolRecomp](https://github.com/ExpansionPak/DolRecomp),
 [Aurora](https://github.com/encounter/aurora), [Dolphin](https://github.com/dolphin-emu/dolphin) (reference and audio
-code) and more: [credits](guide/distribution-and-license.md#credits-and-third-party-software). Most of the code is
+code), names from [cbr_decomp](https://github.com/eavpsp/cbr_decomp), [doldecomp/melee](https://github.com/doldecomp/melee)
+and [xd-decomp](https://github.com/TeamOrre/xd-decomp), and more: [credits](guide/distribution-and-license.md#credits-and-third-party-software). Most of the code is
 written with AI coding agents (Claude) under the direction of the project owner.
 
 *Chibi-Robo!* is a trademark of its respective owners. This is an unofficial fan project, not affiliated with or
-endorsed by Nintendo or skip Ltd. This repository contains no game code or assets, and requires a legally obtained
-copy of the game.
+endorsed by Nintendo or skip Ltd. This repository contains no disc image, disc file or game asset; its decompiled
+source is written from the original program. Playing requires a legally obtained copy of the game.
