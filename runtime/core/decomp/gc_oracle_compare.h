@@ -57,6 +57,17 @@ inline constexpr u32 preserved_cr_mask = 0x00FFF000u;
 // records the size it was compared with.
 inline constexpr u32 default_dead_stack = 0x10000u;
 
+// What a callee left in the second half (ps1) of f14..f31. The EABI preserves these registers as doubles: a library
+// function written in assembly may use them as pairs and give them back with lfd, which restores ps0 alone (the SDK's
+// PSMTXConcat does it to f14, f15 and f31). The original then goes on with the callee's ps1, and so does the decompiled
+// version in production, which makes the same call: the replay of the callee gives it too. A register whose ps0 changed
+// as well was not preserved at all: left as it is, and the final comparison shows it.
+inline void replay_preserved_ps1(const reg_state& before, const reg_state& after, u64 (&ps1)[32]) noexcept {
+    for (unsigned r = 14; r <= 31; r++)
+        if (after.fpr[r] == before.fpr[r] && after.ps1[r] != before.ps1[r])
+            ps1[r] = after.ps1[r];
+}
+
 inline u32 canonical_address(u32 address) noexcept {
     return 0x80000000u | (address & 0x3FFFFFFFu);
 }

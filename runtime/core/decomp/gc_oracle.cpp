@@ -2144,7 +2144,8 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
     }
     // Then the registers the callee may change (EABI volatile): r0, r3..r12, f0..f13, CR0, CR1, CR5..CR7, CTR, XER,
     // and the reservation; the preserved ones are left as they are (a callee that changed them shows in the final
-    // comparison, since the original's final registers come after it).
+    // comparison, since the original's final registers come after it), except the second half of f14..f31, which the
+    // ABI does not cover (replay_preserved_ps1).
     c->gpr[0] = k.after.gpr[0];
     for (unsigned r = 3; r <= 12; r++) {
         c->gpr[r] = k.after.gpr[r];
@@ -2156,6 +2157,11 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
         std::memcpy(&c->fpr[r], &k.after.fpr[r], sizeof(u64));
         std::memcpy(&c->ps1[r], &k.after.ps1[r], sizeof(u64));
     }
+    u64 ps1[32];
+    static_assert(sizeof(ps1) == sizeof(c->ps1));
+    std::memcpy(ps1, c->ps1, sizeof(ps1));
+    oracle::replay_preserved_ps1(k.before, k.after, ps1);
+    std::memcpy(c->ps1, ps1, sizeof(ps1));
     if (k.fpu_changed_hands) {
         // The FPU changed hands inside the callee (e.g. it was the thread's first floating-point instruction since
         // another thread used the FPU): the OS's switch replaced f14..f31 and the FPSCR too, as it does in production
