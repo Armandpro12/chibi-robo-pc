@@ -18,7 +18,11 @@
 #define GAME_GAME_H
 
 #include "decomp/gcsrc.h"
+// A unit of game/system/ includes "cfile.h" before this header: the original compiler searches this path from the unit's
+// own folder only.
+#ifndef GAME_SYSTEM_CFILE_H
 #include "system/cfile.h"
+#endif
 
 #if GC_ORIGINAL_COMPILER
 typedef unsigned long long u64;
@@ -116,7 +120,7 @@ struct HSD_JObj {
     BE(u8) fields_not_used_here_c[4];
     PTR(HSD_JObj) child; // its first child
     BE(u32) flags; // the JOBJ_* flags of game.cpp
-    BE(u8) fields_not_used_here_b[4];
+    PTR(struct HSD_DObj) dobj; // its display objects, unless its flags say it holds something else
     Quaternion rotate;
     Vec scale;
     Vec translate;
@@ -154,11 +158,22 @@ public:
 #endif
 };
 
-// Its constructor stores the vtable only. Where it starts is [hypothesis]: at the earliest 0x7C bytes before its vtable
-// pointer (the colours of an XObj are just before its CJAnim).
+// An archive and what is taken from one of its scenes (CJArchive_SetScene). Its constructor stores the vtable only.
 class CJArchive {
 public:
-    BE(u8) fields_not_used_here[0x7C];
+    PTR(struct HSD_Archive) archive;
+    BE(u8) fields_not_used_here[0x18 - 4];
+    PTR(struct HSD_Joint) joint; // the description of the model's joints
+    PTR(PTR(struct HSD_AnimJoint)) joint_animations; // three lists that end with a null pointer
+    PTR(PTR(struct HSD_MatAnimJoint)) material_animations;
+    PTR(PTR(struct HSD_ShapeAnimJoint)) shape_animations;
+    PTR(struct SceneObject) scene_camera;
+    PTR(struct SceneObject) scene_lights[8];
+    PTR(struct SceneObject) scene_fog;
+    BE(s32) animation_count;
+    BE(s32) camera_animation_count;
+    BE(s32) light_animation_counts[8];
+    BE(s32) fog_animation_count;
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CJArchive);
@@ -192,6 +207,13 @@ public:
     GAME_DESTRUCTOR(CXObj)
 };
 
+// A value to give to one track of a joint (CXObjIntp_AddJointValue).
+struct JointValue {
+    PTR(HSD_JObj) jobj; // null: a free place
+    BE(u32) kind;       // which track: JOINT_TURN_* of system/cobj.h for the rotations
+    BE(f32) value;
+};
+
 // A CXObj with a second joint wrapper (for an interpolation, from the class's name [hypothesis]).
 class CXObjIntp : public CXObj {
 public:
@@ -199,7 +221,8 @@ public:
     BE(u8) fields_not_used_here[0x164 - 0x15C];
     BE(u32) second_color; // red, green, blue in its three high bytes (XObj_FadeColors), the last one 0
     BE(u32) first_color;
-    BE(u8) fields_not_used_here_c[0x1E8 - 0x16C];
+    BE(s32) has_joint_values; // not zero once a value has been added
+    JointValue joint_values[10];
     CJObj interpolated;
 
     GC_CONSTRUCTOR(CXObjIntp);
@@ -266,10 +289,10 @@ public:
     GAME_DESTRUCTOR(CEvtData)
 };
 
-// A stack; which of the three words is its storage, its size and its top is [hypothesis].
+// A stack of words; which of the two numbers is its top is [hypothesis].
 class CStack {
 public:
-    BE(s32) storage;
+    PTR(void) storage; // `size` words of the file heap, or null (CStack_Allocate)
     BE(s32) top;
     BE(s32) size;
     GC_VTABLE_POINTER
@@ -282,11 +305,19 @@ public:
 class CEvt {
 public:
     CEvtData data;
-    BE(u8) fields_not_used_here[0x14];
+    BE(u32) word_0c; // these five are cleared when an event starts (Evt_Start); roles not known yet
+    BE(u32) word_10;
+    BE(u32) word_14;
+    BE(u32) word_18;
+    BE(u32) word_1c;
     CStack stack_a;
     CStack stack_b;
     CStack stack_c;
-    BE(u8) fields_not_used_here_b[0x10];
+    BE(u8) fields_not_used_here[4];
+    BE(u32) word_54;  // the same
+    BE(s16) short_58; // two numbers given with the event, -1: none [hypothesis]
+    BE(s16) short_5a;
+    BE(u8) fields_not_used_here_b[4];
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CEvt);
@@ -404,15 +435,16 @@ public:
 // A camera (0x194 bytes).
 class CCamera {
 public:
-    BE(u8) fields_not_used_here[0x94];
-    CVec vec_a; // roles not known yet: only constructed here, and vec_c set by CCamera_SetVecB4
-    CVec vec_b;
-    CVec vec_c;
+    BE(u8) fields_not_used_here[0x90]; // its HSD camera object (HSD_CObj, 0x8C bytes), then a word
+    PTR(HSD_CObj) source;              // the HSD camera object this one was made from, or null (CCamera_Detach)
+    CVec vec_a; // where the camera is [hypothesis]
+    CVec vec_b; // the point it looks at [hypothesis]
+    CVec vec_c; // CCamera_SetVecB4; roles of this one and of vec_d not known yet
     CVec vec_d;
     BE(u8) fields_not_used_here_b[4];
     BE(f32) fov; // CCamera_SetFov
     BE(u8) fields_not_used_here_d[0xE4 - 0xDC];
-    BE(f32) float_e4; // role not known yet
+    BE(f32) float_e4; // the distance between the two [hypothesis]
     BE(u8) fields_not_used_here_e[0x118 - 0xE8];
     CVec scale;         // CCamera_SetScale
     Mtx34 scale_matrix; // the scaling matrix of `scale`
@@ -431,24 +463,37 @@ public:
     GAME_DESTRUCTOR(CCamera)
 };
 
+// Four 8-bit components, red first (GXColor of the graphics library).
+struct GXColor {
+    BE(u8) r, g, b, a;
+
+    void Set(u8 red, u8 green, u8 blue, u8 alpha)
+    {
+        r = red;
+        g = green;
+        b = blue;
+        a = alpha;
+    }
+};
+
 class CColor {
 public:
-    BE(u32) color; // [hypothesis]: only the vtable pointer after it is reached
+    GXColor color;
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CColor);
     GAME_DESTRUCTOR(CColor)
 };
 
-// The shadow of a light, drawn from a camera of its own (0x23C bytes).
+// The shadow of a light, drawn from a camera of its own (0x1F8 bytes).
 class CShadow {
 public:
-    BE(u8) fields_not_used_here[0x44];
     PTR(HSD_Shadow) hsd_shadow; // the shadow of the light, or null
     BE(s32) in_use;             // not zero when the shadow is in use [hypothesis]
-    BE(u8) fields_not_used_here_b[0xA0 - 0x4C];
+    BE(u32) viewing_rect[0x54 / 4]; // HSD_ViewingRect of sysdolphin/baselib/shadow.h: what the shadow covers
     CCamera camera;
-    BE(u32) fields_not_used_here_c;
+    BE(u8) byte_1f0; // set to 0x80 by CShadow_Init; role not known yet
+    BE(u8) fields_not_used_here[3];
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CShadow);
@@ -460,12 +505,16 @@ class CLight {
 public:
     BE(u8) fields_not_used_here[0xC];
     PTR(CLight) next; // lights are in lists; the field of its HSD light object [hypothesis]
-    BE(u8) fields_not_used_here_b[0xD8 - 0x10];
+    BE(u8) fields_not_used_here_b[0xD4 - 0x10];
+    PTR(HSD_LObj) source; // the HSD light object this one was made from, or null (CLight_Detach)
     CVec vec_a;    // the light's position
     CVec interest; // the point the light aims at
     CVec vec_b;
     CColor color_a;
     CColor color_b;
+    BE(u32) position_object[0x20 / 4]; // the light's own HSD_WObj objects (CLight_Init)
+    BE(u32) interest_object[0x20 / 4];
+    BE(u32) word_158; // cleared by CLight_Init; role not known yet
     CShadow shadow;
     GC_VTABLE_POINTER
 
@@ -476,7 +525,14 @@ public:
 // A texture (0x100 bytes).
 class CTexObj {
 public:
-    BE(u8) fields_not_used_here[0xFC];
+    BE(u32) gx_texture[8]; // the graphics library's texture object (GXTexObj, 0x20 bytes)
+    BE(u32) word_20; // roles of these six words not known yet; the two of pair_28 are copied together
+    BE(u32) word_24;
+    BE(u32) pair_28[2];
+    BE(u32) word_30;
+    BE(u32) word_34;
+    BE(u32) reset_word; // cleared by CTexObj_Init; role not known yet
+    Mtx34 matrices[4]; // identity at first (CTexObj_Init)
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CTexObj);
@@ -579,7 +635,7 @@ public:
 class CGenerator {
 public:
     BE(s32) id;        // -1: none
-    BE(s32) generator; // 0: none
+    PTR(struct HSD_Generator) generator; // null: none
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CGenerator);
