@@ -94,7 +94,7 @@ not listed in `game.toml`, 6 inconsistent data or unsafe file name in the image,
 JRSoftware.InnoSetup`). It contains the game executable of each version, its DLLs, the Visual C++ runtime DLLs,
 `gcextract.exe`, `game.toml` and `THIRD_PARTY_LICENSES.txt`, and no game data. The game executable contains this
 project's runtime (GPL-3.0), third-party code (listed with its licences in `THIRD_PARTY_LICENSES.txt`) and the
-recompiled game code, which is derived from the original game and is not licensed by this project:
+recompiled and decompiled game code, which is derived from the original game and is not licensed by this project:
 
 ```
 py -3 tools/gcextract/build.py
