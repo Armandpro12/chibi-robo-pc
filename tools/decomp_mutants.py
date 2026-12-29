@@ -400,6 +400,7 @@ class Unit:
     headers: dict[Path, tuple[str, str]] = field(default_factory=dict)  # sibling header -> (text, blanked)
     companion: Path | None = None  # a pair's <name>_exports.cpp: compiled in place of `path`, never mutated
     wrappers: dict[str, set[str]] = field(default_factory=dict)  # companion function -> functions of `path` it calls
+    constructors: set[str] = field(default_factory=set)  # rows exported by constructor_entry: no mutant
 
     @property
     def compiled(self) -> Path:
@@ -407,7 +408,11 @@ class Unit:
         return self.companion or self.path
 
 
-EXPORT = re.compile(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,\s*([\w:]+)\s*,")
+# The entry may be a template, gcsrc::method_entry<&Class::method>::call: the method it names.
+EXPORT = re.compile(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,\s*(?:[\w:]*\bmethod_entry<&)?([\w:]+)(?:>::call)?\s*,")
+# gcsrc::constructor_entry<...>: a constructor, whose body is in a header or in a GC_CONSTRUCTOR_OF block, which this
+# tool does not mutate; each run names how many rows that leaves out.
+CONSTRUCTOR = re.compile(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,\s*[\w:]*\bconstructor_entry<")
 COMPANION = "_exports.cpp"
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.M)
 
@@ -421,6 +426,7 @@ def read_unit(path: Path, companion: Path | None = None) -> Unit:
     if not exports:
         exports = {m.group(1): m.group(2).split("::")[-1] for m in EXPORT.finditer(exporting)}
     unit = Unit(path, text, code, functions_in(code), exports, companion=companion)
+    unit.constructors = set(CONSTRUCTOR.findall(exporting))
     if companion:
         # An export may name an entry of the companion that adapts the guest's register arguments and calls the source
         # (lobj_exports.cpp set_position_entry -> HSD_LObjSetPosition): its cases judge the source functions it calls.
@@ -472,7 +478,7 @@ def read_units(folder: Path, companion_only: Iterable[str] = ()) -> list[Unit]:
         unused -= alone
         absent = sorted(f"{row} ({cpp})" for row, cpp in unit.exports.items()
                         if cpp not in defined and not unit.wrappers.get(cpp) and row not in alone)
-        if not unit.exports or absent:
+        if not (unit.exports or unit.constructors) or absent:
             raise SystemExit(f"{companion}: " + (f"exports functions that {source.name} does not define: "
                                                  f"{', '.join(absent)}" if absent else "no GC_DECOMP_EXPORT line"))
         units.append(unit)
@@ -952,6 +958,9 @@ def run(args, oracle) -> int:
         print(f"   functions with no mutant: {', '.join(sorted(missing))}")
     if alone:
         print(f"   written in a companion alone, never mutated: {', '.join(sorted(alone))}")
+    built = selected & {row for u in units for row in u.constructors}
+    if built:
+        print(f"   constructors, never mutated: {len(built)}: {', '.join(sorted(built))}")
     if args.only:
         wanted = re.compile(args.only)
         mutants = [m for m in mutants if wanted.search(m.id)]
