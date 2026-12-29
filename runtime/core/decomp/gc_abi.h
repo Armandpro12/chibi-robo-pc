@@ -75,9 +75,11 @@
 #endif
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <type_traits>
 
 struct GcrtCpu; // runtime/core/cpu/gcrt_cpu.h (C)
@@ -139,6 +141,7 @@ using entry_fn = bool (*)(GcrtCpu* g, u32 address);
 // `path`: graph of the original's conditional branches (registration::path; nullptr: constant cost, or costs off), and
 // the walks that did not end on a return of the original (`path_errors`: the mean `per_call_256ths` was charged).
 // `address`: the function's guest address in this version (install), which its callers' call sites target.
+// `paired_fprs`: not a cost, kept here because each call of the function already carries this state (paired_scope).
 struct guest_cost_state {
     u32 per_call_256ths = 0;
     u32 remainder_256ths = 0;
@@ -148,6 +151,7 @@ struct guest_cost_state {
     u64 path_walks = 0;
     u64 path_errors = 0;
     u32 address = 0;
+    u32 paired_fprs = 0; // registration::paired_fprs, set by install
 };
 
 // One decompiled function, defined next to it by GC_DECOMP_EXPORT.
@@ -189,6 +193,9 @@ struct registration {
     // build from the original's code and DolRecomp's cost groups, tools/decomp_path_cost.py): each call is charged the
     // cycles of the path the decompiled code marks, guest_cost_256ths only after a path error. nullptr: constant cost.
     const path_graph* path = nullptr;
+    // Bit n (14..31): the original's prologue saves fN as a pair (psq_st next to stfd) and its epilogue loads both
+    // halves back (tools/decomp_functions.py paired_saves). See detail::paired_scope.
+    u32 paired_fprs = 0;
 };
 
 // Registers every function of `table` (gcrt_hle_register) and prepares the gateway (guest memory of gc_mem.h, report
@@ -548,6 +555,42 @@ constexpr bool oracle_replaying() noexcept {
 // Guest address, in this build, of the registered decompiled function whose C++ function is `direct`, 0 if none.
 u32 address_of_function(void (*direct)()) noexcept;
 GcrtCpu* current_cpu() noexcept;
+// The second half (ps1) of the registers the original saves as pairs (registration::paired_fprs), around the C++
+// function. The EABI preserves f14..f31 as doubles only: a callee that uses fN in single precision and gives it back
+// with lfd leaves its own value in ps1. An original with psq_st/psq_l hides that from its caller, and the C++ function,
+// which never touches these registers, must do the same. ps1 goes through the single-precision word psq_st writes (GQR0
+// = 0, floats; a denormal is stored as 0). Like the original's own psq_st and psq_l, both ends claim an FPU this thread
+// does not hold. Nothing to give back when an exception unwinds the call (call_no_return).
+struct paired_scope {
+    explicit paired_scope(u32 fprs) noexcept : fprs_(fprs) {
+        if (!fprs_)
+            return;
+        claim_fpu_if_off();
+        exceptions_ = std::uncaught_exceptions();
+        const registers r = registers_of(current_cpu());
+        for (unsigned n = 14; n <= 31; n++)
+            if ((fprs_ >> n) & 1u) {
+                const f32 single = static_cast<f32>(r.ps1[n]);
+                saved_[n - 14] = std::fpclassify(single) == FP_SUBNORMAL ? 0.0f : single;
+            }
+    }
+    ~paired_scope() {
+        if (!fprs_ || std::uncaught_exceptions() != exceptions_)
+            return;
+        claim_fpu_if_off();
+        const registers r = registers_of(current_cpu());
+        for (unsigned n = 14; n <= 31; n++)
+            if ((fprs_ >> n) & 1u)
+                r.ps1[n] = static_cast<f64>(saved_[n - 14]);
+    }
+    paired_scope(const paired_scope&) = delete;
+    paired_scope& operator=(const paired_scope&) = delete;
+
+private:
+    u32 fprs_;
+    int exceptions_ = 0;
+    std::array<f32, 18> saved_{};
+};
 
 #if defined(GC_DECOMP_ORACLE)
 // Oracle executable only (build option GCRT_DECOMP_ORACLE, tools/build.py --oracle; gc_oracle.cpp): what the oracle
@@ -617,6 +660,7 @@ template <auto Fn> bool entry(GcrtCpu* g, u32 address) {
 #endif
     {
         const detail::path_scope path(detail::guest_cost<Fn>, false); // the walk of the original's path (gc_path.h)
+        const detail::paired_scope pairs(detail::guest_cost<Fn>.paired_fprs);
         if (detail::crosscheck_enabled) {
             u32 gpr[11];
             f64 fpr[9], ps1[9];
@@ -835,6 +879,7 @@ template <class R, class... A> R call_address(u32 address, A... args) {
             // A plain C++ call: the callee's guest cost is charged here, its entry is not reached.
             static const guest_cost_state no_cost{};
             const detail::path_scope path(e->cost ? *e->cost : no_cost, true); // the callee's own walk (gc_path.h)
+            const detail::paired_scope pairs(e->cost ? e->cost->paired_fprs : 0u);
             if constexpr (std::is_void_v<R>) {
                 reinterpret_cast<pointer>(e->direct)(args...);
                 if (detail::guest_cost_enabled && e->cost)
@@ -876,6 +921,7 @@ template <auto Fn, class... A> auto call(A... args) {
     if (!detail::guest_cost<Fn>.registered)
         detail::note_unregistered_call(detail::guest_cost<Fn>, detail::export_name<Fn>);
     const detail::path_scope path(detail::guest_cost<Fn>, true); // Fn's own walk (gc_path.h)
+    const detail::paired_scope pairs(detail::guest_cost<Fn>.paired_fprs);
     if constexpr (std::is_void_v<decltype(Fn(args...))>) {
         Fn(args...);
         if (detail::guest_cost_enabled)

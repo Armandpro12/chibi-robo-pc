@@ -1525,6 +1525,7 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
         // The walk of the original's path (gc_path.h), as the gateway does it in production.
         const export_record* record = gc::abi::find(f.address);
         const gc::abi::detail::path_scope path(record && record->cost ? *record->cost : s_no_cost, false);
+        const gc::abi::detail::paired_scope pairs(record && record->cost ? record->cost->paired_fprs : 0u);
         invoke(registers_of(g));
         if (path.walk.graph)
             s_path_last = path_result{true, gc::abi::detail::path_complete(path.walk),
