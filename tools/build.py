@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import zlib
 from pathlib import Path
 
@@ -1090,6 +1091,15 @@ def decomp_globals_table(game: str, game_cfg: dict, version: str, disc_root: Pat
 DECOMP_EXPORT = re.compile(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,")
 
 
+def decomp_version_number(game: str, version: str) -> str:
+    """version_number of `version` in games/<game>/matching.toml ("" if the game has none, or not for that version)."""
+    path = tc.load_game(game)["_dir"] / "matching.toml"
+    if not path.is_file():
+        return ""
+    versions = tomllib.loads(path.read_text(encoding="utf-8")).get("versions", {})
+    return str(versions.get(version, {}).get("version_number", ""))
+
+
 def decomp_excluded_sources(game: str, oracle: dict | None = None) -> list[Path]:
     """Decompiled sources that this build leaves out: every .cpp of games/<game>/decomp/src whose exported functions
     (GC_DECOMP_EXPORT) are all rows of the functions table that are not enabled in this build (status disabled, and
@@ -1165,6 +1175,9 @@ def configure_and_build(game: str, version: str, config: str, disc_root: Path, r
     # --decomp-enable): compiled into oracle builds only, never into a production build.
     tests = tc.load_game(game)["_dir"] / "decomp" / "oracle_tests"
     defs["GCRT_DECOMP_TEST_DIR"] = tests.as_posix() if oracle and tests.is_dir() else ""
+    # The VERSION macro of the decompiled sources: the number the original compiler gets (tools/mwcc_match.py). Always
+    # set, empty when the game has no matching.toml.
+    defs["GCRT_DECOMP_VERSION_NUMBER"] = decomp_version_number(game, version)
     # Always set (empty list included): sources of rows not enabled in this build are not compiled.
     excluded = decomp_excluded_sources(game, oracle)
     defs["GCRT_DECOMP_EXCLUDE"] = ";".join(x.as_posix() for x in excluded)

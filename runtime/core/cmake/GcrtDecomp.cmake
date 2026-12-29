@@ -82,4 +82,10 @@ function(gcrt_add_decompiled_code target)
     set_source_files_properties(${decomp_sources} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-ffp-contract=off")
   endif()
   set_source_files_properties(${decomp_sources} PROPERTIES INCLUDE_DIRECTORIES "${registry_dir}")
+  # The game version for the few sources whose layout or code depends on it: the macro VERSION, with the value the
+  # original compiler gets (tools/mwcc_match.py). Not defined when the game gives no number: such a source must refuse
+  # to compile without it (#ifndef VERSION, #error), since #if VERSION == 0 would be true.
+  if(NOT "${GCRT_DECOMP_VERSION_NUMBER}" STREQUAL "")
+    set_source_files_properties(${decomp_sources} PROPERTIES COMPILE_DEFINITIONS "VERSION=${GCRT_DECOMP_VERSION_NUMBER}")
+  endif()
 endfunction()
