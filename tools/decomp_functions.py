@@ -3086,13 +3086,33 @@ def oracle_hash_inputs(game_cfg: dict, negative: Path | None = None) -> list[tup
     return out
 
 
+def known_size_lines(game_cfg: dict) -> list[str]:
+    """One line per known function start of each version, with the sizes its sources give (known_entries: symbol maps,
+    transposition reports, gap tables). They decide what the oracle is told of a callee's stack arguments
+    (stack_reads_of_program). The sizes as read, not the text of the files: a comment, a name or a similarity that
+    changes says nothing about a verdict. A version whose sources are missing has one line that says so (its build is
+    refused by known_entries itself)."""
+    out = []
+    for v in sorted(v["game_id"] for v in game_cfg.get("versions", [])):
+        try:
+            sizes = known_entries(game_cfg, v).sizes
+        except SystemExit:
+            out.append(f"{v} no symbol sources")
+            continue
+        for (module, address), by in sorted(sizes.items()):
+            out.append(f"{v} {module} {address:08X} {','.join(f'{s:X}' for s in sorted({s for s in by.values() if s}))}")
+    return out
+
+
 def hash_shared_inputs(h, game_cfg: dict, dolrecomp: str) -> None:
     """Adds to `h` the inputs of an oracle verdict that are not files: `dolrecomp` (dolrecomp_state), the functions
-    that never return and the globals table. Also read by tools/decomp_proof.py common_hash."""
+    that never return, the known sizes (known_size_lines) and the globals table. Also read by tools/decomp_proof.py
+    common_hash."""
     h.update(b"dolrecomp " + dolrecomp.encode() + b"\n")
     # Functions that never return ([decomp.no_return]): they decide the assertion blocks of the report.
     for name, per_version in sorted((game_cfg.get("decomp", {}).get("no_return") or {}).items()):
         h.update(f"no_return {name} {sorted((per_version or {}).items())}\n".encode())
+    h.update("\n".join(["known sizes", *known_size_lines(game_cfg), ""]).encode())
     # The globals table (tools/decomp_globals.py): the addresses the decompiled code reads and writes.
     import decomp_globals  # noqa: E402
     gpath = decomp_globals.table_path(game_cfg)
@@ -3104,7 +3124,8 @@ def oracle_sources_hash(game_cfg: dict, negative: Path | None = None) -> str:
     """SHA-1 of what an oracle verdict is about: the decompiled sources (games/<game>/decomp/src, every file), the
     oracle and gateway code (runtime/core/decomp), the wrong variants of a negative build, the tools and runtime
     files that decide the block analysis, the block hooks and how the original runs (ORACLE_HASHED_TOOLS), the state
-    of the DolRecomp checkout (dolrecomp_state), the globals table ([decomp] globals, tools/decomp_globals.py),
+    of the DolRecomp checkout (dolrecomp_state), the known function sizes (known_size_lines), the globals table
+    ([decomp] globals, tools/decomp_globals.py),
     and the name, module, addresses and size of every row of the functions table (not its status columns, which the
     promotion writes).
     Line ends are normalized (a checkout with CRLF gives the same hash). tools/build.py --oracle compiles it into the

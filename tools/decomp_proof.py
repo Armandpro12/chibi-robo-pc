@@ -35,7 +35,8 @@ function and version:
   unit    SHA-256 of the row (name, module, address in that version, size) and of the function's source unit: the file
           that holds its GC_DECOMP_EXPORT and the headers it includes from the decompiled folders, transitively
   common  SHA-1 of what every function shares: oracle_hash_inputs of tools/decomp_functions.py without the units and
-          without the rows of the table, plus the checkout of the recompiler, [decomp.no_return] and the globals table.
+          without the rows of the table, plus the checkout of the recompiler, [decomp.no_return], the known function
+          sizes and the globals table.
           Not oracle_sources_hash: that one holds every unit and every row, so one changed line would touch all
   sources oracle_sources_hash of the promoted results and the labels: where the line comes from, never compared
 The file only grows: a line is about one state of the code, so going back to that code finds its proof again.

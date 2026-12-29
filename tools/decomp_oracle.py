@@ -1142,6 +1142,47 @@ def verdict(a: dict | None, min_cases: int, saturation: int = 0, problems: list[
     return True, f"{a['compared']} comparisons, {n} distinct cases, {cov}, 0 differences"
 
 
+STACK_REVIEWS = "stack_calls_reviewed.tsv"  # next to the functions table
+
+
+def unchecked_stack_calls(game_cfg: dict, versions: list[str], results: dict[str, dict]) -> tuple[list[str], dict]:
+    """(lines for the report, {name: reasons not to promote it}) of the functions that made a call whose stack arguments
+    the oracle could not check (stack_words_unchecked: a word left out was not seen). In each version, such a function is
+    promoted only if it is byte-matched (decomp/matching.tsv, every row at its address), or if the call was read against
+    the assembly: a row `name version digest note` of STACK_REVIEWS, whose digest is that of the function's source unit
+    (decomp_proof.unit_digest), so that a changed source asks for a new reading."""
+    import decomp_proof
+    folder = df.config(game_cfg)[0].parent
+    rows = {n: [ln.split("\t") for ln in (folder / n).read_text(encoding="utf-8").splitlines() if ln and ln[0] != "#"]
+            if (folder / n).exists() else [] for n in ("matching.tsv", STACK_REVIEWS)}
+    status: dict[tuple[str, str], set[str]] = {}
+    for p in rows["matching.tsv"]:
+        if len(p) > 3:
+            status.setdefault((p[1], p[2]), set()).add(p[3])
+    reviewed = {tuple(p[:3]) for p in rows[STACK_REVIEWS] if len(p) > 3 and p[3].strip()}
+    roots, units = decomp_proof.source_roots(game_cfg), decomp_proof.source_units(game_cfg)
+    lines, refused = [], {}
+    for f in df.read_table(game_cfg):
+        for v in versions:
+            count = (results[v].get(f.name) or {}).get("stack_words_unchecked", 0)
+            if not count:
+                continue
+            address = f"{f.addresses.get(v) or 0:08X}"
+            unit = units.get(f.name, [])
+            digest = (decomp_proof.unit_digest(f, v, decomp_proof.unit_files(unit[0], roots), roots)
+                      if len(unit) == 1 else "no-single-source-unit")
+            if status.get((v, address if f.module == "dol" else f"{f.module}:{address}")) == {"matched"}:
+                state = "matched"
+            elif len(unit) == 1 and (f.name, v, digest) in reviewed:
+                state = f"read against the assembly ({STACK_REVIEWS})"
+            else:
+                state = f"NOT PROMOTED: neither matched nor read against the assembly ({STACK_REVIEWS}: {f.name} {v} {digest})"
+                refused.setdefault(f.name, []).append(f"{v}: {count} calls whose stack arguments are not checked, neither "
+                                                      f"matched nor read against the assembly")
+            lines.append(f"  {f.name} {v}: {count} calls, {state}")
+    return lines, refused
+
+
 # Problem of read_results (its count and the function's name before it).
 CASE_COST_DIFFERS = ("synthetic cases whose cost by path differs from the original's cycles (ORACLE-PATH-CASE ... MISMATCH "
                      "in stdout)")
@@ -1645,6 +1686,10 @@ def cmd_report(args) -> int:
             ok_all = False
             reasons.append("not every version was read (--versions)")
         proposed[f.name] = (ok_all, reasons)
+    stack_lines, stack_refused = unchecked_stack_calls(game_cfg, versions, results)
+    for name, reasons in stack_refused.items():
+        if name in proposed:
+            proposed[name] = (False, [*proposed[name][1], *reasons])
     import decomp_grid
     triage = Path(args.grid_triage) if args.grid_triage else game_cfg["_dir"] / "decomp" / "grid_triage.tsv"
     grid = None
@@ -1666,8 +1711,9 @@ def cmd_report(args) -> int:
         addresses = {f.name: f.addresses[v] for f in functions if f.module == "dol" and f.addresses.get(v) is not None}
         grid_results[v], p = read_grid_results(bench, game, grid_labels, v, current["sources"], seen, addresses, kinds)
         unread += [f"grid: {x}" for x in p]
+    grid_stack_refused = unchecked_stack_calls(game_cfg, versions, grid_results)[1]
     for f in functions if not unread else ():
-        if f.kind != "replaced" or proposed[f.name][0]:
+        if f.kind != "replaced" or proposed[f.name][0] or f.name in {**stack_refused, **grid_stack_refused}:
             continue
         pairs = [(results[v].get(f.name), grid_results[v].get(f.name)) for v in versions]
         if all(fully_compared(a, g, args.max_not_compared) for a, g in pairs):
@@ -1698,6 +1744,10 @@ def cmd_report(args) -> int:
         else:
             state = f"stays {f.status}: " + " | ".join(reasons)
         print(f"{f.name}: {state}")
+    if stack_lines:
+        print("\nCalls whose stack arguments the oracle cannot check (callee with variable arguments, or outside the DOL): "
+              "a word left out was not seen")
+        print("\n".join(stack_lines))
     if args.closure:
         import build  # noqa: E402  (tools/build.py)
         print("\nCall closure (tools/decomp_functions.py switching_reach, proven jump tables followed):")
