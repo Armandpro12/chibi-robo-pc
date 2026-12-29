@@ -17,10 +17,11 @@
   <a href="https://github.com/Armandpro12/chibi-robo-pc/issues">Issues</a>
 </p>
 
-- **Made by static recompilation**, and now being rewritten as readable C++.
+- **Made by static recompilation**, and now being rewritten as readable C++ (in the development version, not yet in
+  release 0.1.1).
 - **US and PAL** versions, native saves, configurable keyboard and gamepads.
 - **You provide your own disc image.** No disc image, disc file or asset (textures, sounds, models, levels) is in this
-  repository or in the installer.
+  repository or in the installer; the decompiled source may contain the program's own strings and constant tables.
 - **Next**: finish the C++ version, then multiplayer, a technical remaster (unlimited frame rate, widescreen), mods,
   PS Vita, Android, and remastered models and textures.
 
