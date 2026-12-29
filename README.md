@@ -56,8 +56,9 @@ Checking the download, updating and uninstalling: [installation guide](guide/ins
 
 ## License
 
-The code is **GPL-3.0** ([LICENSE](LICENSE)), with [exceptions](guide/distribution-and-license.md#license); the
-recompiled game code inside the executable is not licensed by this project. Built on
+The project's own code is **GPL-3.0** ([LICENSE](LICENSE)), with
+[exceptions](guide/distribution-and-license.md#license). The recompiled and decompiled game code is derived from the
+original game and is not licensed by this project. Built on
 [DolRecomp](https://github.com/ExpansionPak/DolRecomp), [Aurora](https://github.com/encounter/aurora),
 [Dolphin](https://github.com/dolphin-emu/dolphin) and
 [other projects](guide/distribution-and-license.md#credits-and-third-party-software). Most of the code is written with
