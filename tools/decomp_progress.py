@@ -1749,7 +1749,7 @@ def progress_image(out: dict, versions: list[str]) -> str:
     size = one("bytes", {v: t["bytes"] for v, t in tot.items()})
     rows = []
     for label, color, count, code in (
-            ("Rewritten in C++, running in the development version", "#8250df",
+            ("Rewritten in C++, built into the development version", "#8250df",
              one("functions in the build", {v: t["functions_done"] + t["functions_replaced"] for v, t in tot.items()}),
              one("bytes in the build", {v: t["bytes_done"] + t["bytes_replaced"] for v, t in tot.items()})),
             ("Verified against the original on every version", "#1a7f37",
@@ -1836,6 +1836,8 @@ def main() -> int:
     ns = ap.parse_args()
     if ns.progress_image is not None and (ns.version or ns.module):
         ap.error("--progress-image covers every version and module")
+    if (ns.roadmap or ns.check_roadmap) and (ns.version or ns.module):
+        ap.error("--roadmap and --check-roadmap cover every version and module")
     if ns.require_fresh and not ns.proof:
         ap.error("--require-fresh goes with --proof")
     root = (ns.root or tc.ROOT).resolve()
@@ -1950,12 +1952,14 @@ def main() -> int:
             good, stale = check_roadmap(path.read_text(encoding="utf-8"), num)
             import decomp_progress_image as image
             picture = tc.ROOT / image.DEFAULT_PATH
-            if path == tc.ROOT / "ROADMAP.md" and picture.is_file():
+            readme = tc.ROOT / "README.md"
+            quoted = readme.is_file() and image.DEFAULT_PATH in readme.read_text(encoding="utf-8")
+            if path == tc.ROOT / "ROADMAP.md" and (quoted or picture.is_file()):
                 try:
                     current = progress_image(out, all_ids)
                 except ConfigError as e:
                     current = str(e)
-                same = picture.read_text(encoding="utf-8") == current
+                same = picture.is_file() and picture.read_text(encoding="utf-8") == current  # missing: stale
                 (good if same else stale).append(f"{image.DEFAULT_PATH}: progress image"
                                                  + ("" if same else ": run --progress-image"))
             for line in good:

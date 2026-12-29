@@ -76,10 +76,10 @@ agent before each merge, and the project owner's validation at the end of each s
   rounding of `runtime/core/decomp/gc_float.h` (Force25Bit, ForceSingle and NI_madd_msub of its interpreter,
   Copyright 2009 Dolphin Emulator Project, and its approximate reciprocal square root, ApproximateReciprocalSquareRoot
   of Common/FloatUtils.cpp, Copyright 2018 Dolphin Emulator Project) comes to this project through DolRecomp's helpers.
-- [cbr_decomp](https://github.com/eavpsp/cbr_decomp) — function names in `games/chibi-robo/symbols/` come from its
-  `decomp_dtk_main` folder (CC0 1.0). Thanks to its author for the groundwork.
-- [doldecomp/melee](https://github.com/doldecomp/melee) — names of sysdolphin (HSD) functions in
-  `games/chibi-robo/symbols/`. Names only, reused with its maintainers' permission
+- [cbr_decomp](https://github.com/eavpsp/cbr_decomp) — function names in `games/chibi-robo/symbols/` and in the decompiled source
+  come from its `decomp_dtk_main` folder (CC0 1.0); a file that also follows its structure says so in its header. Thanks to its author for the groundwork.
+- [doldecomp/melee](https://github.com/doldecomp/melee) — names of sysdolphin (HSD) functions, structures and
+  fields in `games/chibi-robo/symbols/` and in the decompiled source. Names only, reused with its maintainers' permission
   ([doldecomp/melee#3681](https://github.com/doldecomp/melee/issues/3681#issuecomment-6375433261)); none of its code or
   comments is copied. Thanks to the Melee decompilation team.
 - [xd-decomp](https://github.com/TeamOrre/xd-decomp) (CC0 1.0) — a second reference to check the sysdolphin
