@@ -2,13 +2,13 @@
 
 Where the project stands, what has been done and what remains. Updated at every milestone.
 
-**Last update: 2026-10-28.**
+**Last update: 2026-12-29.**
 
 Legend: ✅ done · 🟡 in progress or partly done · ⬜ not started
 
 ## The plan at a glance
 
-The project moves through seven stages, **strictly one after the other**. A stage starts only once the previous
+The project moves through eight stages, **strictly one after the other**. A stage starts only once the previous
 one has been validated.
 
 | # | Stage | Goal | State |
@@ -264,6 +264,12 @@ third batch (`lobj.c`).
   which leaves them unverified all the same. These counts leave out two kinds of cases a first run showed to be wrong,
   now refused: a function whose frame is larger than the stack a synthetic case leaves out (11 false differences), and a
   case whose run does not end.
+  On the 278 functions enabled since the eighth batch (US = PAL): 418 gates in 101 functions, 231 cases, 185 of them reaching
+  their block (over eight executables), 32 of the 101 functions with every block compared and no difference. Two
+  functions show differences that come from the cases (`HSD_MtxGetRotationMtx`, `HSD_MtxSRTQuat`: a simulated callee
+  writes no memory, so the local it should fill keeps what the stack held, which is not the same in the two versions).
+  In a third (`HSD_TObjSetupVolatileTev`), the oracle measures the original one cycle short when two simulated calls
+  follow each other directly (issue #94). None of the three is counted.
 - **Results** (at D1): over the five reference scenarios, the twelve verified functions were compared 7,402,837 times in US
   and 7,774,037 in PAL (every call compared), without a difference, together with their synthetic cases; all their
   blocks were covered (some branches only by the synthetic cases). The oracle also checks that every byte stored by
@@ -547,6 +553,10 @@ third batch (`lobj.c`).
   hypotheses in `games/chibi-robo/symbols/supplement.tsv`, outside the maps.
 - A function counts as decompiled only once it is `verified`; one that already replaces its recompiled version but is
   not verified yet (`unverified`) is shown in a separate column.
+  Counted apart and never added to the verified figure, 78 more functions have every reachable block compared with the
+  original and no difference, in both US and PAL, but from too few distinct game states or, for some of their blocks,
+  only from generated ones (`tools/decomp_oracle.py report --record-covered`). This shows no known difference; it does
+  not verify them.
 - **Oracle triage** (`tools/decomp_triage.py`, local, read-only): groups the oracle's stored differences of a label
   into classes (function, sort of difference, location with its field name, shape) without concluding on a cause;
   on the stored negative witnesses and the anomalies of batch 6 it finds the classes written by hand, in US and PAL.

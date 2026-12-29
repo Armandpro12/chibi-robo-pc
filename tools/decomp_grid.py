@@ -2334,7 +2334,10 @@ def gate_case(function: str, label: str, safe: SafeCase) -> list[str] | None:
     cursor = 0x10
     for r in regions:
         lo, hi = safe.extents.get(r, (0, 4))
-        lo, hi = min(lo, 0), max(hi, 4)
+        # a field set for a path the last walk did not take is part of the object too: past the extent, it would land
+        # in the next object or outside the area
+        fields = [s for s in safe.assign if s[0] == "fld" and s[1] == r]
+        lo, hi = min([lo, 0] + [s[2] for s in fields]), max([hi, 4] + [s[2] + s[3] for s in fields])
         base[r] = cursor - lo
         cursor = (cursor + hi - lo + 7) & ~7
     if cursor > MAX_AREA:

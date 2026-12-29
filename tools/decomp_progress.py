@@ -6,7 +6,7 @@ Usage:
                                         [--routes] [--closure] [--function NAME|ADDRESS[,...]] [--top N]
                                         [--cov ID:NAME:PATH ...] [--cov-hooks ID:PATH ...]
                                         [--parity] [--proof [--require-fresh]] [--proof-file PATH]
-                                        [--roadmap] [--check-roadmap [PATH]]
+                                        [--roadmap] [--check-roadmap [PATH]] [--progress-image [PATH]]
 
   --list              also print every function left to decompile, and every automatic name found in the
                       decompiled code (file:line)
@@ -48,6 +48,8 @@ Usage:
                       matched/matchable, per unit of matching.toml; reconstructed stripped functions), in its
                       words, ready to paste. Every version is
                       read: a number that differs between versions is a problem (exit 1)
+  --progress-image    write the image the README shows (default guide/images/decomp-progress.svg); --check-roadmap
+                      on the ROADMAP.md of the checkout also fails if that image is not up to date
   --check-roadmap     exit 1 if a number of ROADMAP.md (or PATH) differs from --roadmap's; each phrase found is listed
 
 Exit codes: 0 report printed; 1 --require-complete, --require-readable or --require-fresh not met; 2 usage or configuration error, or an input of --routes
@@ -1135,6 +1137,11 @@ def print_text(out: dict, want_list: bool) -> None:
           + (" (" + ", ".join(f"{k} {n}" for k, n in r["by_kind"].items()) + ")" if r["by_kind"] else ""))
     for h in r["hits"]:
         print(f"  {h['file']}:{h['line']}: {h['text']} ({h['kind']})")
+    if "covered" in out:
+        import decomp_proof as dp
+        print("\n" + dp.covered_line(out["covered"]))
+        if want_list:
+            print("\n".join(f"  {n}" for n in out["covered"]["functions"]))
     if out["warnings"]:
         print(f"\nWarnings ({len(out['warnings'])}):")
         for w in out["warnings"]:
@@ -1702,6 +1709,9 @@ def roadmap_figures(out: dict, cfg: dict, versions: list[str]) -> tuple[list[str
         pick("matched", {v: oc[v]["matched"] for v in versions if v in oc}, fmt_n)
         pick("checked", {v: oc[v]["rows"] for v in versions if v in oc}, fmt_n)
         pick("matchable", {v: oc[v]["matchable"] for v in versions if v in oc}, fmt_n)
+    covered = out.get("covered", {})
+    if covered.get("file_present"):  # a local file: without it the number is unknown, not 0
+        num["covered"] = fmt_n(len(covered["functions"]))
     num["stripped"] = fmt_n(sum(len(names) for _, names in out.get("reconstructed_stripped", [])))
     units = []
     for name, per in unit_matching(cfg, versions):
@@ -1727,7 +1737,40 @@ def roadmap_figures(out: dict, cfg: dict, versions: list[str]) -> tuple[list[str
                     f"in US and in PAL ({', '.join(units)})"]
     phrases.append(f"{num['stripped']} reconstructed stripped functions (removed by the original linker, rebuilt for "
                    f"the original compiler only so that a unit's data match; counted apart)")
+    if "covered" in num:
+        phrases.append(f"{num['covered']} more functions have every reachable block compared with no difference")
     return phrases, num, problems
+
+
+def progress_image(out: dict, versions: list[str]) -> str:
+    """The progress image (tools/decomp_progress_image.py). One picture for every version: ConfigError if a number
+    differs between them."""
+    import decomp_progress_image as image
+    tot = {v: out["versions"][v]["total"] for v in versions}
+    oc = out.get("original_compiler", {}).get("versions", {})
+
+    def one(what: str, per: dict[str, int]) -> int:
+        v = same_in_all(per)
+        if v is None:
+            raise ConfigError(f"progress image: {what} differs between the versions: {per}")
+        return v
+
+    functions = one("functions", {v: t["functions"] for v, t in tot.items()})
+    size = one("bytes", {v: t["bytes"] for v, t in tot.items()})
+    rows = []
+    for label, color, count, code in (
+            ("Rewritten in C++, built into the development version", "#8250df",
+             one("functions in the build", {v: t["functions_done"] + t["functions_replaced"] for v, t in tot.items()}),
+             one("bytes in the build", {v: t["bytes_done"] + t["bytes_replaced"] for v, t in tot.items()})),
+            ("Verified against the original on every version", "#1a7f37",
+             one("verified functions", {v: t["functions_done"] for v, t in tot.items()}),
+             one("verified bytes", {v: t["bytes_done"] for v, t in tot.items()})),
+            ("Same machine code as the original (original compiler)", "#0969da",
+             one("matched functions", {v: oc.get(v, {}).get("matched", 0) for v in versions}),
+             one("matched bytes", {v: oc.get(v, {}).get("matched_bytes", 0) for v in versions}))):
+        rows.append({"label": label, "color": color, "count": count, "bytes": code,
+                     "percent_functions": pct(count, functions) or 0.0, "percent_bytes": pct(code, size) or 0.0})
+    return image.progress_svg(rows, functions, size, versions)
 
 
 # Phrases of ROADMAP.md read by --check-roadmap: (name, pattern, keys of the groups). Whitespace may span lines.
@@ -1742,6 +1785,7 @@ ROADMAP_PATTERNS = [
     ("strict twins", r"of\s+which\s+([\d,]+)\s+are\s+strict\s+twins", ("strict_twins",)),
     ("matchable", r"([\d,]+)\s+of\s+([\d,]+)\s+matchable\s+functions\s+match", ("matched", "matchable")),
     ("checked", r"([\d,]+)\s+of\s+([\d,]+)\s+give\s+the\s+original\s+machine\s+code", ("matched", "checked")),
+    ("fully compared", r"([\d,]+)\s+more\s+functions\s+have\s+every\s+reachable\s+block\s+compared", ("covered",)),
     ("stripped", r"([\d,]+)\s+reconstructed\s+stripped\s+functions", ("stripped",)),
 ]
 
@@ -1750,6 +1794,8 @@ def check_roadmap(text: str, num: dict) -> tuple[list[str], list[str]]:
     """(ok lines, stale lines) for every phrase of ROADMAP_PATTERNS and every "`unit.c` N of M" found in `text`."""
     good, stale = [], []
     for name, pattern, keys in ROADMAP_PATTERNS:
+        if not any(k in num for k in keys):  # not known here: neither up to date nor stale
+            continue
         for m in re.finditer(pattern, text):
             line = text.count("\n", 0, m.start()) + 1
             diffs = [f"{k} {m.group(i + 1)} -> {num[k]}" for i, k in enumerate(keys)
@@ -1791,14 +1837,21 @@ def main() -> int:
     ap.add_argument("--parity", action="store_true", help="masked code of the rows between the versions")
     ap.add_argument("--proof", action="store_true", help="verified rows: fresh, stale or unknown proof")
     ap.add_argument("--require-fresh", action="store_true", help="with --proof: exit 1 on a stale-unit row")
-    ap.add_argument("--proof-file", type=Path, help="local digest file to read instead of [decomp] proof_digests")
+    ap.add_argument("--proof-file", type=Path, help="local digest file to read instead of [decomp] proof_digests; the "
+                    "coverage digests are read beside it")
     ap.add_argument("--roadmap", action="store_true",
                     help="print the numbers ROADMAP.md quotes, in its words (verified, percentages, matching), ready "
                          "to paste")
     ap.add_argument("--check-roadmap", nargs="?", const="ROADMAP.md", metavar="PATH",
                     help="exit 1 if a number quoted by ROADMAP.md (or PATH, relative to the checkout) differs from "
                          "the current one; lists each phrase found")
+    ap.add_argument("--progress-image", nargs="?", const="", metavar="PATH",
+                    help="write the progress image of the README (default guide/images/decomp-progress.svg)")
     ns = ap.parse_args()
+    if ns.progress_image is not None and (ns.version or ns.module):
+        ap.error("--progress-image covers every version and module")
+    if (ns.roadmap or ns.check_roadmap) and (ns.version or ns.module):
+        ap.error("--roadmap and --check-roadmap cover every version and module")
     if ns.require_fresh and not ns.proof:
         ap.error("--require-fresh goes with --proof")
     root = (ns.root or tc.ROOT).resolve()
@@ -1874,20 +1927,40 @@ def main() -> int:
         except (dg.GraphError, ValueError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+    import decomp_proof as dp
+    game = dict(cfg["game"], decomp=dict(cfg["game"]["decomp"], functions=str(cfg["table"])))
+    src = cfg["decomp_dir"] / "src"
+    digests = ns.proof_file.resolve() if ns.proof_file else dp.proof_path(game, root)
+    # The coverage digests are about the table of the checkout, so not with --table.
+    if rows is not None and not (ns.table or ns.routes or ns.closure or ns.parity or ns.proof):
+        try:
+            out["covered"] = dp.covered_report(game, dp.covered_path(digests), all_ids, src,
+                                               root / "external" / "DolRecomp", root)
+        except SystemExit as e:
+            warnings.append(f"functions fully compared but not verified: not counted: {e}")
     if ns.parity or ns.proof:
-        import decomp_proof as dp
-        game = dict(cfg["game"], decomp=dict(cfg["game"]["decomp"], functions=str(cfg["table"])))
-        src = cfg["decomp_dir"] / "src"
         try:
             if ns.parity:
                 out["parity"] = dp.parity_report(game, {v: disc_root(cfg, v) for v in all_ids}, src)
             if ns.proof:
-                digests = ns.proof_file.resolve() if ns.proof_file else dp.proof_path(game, root)
                 out["proof"] = dp.proof_report(game, digests, all_ids if ns.require_fresh else versions, src,
                                                root / "external" / "DolRecomp", root)
         except SystemExit as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+    if ns.progress_image is not None:
+        import decomp_progress_image as image
+        path = Path(ns.progress_image or image.DEFAULT_PATH)
+        path = path if path.is_absolute() else tc.ROOT / path
+        try:
+            text = progress_image(out, all_ids)
+        except ConfigError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        path.write_text(text, encoding="utf-8", newline="\n")
+        print(f"progress image written: {rel_path(path)}")
+        if not (ns.roadmap or ns.check_roadmap):
+            return 0
     if ns.roadmap or ns.check_roadmap:
         phrases, num, problems = roadmap_figures(out, cfg, all_ids)
         for p in problems:
@@ -1898,6 +1971,21 @@ def main() -> int:
             path = Path(ns.check_roadmap)
             path = path if path.is_absolute() else tc.ROOT / path
             good, stale = check_roadmap(path.read_text(encoding="utf-8"), num)
+            if "covered" not in num:
+                print("UNCHECKED: the count of functions fully compared but not verified (no local coverage digests: "
+                      "--proof-file, or decomp_oracle.py report --record-covered)")
+            import decomp_progress_image as image
+            picture = tc.ROOT / image.DEFAULT_PATH
+            readme = tc.ROOT / "README.md"
+            quoted = readme.is_file() and image.DEFAULT_PATH in readme.read_text(encoding="utf-8")
+            if path == tc.ROOT / "ROADMAP.md" and (quoted or picture.is_file()):
+                try:
+                    current = progress_image(out, all_ids)
+                except ConfigError as e:
+                    current = str(e)
+                same = picture.is_file() and picture.read_text(encoding="utf-8") == current  # missing: stale
+                (good if same else stale).append(f"{image.DEFAULT_PATH}: progress image"
+                                                 + ("" if same else ": run --progress-image"))
             for line in good:
                 print(f"ok    {line}")
             for line in stale:

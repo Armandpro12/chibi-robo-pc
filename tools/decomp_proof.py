@@ -49,6 +49,13 @@ stays promoted by the full report only. See PROOF_LIMITS for what `fresh` does n
 --require-fresh refuses a `stale-unit`; `stale-shared` and `unknown` stay reports (they block the close of a batch or a
 release, not a merge: notes/decisions.md, 2026-11-02).
 
+Coverage digests. The functions fully compared but not verified (rule: tools/decomp_oracle.py) are listed the same way
+in a file beside the first one, COVERED_NAME, by report --record-covered. The file holds the last report only: it is
+replaced whole, so a function a later report finds different is gone, and renamed (withdraw_covered) when a later
+report refuses to write a list. A labels cell with `grid:` says that some blocks only ran on generated cases; one with
+`aside:`, here or in the proof digests, names a label left out on purpose and why. A row counts while it is not
+`verified` and is `fresh` in EVERY version.
+
 No code of the game is written anywhere: only states, counts, names, addresses and hashes.
 """
 
@@ -75,6 +82,7 @@ VERSION_MARK = re.compile(r"//.*\bversion-differs:\s*([A-Za-z_][A-Za-z0-9_]*)")
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 DIGEST_COLUMNS = ["name", "version", "unit", "common", "sources", "labels"]
+COVERED_NAME = "coverage-digests.tsv"  # beside the proof digests
 NO_DISC = "disc not extracted"
 VOLATILE = sum(1 << r for r in (0, *range(3, 13)))  # registers a call may change (PowerPC EABI)
 PARITY_IGNORES = [
@@ -541,7 +549,7 @@ def read_proofs(path: Path | None) -> Proofs:
     return proofs
 
 
-def pending_proofs(game_cfg: dict, path: Path, names: list[str], versions: list[str], sources: str,
+def pending_proofs(game_cfg: dict, path: Path | None, names: list[str], versions: list[str], sources: str,
                    labels: list[str]) -> tuple[list[str], list[str]]:
     """Lines of the promoted `names` not in the local file yet, and the names with no source unit. Writes nothing: the
     promotion computes them before it touches the table, so that a failure here leaves the table as it was. Neither
@@ -575,6 +583,69 @@ def append_proofs(path: Path, lines: list[str]) -> int:
         with path.open("a", encoding="utf-8", newline="\n") as out:
             out.write(("" if tail == b"\n" else "\n") + head + "\n".join(lines) + "\n")
     return len(lines)
+
+
+def covered_path(proofs: Path | None) -> Path | None:
+    """The coverage digests, beside the proof digests."""
+    return proofs.with_name(COVERED_NAME) if proofs else None
+
+
+def record_covered(game_cfg: dict, bench: Path, covered: dict[str, bool], versions: list[str], sources: str,
+                   labels: list[str], grid_labels: list[str]) -> str:
+    """Replaces the coverage digests by `covered` ({name: some blocks only ran on generated cases}); what was done."""
+    path = covered_path(proof_path(game_cfg, bench))
+    if path is None:
+        return "--record-covered: no [decomp] proof_digests in game.toml: nothing written"
+    lines, missing = [], []
+    for generated in (False, True):
+        names = [n for n, g in covered.items() if g == generated]
+        cell = [*labels, *(f"grid:{x}" for x in grid_labels if generated)]
+        found, without = pending_proofs(game_cfg, None, names, versions, sources, cell)
+        lines += found
+        missing += without
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    part.write_text("# " + "\t".join(DIGEST_COLUMNS) + "\n" + "".join(f"{x}\n" for x in lines), encoding="utf-8",
+                    newline="\n")
+    part.replace(path)
+    return (f"--record-covered: {len(covered) - len(missing)} functions written to {shown_path(path, bench)} (local "
+            f"file, not in Git)" + (f"; no single source unit, left out: {', '.join(missing)}" if missing else ""))
+
+
+def withdraw_covered(game_cfg: dict, bench: Path) -> str:
+    """Renames the coverage digests, so that nothing counts them any more, and says what was done."""
+    path = covered_path(proof_path(game_cfg, bench))
+    if path is None or not path.exists():
+        return "--record-covered: no previous list to withdraw"
+    kept = path.with_name(path.name + ".withdrawn")
+    path.replace(kept)
+    return (f"--record-covered: the previous list is withdrawn, no longer counted (renamed "
+            f"{shown_path(kept, bench)}): this report could not confirm it")
+
+
+def covered_report(game_cfg: dict, path: Path | None, versions: list[str], src: Path | None = None,
+                   external: Path | None = None, root: Path | None = None) -> dict:
+    """The rows fully compared but not verified whose digests are current in every version of `versions`."""
+    proofs = read_proofs(path)
+    roots = source_roots(game_cfg, src)
+    units = source_units(game_cfg, src)
+    common = common_hash(game_cfg, units, src, external)
+    names, stale = [], []
+    for f in df.read_table(game_cfg):
+        if f.kind != "replaced" or not any((f.name, v) in proofs.records for v in versions):
+            continue
+        fresh = all(proof_state(f, v, proofs, units, roots, common)[0] == FRESH for v in versions)
+        (names if fresh else stale).append(f.name)
+    return {"file": shown_path(path, root) if path else None, "file_present": proofs.exists,
+            "damaged_lines": proofs.damaged, "functions": names, "stale": stale}
+
+
+def covered_line(report: dict) -> str:
+    if not report["file_present"]:
+        return "Fully compared, not verified: unknown (no local file; decomp_oracle.py report --record-covered)"
+    return (f"Fully compared, not verified (counted apart, never added): {len(report['functions'])} functions, "
+            f"in every version" + (f"; {len(report['stale'])} recorded for code that has changed since, or not in "
+                                   f"every version: not counted" if report["stale"] else ""))
 
 
 def proof_state(f: df.Function, version: str, proofs: Proofs, units: dict[str, list[Path]], roots: list[Path],
