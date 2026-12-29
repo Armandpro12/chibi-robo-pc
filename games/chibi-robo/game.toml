@@ -78,7 +78,7 @@ functions = "decomp/functions.tsv"
 guest_cost = "decomp/guest_cost.tsv"
 # Indirect calls whose targets are proven (relative to games/<game>/): tools/build.py follows them in the closure of
 # calls of each decompiled function (issue #65) and refuses a function whose closure meets any other indirect call
-# (tools/decomp_functions.py indirect_call_targets).
+# (tools/decomp_functions.py indirect_call_targets), unless observed_calls covers it.
 indirect_calls = "decomp/indirect_calls.tsv"
 # Indirect calls without a proof whose target the oracle saw called without a wait (relative to games/<game>/): accepted
 # by a build that has guest fibers (tools/build.py check_thread_switching). Written by tools/decomp_oracle.py report

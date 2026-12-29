@@ -299,6 +299,7 @@ class Fn:
     replaced: dict = field(default_factory=dict)  # version -> status (replaced_statuses: replaced, not verified)
     cands: dict = field(default_factory=dict)    # version -> (starts whose code equals the reference, full list?)
     gated: dict = field(default_factory=dict)    # version -> (address, level): gap address enabled by the oracle only
+    sizes: dict = field(default_factory=dict)    # version -> size given by the table where it is not `size`
 
     def label(self, vid: str) -> str:
         a = self.addr.get(vid)
@@ -708,6 +709,12 @@ def apply_table(cfg: dict, fns: list[Fn] | None, rows: list[dict], warnings: lis
                 warnings.append(f"{loc}:{n}: size {row['size']} differs from the inventory (0x{f.size:X} = "
                                 f"{f.size}): not counted")
                 continue
+        own = {vid: row[f"s:{vid}"] for vid, _ in cfg["versions"] if row.get(f"s:{vid}", "") not in ("", "-")}
+        try:
+            f.sizes.update({vid: parse_size(text) for vid, text in own.items()})
+        except ValueError:
+            warnings.append(f"{loc}:{n}: unreadable size of one version ({', '.join(own.values())}): not counted")
+            continue
         kind = dcom.status_kind(status, cfg["statuses"])
         if kind not in ("done", "replaced"):
             if kind is None:
@@ -747,13 +754,7 @@ def apply_table(cfg: dict, fns: list[Fn] | None, rows: list[dict], warnings: lis
                 else:
                     pending.append((n, f, vid, a, f"gap-{gated[1]}-oracle", (kind, status)))
                 continue
-            own = row.get(f"s:{vid}", "")
-            try:
-                size = f.size if own in ("", "-") else parse_size(own)
-            except ValueError:
-                warnings.append(f"{loc}:{n}: unreadable {vid} size {own}: not counted in {vid}")
-                continue
-            why, how = check_table_address(cfg, f, vid, a, by_version[vid], maps[vid], size)
+            why, how = check_table_address(cfg, f, vid, a, by_version[vid], maps[vid], f.sizes.get(vid, f.size))
             if why:
                 warnings.append(f"{loc}:{n}: {vid} address {a[1]:X} of {row.get('name', '?')} not counted: {why}")
             else:
@@ -1007,7 +1008,7 @@ def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict
     for f in fns or []:
         for vid, a in f.addr.items():
             if a is not None:
-                size_at[(vid, (f.module, a))] = f.size  # a REL function's address is its offset in its module
+                size_at[(vid, (f.module, a))] = f.sizes.get(vid, f.size)  # a REL function's address is its offset in its module
     rel_modules = {f.module for f in fns} - {"dol"} if fns is not None else None
     all_ids = [v for v, _ in cfg["versions"]]
     seen = set()

@@ -1206,6 +1206,7 @@ def paired_saves_of(words: dict[int, list[int]], names: dict[int, str]) -> dict[
 ORACLE_HASHED_TOOLS = ["tools/decomp_functions.py", "tools/decomp_common.py", "tools/decomp_globals.py",
                        "tools/symbols.py", "tools/build.py",
                        "tools/patches/dolrecomp", "runtime/core/cpu", "runtime/core/hle/native_os.c",
+                       "runtime/core/hle/native_irq.c", "runtime/core/hle/guest_fibers.c",
                        "runtime/core/cmake/GcrtDecomp.cmake", "runtime/core/cmake/GcrtRecomp.cmake", "CMakeLists.txt"]
 
 
@@ -1223,8 +1224,9 @@ def thread_switching_natives(path: Path = THREAD_SWITCHING_NATIVES) -> set[str]:
 
 
 # What decides whether a thread switches while a decompiled function calls guest code: an observation made with other
-# versions of these files says nothing about a wait today.
-THREAD_SWITCHING_SOURCES = ("thread_switching_natives.txt", "native_os.c", "native_irq.c", "guest_fibers.c")
+# versions of these files says nothing about a wait today. All in ORACLE_HASHED_TOOLS, so results read against the
+# current sources come from an executable made of the current ones.
+THREAD_SWITCHING_SOURCES = ("native_os.c", "native_irq.c", "guest_fibers.c")
 OBSERVED_COLUMNS = ("version", "site", "target", "function", "label", "sources", "switching")
 
 
@@ -1264,7 +1266,8 @@ def read_observed_calls(game_cfg: dict) -> list[dict]:
             continue
         row = dict(zip(OBSERVED_COLUMNS, cells))
         try:
-            if len(cells) != len(OBSERVED_COLUMNS) or not all(cells) or row["version"] not in columns:
+            if len(cells) != len(OBSERVED_COLUMNS) or not all(cells) or row["version"] not in columns \
+                    or not re.fullmatch("[0-9a-f]{12}", row["sources"]):
                 raise ValueError
             row["site"], row["target"] = int(row["site"], 16), int(row["target"], 16)
         except ValueError:
@@ -1286,8 +1289,8 @@ def observed_call_targets(game_cfg: dict, version: str, dol: Path,
     """({site: targets}, the stale sites) of [decomp] observed_calls for `version`: the targets the oracle saw
     called there without the thread being parked. Seen, not proven: tools/build.py check_thread_switching says what
     that allows (every target is followed, those of a stale site too: they can only refuse). Each row is checked against the program: the site is an indirect call of the original of `function`
-    and the target is code of the DOL (a target in a REL is never recorded); a row that does not hold refuses the
-    build. A row made with another thread_switching_digest() is out of date; a site
+    and the target is a known function start of the DOL (a target in a REL is never recorded); a row that does not
+    hold refuses the build. That the oracle really ran is not checked here: a row is written by the tool, not by hand. A row made with another thread_switching_digest() is out of date; a site
     with no other row is stale, except with `allow_stale` (an oracle build, the one that records it again)."""
     rows = [r for r in read_observed_calls(game_cfg) if r["version"] == version]
     if not rows:
@@ -1295,6 +1298,7 @@ def observed_call_targets(game_cfg: dict, version: str, dol: Path,
     import symbols as sy  # noqa: E402
     ranges = sy.Image.from_dol(dol).ranges
     table = {f.name: f for f in read_table(game_cfg)}
+    known = known_entries(game_cfg, version).sizes
     current = thread_switching_digest()
     out: dict[int, set[int]] = {}
     fresh: set[int] = set()
@@ -1307,8 +1311,8 @@ def observed_call_targets(game_cfg: dict, version: str, dol: Path,
             errors.append(f"{site:08X}: not in {r['function']}, a function of the functions table")
         elif blob is None or site % 4 or not is_indirect_call(_word(blob, site - base)):
             errors.append(f"{site:08X} in {r['function']}: not an indirect call")
-        elif target % 4 or _code_of(ranges, target)[1] is None:
-            errors.append(f"{site:08X}: target {target:08X} is not code of the DOL")
+        elif ("dol", target) not in known:
+            errors.append(f"{site:08X}: target {target:08X} is not the start of a known function of the DOL")
         else:
             out.setdefault(site, set()).add(target)
             if allow_stale or r["switching"] == current:

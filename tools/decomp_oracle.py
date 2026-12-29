@@ -503,7 +503,6 @@ def run_version(args, game: str, game_cfg: dict, bench: Path, version: str, exe:
         rc = rc or max(play.values())
     info = {"version": version, "exe": str(exe), "exe_sha1": sha1_file(exe), "scenarios": scenarios,
             "bench_returncode": rc, "sources": df.oracle_sources_hash(game_cfg),
-            "switching": df.thread_switching_digest(),  # report --record-observed
             "dolrecomp": df.dolrecomp_state(),
             "synthetic": None if args.no_synthetic or not synth.is_dir() else synthetic_hash(game_cfg, synth),
             "grid": bool(args.grid),
@@ -1521,6 +1520,10 @@ def cmd_report(args) -> int:
         if all(registered[v].get(label) is None for label in labels) and not p:
             problems.append(f"{v}: none of the labels {', '.join(labels)} holds results for this version (run "
                             f"--versions, or add a label of {v})")
+    if not args.record_observed:
+        kept = sorted({(r["version"], r["function"]) for r in df.read_observed_calls(game_cfg)})
+        problems += [f"{v}: {name} has lines in observed_calls and a callee of it waited here: report --record-observed "
+                     "removes them" for v, name in kept if waited_calls(results.get(v, {}).get(name, {}))]
     after = {v: after_no_return(game, game_cfg, v) for v in versions}
     for v in versions:
         if isinstance(after[v], dict):
@@ -1719,11 +1722,12 @@ def cmd_report(args) -> int:
     if not args.no_kinds:
         decomp_grid.report_kinds(sys.modules[__name__], game_cfg, bench, game, labels + grid_labels, versions)
     if args.record_observed:
-        refused = problems or observed_refusals(bench, game, labels, versions, registered)
+        waited, unread_waits = waits(bench, game, labels, versions, results, expected["sources"])
+        refused = problems + unread_waits
         if refused:
             print(f"--record-observed refused: {refused[0]}{' ...' if len(refused) > 1 else ''}")
             return 2
-        for line in record_observed(game_cfg, game, versions, results, labels, expected["sources"], args.dry_run):
+        for line in record_observed(game_cfg, versions, results, waited, labels, expected["sources"], args.dry_run):
             print(line)
     if args.record_covered:
         refused = unread or weaker or temporary_disables(game_cfg)
@@ -1782,27 +1786,47 @@ def cmd_report(args) -> int:
     return exit_code
 
 
-def observed_refusals(bench: Path, game: str, labels: list[str], versions: list[str], registered: dict) -> list[str]:
-    """Why the runs of `labels` say nothing about a wait today: made with other files deciding the thread switches
-    (df.thread_switching_digest), or by an older tool that did not note them."""
-    out = []
+def waited_calls(rec: dict) -> int:
+    """Calls of a summary or an aggregate in which a callee of the original waited: its thread was parked, or the switch
+    could not happen there and was refused."""
+    return int(rec.get("parked_in_original", 0)) + int(rec.get("refused_switches", 0))
+
+
+def waits(bench: Path, game: str, given: list[str], versions: list[str], results: dict,
+          sources: str) -> tuple[dict[tuple[str, str], str], list[str]]:
+    """({(version, function): label} of the functions a callee of which waited, what could not be read): in the results
+    of the report, and in every other label of the bench made from `sources`, so that leaving a label out hides
+    nothing."""
+    out = {(v, name): "this report" for v in versions for name, a in results[v].items() if waited_calls(a)}
+    unread = []
+    root = oracle_dir(bench, game, "x", "x").parent.parent
+    skip = {folder_key(root / label / v) for label in given for v in versions}
     for v in versions:
-        for label in labels:
-            if registered[v].get(label) is None:
+        for path in sorted(root.glob(f"*/{v}/oracle-*.jsonl")):
+            if folder_key(path.parent) in skip:
                 continue
-            info = json.loads((oracle_dir(bench, game, label, v) / f"run-{v}.json").read_text(encoding="utf-8"))
-            if info.get("switching") != df.thread_switching_digest():
-                out.append(f"{label}/{v}: run with other thread switching files ({info.get('switching') or 'not noted'}): "
-                           "run it again")
-    return out
+            with path.open("rb") as f:
+                try:
+                    if json.loads(f.readline()).get("sources") != sources:
+                        continue
+                    for line in f:
+                        kind = RECORD_KIND.search(line)
+                        if kind and kind[1] == b"summary":
+                            cut = line.find(b',"fingerprints":[')  # the starting states, most of the line
+                            rec = json.loads(line if cut < 0 else line[:cut] + b"}")
+                            if waited_calls(rec):
+                                out.setdefault((v, rec["function"]), f"label {path.parent.parent.name}")
+                except (ValueError, KeyError, TypeError, AttributeError) as e:
+                    unread.append(f"label {path.parent.parent.name}/{v}, {path.name}: unreadable ({e})")
+    return out, unread
 
 
-def record_observed(game_cfg: dict, game: str, versions: list[str], results: dict, labels: list[str], sources: str,
-                    dry_run: bool) -> list[str]:
+def record_observed(game_cfg: dict, versions: list[str], results: dict, waited: dict[tuple[str, str], str],
+                    labels: list[str], sources: str, dry_run: bool) -> list[str]:
     """Adds to [decomp] observed_calls the targets the oracle saw at indirect calls without a proof, and returns what to
     print. Kept: a target of the DOL, called by the original of a function compared with no difference in that version.
-    A function some call of which was parked is left out: one of its callees waits, and nothing says which. A row
-    already there is replaced (same version, site and target), never removed: an old target can still refuse."""
+    A function of `waited` (waits) is left out and loses the rows it had: one of its callees waits, and nothing says
+    which. Any other row stays (an old target can still refuse), replaced when it is seen again."""
     import symbols as sy  # noqa: E402
     path = df.observed_calls_path(game_cfg)
     if path is None:
@@ -1812,15 +1836,21 @@ def record_observed(game_cfg: dict, game: str, versions: list[str], results: dic
     before = len(rows)
     out = []
     for v in versions:
-        manifest = tc.ROOT / "generated" / game / v / "manifest.json"
+        manifest = tc.ROOT / "generated" / game_cfg["_dir"].name / v / "manifest.json"
         disc = Path(json.loads(manifest.read_text(encoding="utf-8"))["disc_root"])
         dol = disc / game_cfg["code"]["dol"]
         proven = df.indirect_call_targets(game_cfg, v, dol, df._layout(game_cfg, disc))
         ranges = sy.Image.from_dol(dol).ranges
-        seen, parked, elsewhere = 0, [], 0
+        known = df.known_entries(game_cfg, v).sizes
+        seen, elsewhere = 0, 0
+        dropped = [key for key, r in rows.items() if r["version"] == v and (v, r["function"]) in waited]
+        for key in dropped:
+            del rows[key]
+        left_out = sorted(name for version, name in waited if version == v and results[v].get(name, {}).get("call_targets"))
         for name, a in sorted(results[v].items()):
             f = table.get(name)
-            if f is None or f.module != "dol" or f.addresses.get(v) is None or a["mismatches"] or not a["compared"]:
+            if f is None or f.module != "dol" or f.addresses.get(v) is None or a["mismatches"] or not a["compared"] \
+                    or (v, name) in waited:
                 continue
             sites = {}
             for site, targets in a.get("call_targets", {}).items():
@@ -1828,12 +1858,9 @@ def record_observed(game_cfg: dict, game: str, versions: list[str], results: dic
                 if site not in proven and f.addresses[v] <= site < f.addresses[v] + f.size_in(v) \
                         and blob is not None and df.is_indirect_call(df._word(blob, site - base)):
                     sites[site] = targets
-            if sites and a["parked_in_original"]:
-                parked.append(name)
-                continue
             for site, targets in sites.items():
                 for t in targets:
-                    if df._code_of(ranges, t)[1] is None:
+                    if ("dol", t) not in known:
                         elsewhere += 1
                         continue
                     seen += 1
@@ -1841,8 +1868,10 @@ def record_observed(game_cfg: dict, game: str, versions: list[str], results: dic
                                         "label": ",".join(labels), "sources": sources[:12],
                                         "switching": df.thread_switching_digest()}
         out.append(f"--record-observed, {v}: {seen} targets seen without a wait at indirect calls without a proof"
-                   + (f"; {elsewhere} outside the DOL, not recorded" if elsewhere else "")
-                   + (f"; left out, a call was parked: {', '.join(parked)}" if parked else ""))
+                   + (f"; {elsewhere} not a known function of the DOL, not recorded" if elsewhere else "")
+                   + (f"; {len(dropped)} rows removed, a callee waits" if dropped else "")
+                   + (f"; left out, a callee waits: {', '.join(f'{n} ({waited[v, n]})' for n in left_out)}"
+                      if left_out else ""))
     if dry_run:
         return out + ["--record-observed --dry-run: nothing written"]
     text = path.read_text(encoding="utf-8") if path.exists() else ""

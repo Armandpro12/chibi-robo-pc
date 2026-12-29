@@ -328,7 +328,7 @@ third batch (`lobj.c`).
   switch threads (list in `runtime/core/hle/thread_switching_natives.txt`; proven jump tables
   are followed, and so are the indirect calls whose targets are proven, `games/chibi-robo/decomp/indirect_calls.tsv`).
   A function that leads to any other indirect call is refused too, unless the build has guest fibers and the oracle saw a
-  target of that call run without a wait (`games/chibi-robo/decomp/observed_calls.tsv`, empty so far). A
+  target of each such call run without a wait (`games/chibi-robo/decomp/observed_calls.tsv`, empty so far). A
   nested call that keeps an interrupt waiting for more than one guest second stops with a message (the limit is set
   in production builds too). Batch 2 enables the first functions that call recompiled code (four `tev.c` state setters calling the GX library and `memcpy`): its
   production title-boot run makes 485,714 (US) and 283,963 (PAL) nested calls, with no failure, no deferred or refused

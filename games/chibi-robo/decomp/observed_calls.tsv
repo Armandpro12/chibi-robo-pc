@@ -3,7 +3,8 @@
 # only, no game data. One line per version, call site and target:
 #   version    the version the oracle ran
 #   site       guest address of the indirect call, in the original of `function` (a line of functions.tsv)
-#   target     guest address it called, in a call compared with no difference and during which no thread was parked
+#   target     start of the function it called, in a call compared with no difference. No call of `function` ever waited
+#              in the runs of those sources: one that does removes its lines
 #   label, sources   the oracle run and the fingerprint of the sources it was made from
 #   switching  digest of the runtime files that decide the thread switches (THREAD_SWITCHING_SOURCES); a line made with
 #              other files is out of date: a production build no longer counts it, an oracle build does, to record it again
