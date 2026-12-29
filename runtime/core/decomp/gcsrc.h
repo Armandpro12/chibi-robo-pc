@@ -114,13 +114,31 @@ void* __va_arg(va_list list, u8 type);
  *   GC_VTABLE_POINTER              where the original compiler puts the vtable pointer (nothing here: it is implicit)
  *   GC_VIRTUAL_CALL(object, m)(…)  a virtual call the original makes: object->m(…)
  *   GC_MEMBER_CALL(object, C::m)(…) a call the original makes to a member function named with its class (no virtual
- *                                  dispatch): object->C::m(…). A call the original inlines is written as a plain call. */
+ *                                  dispatch): object->C::m(…). A call the original inlines is written as a plain call.
+ *
+ * Constructors: the original compiler constructs the bases, stores the vtable pointer, then constructs the members, on
+ * its own. In the clang companion a constructor is an ordinary member function (gc_construct_<Class>), so that no host
+ * object is ever created over guest memory and no host vtable is written; the same steps are then written out, in the
+ * original's order. The macros of these steps leave nothing for the original compiler:
+ *   GC_CONSTRUCTOR(Class)            the constructor in its class: GC_CONSTRUCTOR(C); or GC_CONSTRUCTOR(C) { … }
+ *   GC_CONSTRUCTOR_OF(Class)         its definition outside the class: GC_CONSTRUCTOR_OF(C) { steps, then the body }
+ *   GC_CONSTRUCT(Class, object)      constructs a base (object: *this) or a member with Class's constructor: one the
+ *                                    original inlines, or one the companion defines as a guest call
+ *   GC_CONSTRUCT_CALL(Class, object) the same for a constructor of this unit that the original calls
+ *   GC_SET_VTABLE(vtable)            stores the vtable pointer; `vtable`: the companion's gc::global of that vtable
+ * Export one with GC_DECOMP_EXPORT(name, gcsrc::constructor_entry<&C::gc_construct_C>::call, flags): it takes the object
+ * and returns it, as the original does. */
 #ifdef __cplusplus
 #define GC_VIRTUAL(method, slot) virtual
 #define GC_VIRTUAL_DESTRUCTOR(Class) virtual ~Class() {}
 #define GC_VTABLE_POINTER
 #define GC_VIRTUAL_CALL(object, method) (object)->method
 #define GC_MEMBER_CALL(object, qualified_method) (object)->qualified_method
+#define GC_CONSTRUCTOR(Class) Class()
+#define GC_CONSTRUCTOR_OF(Class) Class::Class()
+#define GC_CONSTRUCT(Class, object)
+#define GC_CONSTRUCT_CALL(Class, object)
+#define GC_SET_VTABLE(vtable)
 
 /* The two pointer helpers of the guest memory layer (decomp/gc_mem.h) the source may use, as plain C++ here. */
 namespace gc {
@@ -208,6 +226,11 @@ using f64 = double;
     ::gcsrc::virtual_function<&::gcsrc::pointee_t<decltype(object)>::method>(                                         \
         (object), ::gcsrc::pointee_t<decltype(object)>::gc_vtable_slot_##method)
 #define GC_MEMBER_CALL(object, qualified_method) ::gcsrc::member_call<&qualified_method>((object))
+#define GC_CONSTRUCTOR(Class) void gc_construct_##Class()
+#define GC_CONSTRUCTOR_OF(Class) void Class::gc_construct_##Class()
+#define GC_CONSTRUCT(Class, object) (object).gc_construct_##Class()
+#define GC_CONSTRUCT_CALL(Class, object) ::gcsrc::construct_by_call<&Class::gc_construct_##Class>(object)
+#define GC_SET_VTABLE(vtable) (this->gc_vtable = ::gc::ptr_cast<::gc::be<::gc::u32>>((vtable).address()))
 
 namespace gcsrc {
 /* The original's unsigned bound check (taken when `value` is past the last entry), then its jump table. */
@@ -293,6 +316,22 @@ public:
         return ::gc::abi::call<&method_entry<Method>::call>(::gc::address_of(*object_), args...);
     }
 };
+
+/* A constructor as the gateway sees it: a free function that takes the object and returns it. */
+template <auto Constructor> struct constructor_entry;
+template <class C, void (C::*Constructor)()> struct constructor_entry<Constructor> {
+    static ::gc::ptr<C> call(::gc::ptr<C> self) {
+        (::gc::to_host(self)->*Constructor)();
+        return self;
+    }
+};
+
+/* GC_CONSTRUCT_CALL: through the gateway, on a base or a member of the object being constructed. */
+template <auto Constructor> struct constructed_class;
+template <class C, void (C::*Constructor)()> struct constructed_class<Constructor> { using type = C; };
+template <auto Constructor> void construct_by_call(typename constructed_class<Constructor>::type& object) {
+    ::gc::abi::call<&constructor_entry<Constructor>::call>(::gc::address_of(object));
+}
 
 /* --- C function pointers stored in guest memory --------------------------------------------------------------- */
 /* The guest address of a function, called through the gateway (gc::abi::call_address: the decompiled function
