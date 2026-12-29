@@ -107,6 +107,7 @@ extern "C" {
 #include "decomp/gc_oracle_loads.h"
 #include "hle/gcrt_guest_fibers.h"
 #include "hle/gcrt_native.h"
+#include "hle/gcrt_native_modules.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -199,6 +200,8 @@ struct call_record {
     // 32 floating-point registers, f14..f31 included (see the end of oracle_replay_call). msr_fp_after: MSR[FP] after.
     bool fpu_changed_hands = false;
     u32 msr_fp_after = 0;
+    // Call made with the FPU off: `before` has f1..f8 from the thread's context (gc_oracle_compare.h fpu_switch).
+    oracle::fpu_switch fpu;
 };
 
 struct function_state {
@@ -841,6 +844,12 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
         check_live(s_original_live.bytes(), rec.all_written, "original");
     }
     rec.before = take(c).regs;
+    if (gcrt_native_os_active())
+        rec.fpu = oracle::pending_fpu_switch((c->msr & k_msr_fp) != 0, &read_word);
+    for (unsigned r = 1; r <= 8 && rec.fpu.context; r++) {
+        const u32 a = oracle::fpu_switch::fpr(rec.fpu.context, r);
+        rec.before.fpr[r] = (u64{read_word(a)} << 32) | read_word(a + 4u);
+    }
     record_pointees(rec, c->gpr[1]);
     {
         const u64 pending = c->downcount < 0 ? static_cast<u64>(-c->downcount) : 0u;
@@ -2173,6 +2182,10 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
         }
         const bool mask_lr =
             oracle::lr_word_masked(oracle::lr_save_rule{s_entry_lr != 0, s_entry_lr}, theirs, s_entry_r1);
+        // The FPU switch the gateway made and the original's callee has yet to make: left out here, where one side is
+        // ahead of the other; the final comparison has these bytes, whether or not the callee makes the switch.
+        const bool switched = k.fpu.context && (c->msr & k_msr_fp) &&
+                              oracle::canonical_address(read_word(oracle::fpu_switch::fpu_owner)) == k.fpu.context;
         std::size_t i = 0, j = 0;
         while (i < theirs.size() || j < mine.size()) {
             difference d{};
@@ -2191,6 +2204,8 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
                 if (same)
                     continue;
             }
+            if (switched && d.decompiled != oracle::not_written && k.fpu.stores(d.address))
+                continue;
             std::snprintf(d.what, sizeof(d.what), "callmem%zu", index);
             s_call_diffs.push_back(d);
             break; // the first one tells

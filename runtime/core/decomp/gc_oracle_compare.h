@@ -192,6 +192,35 @@ inline bool in_lr_word(u32 address, u32 entry_r1) noexcept {
 }
 } // namespace detail
 
+// A call the original makes while the running thread does not have the FPU (MSR[FP] = 0): it has run no floating-point
+// instruction since it lost it, so the values its callee will find in f1..f8 are not in the registers but in the
+// thread's context, where the callee's first floating-point instruction takes them (hle/native_os.c fpu_unavailable:
+// OSSwitchFPUContext, __OSSaveFPUContext, __OSLoadFPUContext). The gateway of the decompiled version has made that
+// switch already, for a floating-point argument (gc_abi.h claim_fpu_if_off): its stores are ahead of the original's.
+struct fpu_switch {
+    static constexpr u32 current_context = 0x800000D4u, fpu_owner = 0x800000D8u; // low memory of the OS
+    u32 context = 0; // the context that will be loaded; 0: none, the registers in place are the ones the callee finds
+    u32 owner = 0;   // the context the registers in place belong to, saved first; 0: none
+    static constexpr u32 fpr(u32 context, unsigned r) noexcept { return context + 0x90u + 8u * r; }
+    // The byte is one the switch stores: the owner word, the registers the exception saves in the context, and what
+    // __OSSaveFPUContext writes into the owner's (FPRs and FPSCR, state, paired singles).
+    bool stores(u32 address) const noexcept {
+        const auto in = [&](u32 from, u32 size) { return address - from < size; };
+        return in(fpu_owner, 4) || in(context + 0x0Cu, 12) || in(context + 0x80u, 16) || in(context + 0x198u, 8) ||
+               (owner && (in(owner + 0x90u, 0x108) || in(owner + 0x1A2u, 2) || in(owner + 0x1C8u, 0x100)));
+    }
+};
+// The switch still to come at a call made with `fpu_on` = MSR[FP]. None if the thread is still the owner, or if its
+// context holds no floating-point registers (state bit 0): __OSLoadFPUContext then loads nothing.
+template <class ReadWord> inline fpu_switch pending_fpu_switch(bool fpu_on, ReadWord read_word) {
+    if (fpu_on)
+        return {};
+    const u32 context = read_word(fpu_switch::current_context), owner = read_word(fpu_switch::fpu_owner);
+    if (!context || context == owner || !(read_word(context + 0x1A0u) & 1u))
+        return {};
+    return {canonical_address(context), owner ? canonical_address(owner) : 0u};
+}
+
 // Arguments in a guest frame (gc_abi.h guest_frame). The original passes an aggregate by value, or a local whose
 // address a callee gets, as a pointer into its own frame; the decompiled version as a pointer to a slot of a guest
 // frame. The two addresses differ by construction, so such an argument is compared by the bytes it points to, over the
