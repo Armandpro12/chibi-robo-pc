@@ -485,10 +485,12 @@ flags = ["base", "system"]
 text = { GGTE01 = [0x801AEBA0, 0x801B1C9C], GGTP01 = [0x801B149C, 0x801B4598] }
 functions = { TObjInfoInit = [0x801AEBA0, 0x801B149C], TObjRelease = [0x801AECA4, 0x801B15A0], TObjInit = [0x801AED60, 0x801B165C], HSD_ImageDescAlloc = [0x801AEDDC, 0x801B16D8], HSD_TObjAlloc = [0x801AEE68, 0x801B1764], HSD_TObjRemoveAll = [0x801AEEDC, 0x801B17D8], HSD_TObjSetupVolatileTev = [0x801B07D4, 0x801B30D0], HSD_TObjSetupTextureCoordGen = [0x801B08F4, 0x801B31F0], _HSD_TObjGetCurrentByType = [0x801B10A4, 0x801B39A0], HSD_TObjReqAnimAllByFlags = [0x801B1A24, 0x801B4320], HSD_TObjRemoveAnimAll = [0x801B1C3C, 0x801B4538] }
 # Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
-externals = { HSD_AObjRemove = [0x801BABB8, 0x801BD4B4], HSD_AObjReqAnim = [0x801BA898, 0x801BD194], HSD_Free = [0x801D42F8, 0x801D6BF4], HSD_LObjGetLightMaskDiffuse = [0x801BD058, 0x801BF954], HSD_SetupTevStage = [0x801B87B8, 0x801BB0B4], HSD_StateAssignTev = [0x801B875C, 0x801BB058], TObjAmnesia = [0x801AEC44, 0x801B1540], TObjLoad = [0x801B11A4, 0x801B3AA0], TObjMakeTExp = [0x801AF8B4, 0x801B21B0], TObjUpdateFunc = [0x801B1458, 0x801B3D54], bump_tev_desc = [0x80258E50, 0x8025F970], default_tobj_class = [0x8065B8F0, 0x80662790], hsdAllocMemPiece = [0x801D5F80, 0x801D887C], hsdFreeMemPiece = [0x801D6148, 0x801D8A44], hsdNew = [0x801D6338, 0x801D8C34], hsdObj = [0x8025A998, 0x802614B8], hsdTObj = [0x80258D40, 0x8025F860], tex_coord_sources = [0x80258DBC, 0x8025F8DC], tobj_head = [0x8065B8F4, 0x80662794], toon_tev_desc = [0x80258DDC, 0x8025F8FC] }
+externals = { HSD_AObjRemove = [0x801BABB8, 0x801BD4B4], HSD_AObjReqAnim = [0x801BA898, 0x801BD194], HSD_Free = [0x801D42F8, 0x801D6BF4], HSD_LObjGetLightMaskDiffuse = [0x801BD058, 0x801BF954], HSD_SetupTevStage = [0x801B87B8, 0x801BB0B4], HSD_StateAssignTev = [0x801B875C, 0x801BB058], TObjAmnesia = [0x801AEC44, 0x801B1540], TObjLoad = [0x801B11A4, 0x801B3AA0], TObjMakeTExp = [0x801AF8B4, 0x801B21B0], TObjUpdateFunc = [0x801B1458, 0x801B3D54], bump_tev_desc = [0x80258E50, 0x8025F970], default_tobj_class = [0x8065B8F0, 0x80662790], hsdAllocMemPiece = [0x801D5F80, 0x801D887C], hsdFreeMemPiece = [0x801D6148, 0x801D8A44], hsdNew = [0x801D6338, 0x801D8C34], hsdObj = [0x8025A998, 0x802614B8], hsdTObj = [0x80258D40, 0x8025F860], bump_tex_gen_types = [0x80258DBC, 0x8025F8DC], tobj_head = [0x8065B8F4, 0x80662794], shadow_tev_desc = [0x80258DDC, 0x8025F8FC] }
 # Functions of the unit not decompiled yet (bounds only).
 undecompiled = [[0x801AEC44, 0x801B1540], [0x801AEDB8, 0x801B16B4], [0x801AEE34, 0x801B1730], [0x801AEEC4, 0x801B17C0], [0x801AEF50, 0x801B184C], [0x801AF00C, 0x801B1908], [0x801AF354, 0x801B1C50], [0x801AF8B4, 0x801B21B0], [0x801AFF14, 0x801B2810], [0x801B0BE8, 0x801B34E4], [0x801B0ED0, 0x801B37CC], [0x801B10E0, 0x801B39DC], [0x801B11A4, 0x801B3AA0], [0x801B13FC, 0x801B3CF8], [0x801B1458, 0x801B3D54], [0x801B1A98, 0x801B4394]]
 # Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+# Where the tables of these functions end: the jump table of HSD_TObjSetupTextureCoordGen follows one not written yet.
+section_ends = { ".data" = [0x80259064, 0x8025FB84] }
 sections = { ".data" = [0x80258D40, 0x8025F860], ".rodata" = [0x8020F8E0, 0x80215FE8], ".sdata2" = [0x8065F928, 0x80666A70] }
 
 [[unit]]
@@ -559,11 +561,10 @@ flags = ["base"]
 text = { GGTE01 = [0x801D45A8, 0x801D466C], GGTP01 = [0x801D6EA4, 0x801D6F68] }
 functions = { HSD_Randf = [0x801D45D8, 0x801D6ED4], HSD_Randi = [0x801D4630, 0x801D6F2C] }
 # Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
-externals = { random_seed_pointer = [0x8065B014, 0x80661EAC] }
 # Functions of the unit not decompiled yet (bounds only).
 undecompiled = [[0x801D45A8, 0x801D6EA4]]
 # Where the original placed the texts of these functions -> [GGTE01, GGTP01].
-sections = { ".sdata" = [0x8065B014, 0x80661EAC], ".sdata2" = [0x8065FD10, 0x80666E58] }
+sections = { ".sdata" = [0x8065B010, 0x80661EA8], ".sdata2" = [0x8065FD10, 0x80666E58] }
 
 [[unit]]
 name = "sysdolphin/baselib/archive.c"

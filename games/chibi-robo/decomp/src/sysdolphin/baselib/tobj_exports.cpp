@@ -1,0 +1,151 @@
+// Clang companion of tobj.c (HSD texture objects): binds the unit's data and the functions it calls to guest memory and
+// guest code, compiles tobj.c inside a namespace, then exports its functions to the gateway (option A, decisions.md
+// 2026-12-13; same pattern as wobj_exports.cpp). Never compiled by the original compiler.
+#include "decomp/gcsrc.h"
+#include "decomp_globals.h"
+
+namespace hsd_tobj {
+
+#include "tobj_c.h"
+
+static_assert(sizeof(HSD_ClassInfo) == 0x3C && sizeof(HSD_TObjInfo) == 0x4C && sizeof(HSD_TObj) == 0xAC,
+              "guest layout of the class record and of HSD_TObj (sizes given to hsdInitClassInfo)");
+static_assert(sizeof(HSD_ImageDesc) == 0x18 && sizeof(HSD_Tlut) == 0x10 && sizeof(HSD_TObjTev) == 0x20 &&
+                  sizeof(HSD_TevDesc) == 0x74,
+              "sizes the original gives to the allocator, and of the unit's TEV descriptions");
+static_assert(offsetof(HSD_TObj, next) == 8 && offsetof(HSD_TObj, id) == 0xC && offsetof(HSD_TObj, src) == 0x10 &&
+                  offsetof(HSD_TObj, mtxid) == 0x14 && offsetof(HSD_TObj, anim_id) == 0x4A &&
+                  offsetof(HSD_TObj, flags) == 0x4C && offsetof(HSD_TObj, tlut) == 0x5C &&
+                  offsetof(HSD_TObj, aobj) == 0x64 && offsetof(HSD_TObj, tluttbl) == 0x6C &&
+                  offsetof(HSD_TObj, coord) == 0xA4 && offsetof(HSD_TObj, tev) == 0xA8,
+              "field offsets of HSD_TObj read in the original code");
+static_assert(offsetof(HSD_TObjInfo, make_mtx) == 0x3C && offsetof(HSD_TObjInfo, load) == 0x40 &&
+                  offsetof(HSD_TObjInfo, make_texp) == 0x44 && offsetof(HSD_TObjInfo, update) == 0x48,
+              "offsets of the texture class's functions (TObjInfoInit)");
+static_assert(offsetof(HSD_ClassInfo, init) == 0x2C && offsetof(HSD_ClassInfo, release) == 0x30 &&
+                  offsetof(HSD_ClassInfo, destroy) == 0x34 && offsetof(HSD_ClassInfo, amnesia) == 0x38 &&
+                  offsetof(HSD_ClassInfoHead, parent) == 0x14,
+              "offsets of the class functions and of the parent class read in the original code");
+static_assert(offsetof(HSD_TevDesc, stage) == 8 && offsetof(HSD_TevDesc, coord) == 0xC &&
+                  offsetof(HSD_TevDesc, map) == 0x10 && offsetof(HSD_TevDesc, tevconf) == 0x18 &&
+                  offsetof(HSD_TevConf, clr_clamp) == 0x1C && offsetof(HSD_TevConf, alpha_op) == 0x24,
+              "field offsets of the TEV descriptions written by HSD_TObjSetupVolatileTev");
+
+// --- the unit's data (the game's, in its memory) --------------------------------------------------------------------
+constexpr gc::global<HSD_TObjInfo, global_id::hsd_tobj_info> hsdTObj_global{};
+#define hsdTObj (*hsdTObj_global)
+constexpr gc::global<gc::array<BE(u32), BUMP_LIGHT_COUNT>, global_id::hsd_tobj_bump_tex_gen_types>
+    bump_tex_gen_types_global{};
+#define bump_tex_gen_types (*bump_tex_gen_types_global)
+constexpr gc::global<HSD_TevDesc, global_id::hsd_tobj_shadow_tev_desc> shadow_tev_desc_global{};
+#define shadow_tev_desc (*shadow_tev_desc_global)
+constexpr gc::global<HSD_TevDesc, global_id::hsd_tobj_bump_tev_desc> bump_tev_desc_global{};
+#define bump_tev_desc (*bump_tev_desc_global)
+constexpr gc::global<HSD_ClassInfo, global_id::hsd_obj_info> hsdObj_global{};
+#define hsdObj (*hsdObj_global)
+constexpr gc::global<PTR(HSD_ClassInfo), global_id::hsd_tobj_default_tobj_class> default_tobj_class_global{};
+#define default_tobj_class (*default_tobj_class_global)
+constexpr gc::global<PTR(HSD_TObj), global_id::hsd_tobj_head> tobj_head_global{};
+#define tobj_head (*tobj_head_global)
+
+// Texts of the unit (GC_TEXT names).
+template <std::size_t N, auto Id> using text = gc::global<gc::array<BE(u8), N>, Id>;
+constexpr text<0x18, global_id::hsd_tobj_library_name> tobj_library_name{};
+constexpr text<0x9, global_id::hsd_tobj_class_name> tobj_class_name{};
+constexpr text<0x7, global_id::hsd_tobj_file_tobj_c> tobj_file_tobj_c{};
+constexpr text<0x6, global_id::hsd_tobj_idesc> tobj_idesc{};
+constexpr text<0x4, global_id::hsd_tobj_new> tobj_new{};
+constexpr text<0x2, global_id::hsd_tobj_0> tobj_0{};
+
+// The texture class's functions, stored in hsdTObj by TObjInfoInit (their guest addresses).
+constexpr gc::guest_function<global_id::tobj_amnesia_function> tobj_amnesia_function{};
+constexpr gc::guest_function<global_id::tobj_release_function> tobj_release_function{};
+constexpr gc::guest_function<global_id::tobj_init_function> tobj_init_function{};
+constexpr gc::guest_function<global_id::make_texture_mtx_function> make_texture_mtx_function{};
+constexpr gc::guest_function<global_id::tobj_make_texp_function> tobj_make_texp_function{};
+constexpr gc::guest_function<global_id::tobj_load_function> tobj_load_function{};
+constexpr gc::guest_function<global_id::tobj_update_func_function> tobj_update_func_function{};
+
+// --- functions of other units and libraries (guest code) ---------------------------------------------------------
+// A guest function called with the source's arguments (gcsrc::guest_argument converts each one).
+#define TOBJ_GUEST(result, name, id)                                                                                  \
+    constexpr gc::guest_function<id> name##_function{};                                                               \
+    template <class... A> static result name(A... args) {                                                             \
+        return gcsrc::call_guest<result>(name##_function.address(), args...);                                         \
+    }
+TOBJ_GUEST(u32, HSD_StateAssignTev, global_id::hsd_state_assign_tev_call)
+TOBJ_GUEST(void, HSD_SetupTevStage, global_id::hsd_setup_tev_stage_call)
+TOBJ_GUEST(void, HSD_AObjReqAnim, global_id::hsd_aobj_req_anim)
+TOBJ_GUEST(void, HSD_AObjRemove, global_id::hsd_aobj_remove)
+TOBJ_GUEST(s32, HSD_LObjGetLightMaskDiffuse, global_id::hsd_lobj_get_light_mask_diffuse)
+TOBJ_GUEST(void, HSD_Free, global_id::hsd_free)
+TOBJ_GUEST(PTR(HSD_Class), hsdNew, global_id::hsd_new)
+#undef TOBJ_GUEST
+
+// The GX function, with the console's argument types.
+constexpr gc::guest_function<global_id::gx_set_tex_coord_gen2> gx_set_tex_coord_gen2{};
+static void GXSetTexCoordGen2(u32 coord, u32 function, u32 source, u32 matrix, u8 normalize, u32 post_matrix) {
+    gcsrc::call_guest<void>(gx_set_tex_coord_gen2.address(), coord, function, source, matrix, normalize, post_matrix);
+}
+
+// The functions below are given sizeof (a 64-bit size_t here, which the gateway would pass as a register pair); the
+// original passes a word.
+constexpr gc::guest_function<global_id::hsd_init_class_info> hsd_init_class_info{};
+template <class L, class C>
+static void hsdInitClassInfo(PTR(HSD_ClassInfo) info, PTR(HSD_ClassInfo) parent, const L& library_name,
+                             const C& class_name, s32 info_size, s32 object_size) {
+    gcsrc::call_guest<void>(hsd_init_class_info.address(), info, parent, library_name, class_name, info_size,
+                            object_size);
+}
+constexpr gc::guest_function<global_id::hsd_alloc_mem_piece> hsd_alloc_mem_piece{};
+static PTR(void) hsdAllocMemPiece(s32 size) {
+    return gcsrc::call_guest<PTR(void)>(hsd_alloc_mem_piece.address(), size);
+}
+constexpr gc::guest_function<global_id::hsd_free_mem_piece> hsd_free_mem_piece{};
+template <class P> static void hsdFreeMemPiece(P piece, s32 size) {
+    gcsrc::call_guest<void>(hsd_free_mem_piece.address(), piece, size);
+}
+constexpr gc::guest_function<global_id::msl_memset> msl_memset{};
+template <class D> static void memset(D destination, s32 value, u32 size) {
+    gcsrc::call_guest<void>(msl_memset.address(), destination, value, size);
+}
+
+// Assertions stop the game.
+constexpr gc::guest_function<global_id::msl_assert> msl_assert{};
+template <class F, class E> [[noreturn]] static void __assert(const F& file, s32 line, const E& expression) {
+    gcsrc::call_guest_no_return(msl_assert.address(), file, line, expression);
+}
+
+// The original's branches of setup_coord_gen's switch on the coordinate source (GC_PATH_SWITCH), in its order.
+static u32 coord_source_path(u32 source) {
+    if (GC_TAKEN(source == TEX_COORD_SHADOW))
+        return source;
+    if (GC_TAKEN(source >= TEX_COORD_SHADOW))
+        return source;
+    GC_TAKEN(source >= TEX_COORD_REFLECTION);
+    return source;
+}
+
+#include "tobj.c"
+
+#undef hsdTObj
+#undef bump_tex_gen_types
+#undef shadow_tev_desc
+#undef bump_tev_desc
+#undef hsdObj
+#undef default_tobj_class
+#undef tobj_head
+
+} // namespace hsd_tobj
+
+GC_DECOMP_EXPORT(tobj_info_init, hsd_tobj::TObjInfoInit, gc::abi::flag_none);
+GC_DECOMP_EXPORT(tobj_release, hsd_tobj::TObjRelease, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(tobj_init, hsd_tobj::TObjInit, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_image_desc_alloc, hsd_tobj::HSD_ImageDescAlloc, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_tobj_alloc, hsd_tobj::HSD_TObjAlloc, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_tobj_remove_all, hsd_tobj::HSD_TObjRemoveAll, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_tobj_setup_volatile_tev, hsd_tobj::HSD_TObjSetupVolatileTev, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_tobj_setup_texture_coord_gen, hsd_tobj::HSD_TObjSetupTextureCoordGen, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_tobj_get_current_by_type, hsd_tobj::_HSD_TObjGetCurrentByType, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_tobj_req_anim_all_by_flags, hsd_tobj::HSD_TObjReqAnimAllByFlags, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_tobj_remove_anim_all, hsd_tobj::HSD_TObjRemoveAnimAll, gc::abi::flag_path_marked);

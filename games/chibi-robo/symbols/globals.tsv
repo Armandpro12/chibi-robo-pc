@@ -462,14 +462,15 @@ tobj_release_function	TObjRelease	801AECA4	801B15A0	4	.text	callback	tobj_info_i
 tobj_init_function	TObjInit	801AED60	801B165C	4	.text	callback	tobj_info_init	hypothesis	function whose address tobj.c takes (lis/addi in both versions)
 tobj_make_texp_function	TObjMakeTExp	801AF8B4	801B21B0	4	.text	callback	tobj_info_init	hypothesis	function whose address tobj.c takes (lis/addi in both versions)
 tobj_load_function	TObjLoad	801B11A4	801B3AA0	4	.text	callback	tobj_info_init	hypothesis	function whose address tobj.c takes (lis/addi in both versions)
+make_texture_mtx_function	MakeTextureMtx	801B0ED0	801B37CC	4	.text	callback	tobj_info_init	hypothesis	function whose address tobj.c takes (lis/addi in both versions)
 tobj_update_func_function	TObjUpdateFunc	801B1458	801B3D54	4	.text	callback	tobj_info_init	hypothesis	function whose address tobj.c takes (lis/addi in both versions)
 hsd_lobj_get_light_mask_diffuse	HSD_LObjGetLightMaskDiffuse	801BD058	801BF954	4	.text	function	hsd_tobj_setup_texture_coord_gen	hypothesis	callee of tobj.c, same place in both versions
 hsd_free	HSD_Free	801D42F8	801D6BF4	4	.text	function	tobj_release,pobj_release	hypothesis	callee of tobj.c, same place in both versions
 hsd_tobj_library_name	text library_name (tobj.c)	8020F8E0	80215FE8	18	.rodata	data	tobj_info_init	hypothesis	text used by tobj.c, same text in both versions
 hsd_tobj_class_name	text class_name (tobj.c)	8020F8F8	80216000	9	.rodata	data	tobj_info_init	hypothesis	text used by tobj.c, same text in both versions
 hsd_tobj_info	hsdTObj (tobj.c)	80258D40	8025F860	4C	.data	data	hsd_tobj_alloc,tobj_info_init,tobj_init,tobj_release	hypothesis	variable reached by tobj.c, same offsets in both versions
-hsd_tobj_tex_coord_sources	tex_coord_sources (tobj.c)	80258DBC	8025F8DC	20	.data	data	hsd_tobj_setup_texture_coord_gen	hypothesis	variable reached by tobj.c, same offsets in both versions
-hsd_tobj_toon_tev_desc	toon_tev_desc (tobj.c)	80258DDC	8025F8FC	74	.data	data	hsd_tobj_setup_volatile_tev	hypothesis	variable reached by tobj.c, same offsets in both versions
+hsd_tobj_bump_tex_gen_types	bump_tex_gen_types (tobj.c)	80258DBC	8025F8DC	20	.data	data	hsd_tobj_setup_texture_coord_gen	hypothesis	variable reached by tobj.c, same offsets in both versions
+hsd_tobj_shadow_tev_desc	shadow_tev_desc (tobj.c)	80258DDC	8025F8FC	74	.data	data	hsd_tobj_setup_volatile_tev	hypothesis	variable reached by tobj.c, same offsets in both versions
 hsd_tobj_bump_tev_desc	bump_tev_desc (tobj.c)	80258E50	8025F970	74	.data	data	hsd_tobj_setup_volatile_tev	hypothesis	variable reached by tobj.c, same offsets in both versions
 hsd_tobj_default_tobj_class	default_tobj_class (tobj.c)	8065B8F0	80662790	4	.sbss	data	hsd_tobj_alloc	hypothesis	variable reached by tobj.c, same offsets in both versions
 hsd_tobj_file_tobj_c	text file_tobj_c (tobj.c)	8065F928	80666A70	7	.sdata2	data	hsd_image_desc_alloc,hsd_tobj_alloc,hsd_tobj_setup_texture_coord_gen	hypothesis	text used by tobj.c, same text in both versions
