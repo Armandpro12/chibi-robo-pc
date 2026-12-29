@@ -1,0 +1,3 @@
+# Rows whose whole body is in the clang companion: tools/decomp_mutants.py has no source function to mutate for them.
+# One line per row: name, reason. The oracle in the game still compares them.
+dt_5_c_jobj_fv	destructor of CJObj: the original's compiler writes its body from the class, so game.cpp has none; destroy_CJObj in game_exports.cpp is its clang form

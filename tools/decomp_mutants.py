@@ -17,7 +17,10 @@ copy of the source beside it). An export may name an entry function of the compa
 arguments); its cases then judge the source functions that entry calls. A companion that does not include <name>.c or
 <name>.cpp, an export whose function the source does not define (an entry of the companion that calls none of the
 source's functions counts as not defined), or a .c source without a companion that holds a GC_DECOMP_EXPORT line is an
-error, never a unit with no mutant. A .c source with neither companion nor export is written for the original compiler
+error, never a unit with no mutant. The one exception is declared by hand: a row whose whole body is in the companion
+(a destructor the original's compiler writes itself), listed with its reason in
+games/<game>/decomp/oracle_mutants/companion_only.tsv; it has no mutant, each run says so, and a line that no longer
+applies is an error. A .c source with neither companion nor export is written for the original compiler
 alone (matching): clang never compiles it (decomp_common.compiled_sources), so it is listed and skipped.
 
 Operators (OPERATORS, on the functions of the table, their helpers in the same file, the constants and field types
@@ -76,6 +79,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import toolchain as tc  # noqa: E402
@@ -433,11 +437,24 @@ def read_source(path: Path) -> str:
     return path.read_bytes().decode("utf-8").replace("\r\n", "\n")
 
 
-def read_units(folder: Path) -> list[Unit]:
+def read_companion_only(path: Path) -> dict[str, str]:
+    """{function of the table: reason} of the rows written in a companion alone (module header); no file: none."""
+    out: dict[str, str] = {}
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines() if path.is_file() else [], 1):
+        if line and not line.startswith("#"):
+            name, _, reason = line.partition("\t")
+            if not name or not reason.strip() or name in out:
+                raise SystemExit(f"{path}:{n}: a line is a name, a tab and a reason, each name once")
+            out[name] = reason
+    return out
+
+
+def read_units(folder: Path, companion_only: Iterable[str] = ()) -> list[Unit]:
     """The units of the decompiled sources under `folder`: each pair <name>.c or <name>.cpp + <name>_exports.cpp, and
     each other *.cpp; in the order of the compiled files. Malformed pairs stop the run (module header)."""
     units: list[Unit] = []
     paired: set[Path] = set()
+    unused = set(companion_only)
     for companion in sorted(folder.rglob(f"*{COMPANION}")):
         stem = companion.name[:-len(COMPANION)]
         names = [f"{stem}.c", f"{stem}.cpp"]
@@ -449,13 +466,19 @@ def read_units(folder: Path) -> list[Unit]:
             raise SystemExit(f"{companion}: includes {included[0]}, which does not exist")
         unit = read_unit(source, companion)
         defined = {f.name for f in unit.functions}
+        # Declared, and written in the companion without a call to the source: accepted, and no longer unused.
+        alone = {row for row, cpp in unit.exports.items()
+                 if row in unused and cpp not in defined and unit.wrappers.get(cpp) == set()}
+        unused -= alone
         absent = sorted(f"{row} ({cpp})" for row, cpp in unit.exports.items()
-                        if cpp not in defined and not unit.wrappers.get(cpp))
+                        if cpp not in defined and not unit.wrappers.get(cpp) and row not in alone)
         if not unit.exports or absent:
             raise SystemExit(f"{companion}: " + (f"exports functions that {source.name} does not define: "
                                                  f"{', '.join(absent)}" if absent else "no GC_DECOMP_EXPORT line"))
         units.append(unit)
         paired.add(source)
+    if unused:
+        raise SystemExit(f"declared as written in a companion alone, and not so: {', '.join(sorted(unused))}")
     # A .c source with no companion is never compiled by clang (decomp_common.compiled_sources), so it holds no
     # mutant. That is allowed only for a source written for the original compiler alone (matching), which exports
     # nothing; a lone .c with a GC_DECOMP_EXPORT line would silently lose its exports: an error.
@@ -916,7 +939,8 @@ def run(args, oracle) -> int:
             raise SystemExit(f"not in the functions table: {', '.join(sorted(missing))}")
     else:
         selected = {f.name for f in table if f.status == args.status}
-    units = read_units(tc.ROOT / "games" / game / "decomp" / "src")
+    alone = read_companion_only(tc.ROOT / "games" / game / "decomp" / "oracle_mutants" / "companion_only.tsv")
+    units = read_units(tc.ROOT / "games" / game / "decomp" / "src", alone)
     mutants: list[Mutant] = []
     for unit in units:
         mutants += mutants_of_unit(unit, selected, operators)
@@ -926,6 +950,8 @@ def run(args, oracle) -> int:
         print(f"   {name}: {n}")
     if missing:
         print(f"   functions with no mutant: {', '.join(sorted(missing))}")
+    if alone:
+        print(f"   written in a companion alone, never mutated: {', '.join(sorted(alone))}")
     if args.only:
         wanted = re.compile(args.only)
         mutants = [m for m in mutants if wanted.search(m.id)]
