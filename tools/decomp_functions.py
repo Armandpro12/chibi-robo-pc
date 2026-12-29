@@ -1091,6 +1091,64 @@ def fpu_instructions(ranges: list[tuple[int, bytes]], address: int, size: int) -
     return []
 
 
+def _paired_stack_access(word: int, r0: int | None) -> tuple[bool, int, int] | None:
+    """(is a store, register, slot) of a paired access (psq_st, psq_stx, psq_l, psq_lx and update forms) of f14..f31 on
+    the stack (based on r1), None for any other instruction. `r0`: its value if known (a large frame: li r0, d; psq_stx
+    fN, r1, r0). ValueError for an access whose slot or format cannot be read (half pair, quantized, r0 unknown)."""
+    op, reg, ra, rb = word >> 26, (word >> 21) & 31, (word >> 16) & 31, (word >> 11) & 31
+    indexed = op == 4 and (word >> 1) & 0x3F in (6, 7, 38, 39)
+    if reg < 14 or not (op in (56, 57, 60, 61) or indexed) or not (ra == 1 or (indexed and rb == 1)):
+        return None
+    name = f"paired access of f{reg} on the stack ({word:08X})"
+    if indexed:
+        store, update, fmt = bool(word & 2), (word >> 1) & 0x3F >= 38, (word >> 7) & 15
+        if ra != 1 or rb != 0 or r0 is None:
+            raise ValueError(f"{name}: its slot is not known")
+        slot = r0
+    else:
+        store, update, fmt = op >= 60, op in (57, 61), (word >> 12) & 15
+        slot = (word & 0xFFF) - ((word & 0x800) << 1)
+    if update or fmt:
+        raise ValueError(f"{name}: update form, half pair or quantized")
+    return store, reg, slot
+
+
+def paired_saves(words: list[int]) -> int:
+    """Bit n set for each fN (14..31) that the original (its instruction `words`) saves as a pair on its stack and gives
+    back: psq_st then psq_l (or psq_stx, psq_lx) of the same slot (registration::paired_fprs, gc_abi.h). ValueError when
+    it holds a paired access of f14..f31 on the stack that is not such a save: the build then stops, since a register
+    left out would be lost without a word (tools/build.py)."""
+    stores: set[tuple[int, int]] = set()
+    loads: set[tuple[int, int]] = set()
+    r0: int | None = None
+    for word in words:
+        access = _paired_stack_access(word, r0)
+        if access:
+            (stores if access[0] else loads).add(access[1:])
+        if word >> 16 == 0x3800:  # li r0, d
+            r0 = (word & 0xFFFF) - ((word & 0x8000) << 1)
+        elif access is None and not is_fpu_instruction(word):
+            r0 = None  # any other instruction may write r0
+    if stores != loads or len({reg for reg, _ in stores}) != len(stores):
+        raise ValueError(f"paired stores (register, slot) {sorted(stores)} and loads {sorted(loads)} on the stack do "
+                         f"not match")
+    return sum(1 << reg for reg, _ in stores)
+
+
+def paired_saves_of(words: dict[int, list[int]], names: dict[int, str]) -> dict[int, int]:
+    """paired_saves() of each function {guest address: instruction words}; SystemExit naming those it cannot read."""
+    out, errors = {}, []
+    for address, code in words.items():
+        try:
+            out[address] = paired_saves(code)
+        except ValueError as e:
+            errors.append(f"{names.get(address, '?')} ({address:08X}): {e}")
+    if errors:
+        raise SystemExit("Registers saved as pairs not understood (tools/decomp_functions.py paired_saves):\n  " +
+                         "\n  ".join(errors))
+    return out
+
+
 # Files outside the decompiled sources that decide what an oracle run measures, relative to the repository root
 # (folders: every file below them): the basic-block analysis and the table checks (this file, decomp_common.py, the
 # globals table checks and generation decomp_globals.py, the
@@ -3028,7 +3086,7 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                     asserts: dict[int, list[int]] | None = None, globals: list[str] | None = None,
                     costs: dict[str, int] | None = None, paths: list[str] | None = None,
                     path_names: dict[int, str] | None = None, no_return: list[int] | None = None,
-                    file_starts: list[int] | None = None) -> str:
+                    file_starts: list[int] | None = None, paired: dict[int, int] | None = None) -> str:
     """C++ registration table of `version` (build folder only: it holds addresses). `oracle`: oracle build
     (tools/build.py --oracle), the table also gives the oracle each function's size, its basic blocks (`blocks`,
     code_blocks(): reachable starts, then unreachable ones marked by bit 0) and the hash of the sources
@@ -3046,7 +3104,8 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
     builds, guest addresses in `version` of the functions that do not return (no_return_addresses), given to the
     oracle by gcrt_decomp_oracle_no_return (a synthetic case ends at a call to one of them). `file_starts`: oracle
     builds, the addresses where an enabled function goes on in another file of the generated code
-    (decomp_path_cost.file_starts_for), given by gcrt_decomp_oracle_file_starts (each heads a cost group)."""
+    (decomp_path_cost.file_starts_for), given by gcrt_decomp_oracle_file_starts (each heads a cost group). `paired`:
+    paired_saves_of() these functions (registration::paired_fprs), one entry each; None: nothing given back (tests)."""
     records = records or {}
     blocks = blocks or {}
     # Oracle builds: call_sites() (the oracle records the calls made at these instructions) and assertion_blocks()
@@ -3082,7 +3141,9 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                 "no floating-point instruction" if fpu is not None else "not scanned")
             cost = (costs or {}).get(f.name, 0)
             graph = (path_names or {}).get(a)
-            path = f", &{graph}" if graph else ""
+            pairs = paired[a] if paired is not None else 0
+            path = f", &{graph}" if graph else ", nullptr" if pairs else ""
+            path += f", 0x{pairs:08X}u" if pairs else ""
             note = "; cost by path, mean" if graph else "; guest cost"
             lines.append(f"    {{0x{a:08X}u, &gc_decomp_export_{records.get(f.name, f.name)}, {flags}, {cost}u{path}}}, "
                          f"// {first}{note} {cost / GUEST_COST_FRACTION:.4f} cycles")
