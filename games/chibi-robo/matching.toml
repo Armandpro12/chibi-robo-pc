@@ -51,6 +51,9 @@ system = ["-Cpp_exceptions on", "-str reuse,readonly"]
 # framed functions probed there), added after base. Found by probes before any unit was compiled, then frozen: two
 # constructors identical in both versions, and the strings of CJObj_SetTranslate where the original has them (.rodata,
 # .sdata2); with base alone they fall in .data and .sdata.
+# Their compiler is GC/2.7, not the GC/1.3.2 of the other units (decision of 2026-12-29): with the same sources and
+# options it gives 23 more identical functions out of 349 in each version and loses none. GC/2.5 and GC/2.6 give the
+# same code and data as GC/2.7 in every unit, so the choice between the three is arbitrary.
 game = ["-str reuse,readonly"]
 
 # A unit whose source does not hold every function of the original yet lists the starts of the missing ones, one
@@ -817,7 +820,7 @@ section_ends = { ".data" = [0x8025BED0, 0x802629F0] }
 name = "game/game.cpp"
 source = "games/chibi-robo/decomp/src/game/game.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80007880, 0x8001D9A8], GGTP01 = [0x800078A0, 0x8001DD8C] }
@@ -835,7 +838,7 @@ section_ends = { ".sdata2" = [0x8065C06C, 0x80662F0C] }
 name = "game/xobjs.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjs.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80132040, 0x80135118], GGTP01 = [0x8013484C, 0x80137924] }
@@ -851,7 +854,7 @@ sections = { ".data" = [0x80210308, 0x80216A14], ".sdata" = [0x8065ABB8, 0x80661
 name = "game/xobjmap.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjmap.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80093134, 0x80093B7C], GGTP01 = [0x800951E0, 0x80095C28] }
@@ -865,7 +868,7 @@ undecompiled = [[0x80093134, 0x800951E0], [0x800931C8, 0x80095274], [0x80093210,
 name = "game/cscrnwipe.cpp"
 source = "games/chibi-robo/decomp/src/game/cscrnwipe.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800207C8, 0x80024558], GGTP01 = [0x80020B94, 0x800249F8] }
@@ -881,7 +884,7 @@ sections = { ".data" = [0x80210314, 0x80216A20], ".sdata2" = [0x8065C0E8, 0x8066
 name = "game/cptcldust.cpp"
 source = "games/chibi-robo/decomp/src/game/cptcldust.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80024558, 0x80025150], GGTP01 = [0x800249F8, 0x800255F0] }
@@ -895,7 +898,7 @@ undecompiled = [[0x80024558, 0x800249F8], [0x80024600, 0x80024AA0], [0x800247D8,
 name = "game/xobj.cpp"
 source = "games/chibi-robo/decomp/src/game/xobj.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x8008A530, 0x80092AA4], GGTP01 = [0x8008C4CC, 0x80094B50] }
@@ -911,7 +914,7 @@ sections = { ".data" = [0x80210314, 0x80216A20], ".sdata" = [0x8065AB80, 0x80661
 name = "game/xobjcamera.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjcamera.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80092AA4, 0x80092DBC], GGTP01 = [0x80094B50, 0x80094E68] }
@@ -925,7 +928,7 @@ undecompiled = [[0x80092AA4, 0x80094B50], [0x80092B80, 0x80094C2C], [0x80092B90,
 name = "game/xobjlight.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjlight.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80092DBC, 0x80093134], GGTP01 = [0x80094E68, 0x800951E0] }
@@ -939,7 +942,7 @@ undecompiled = [[0x80092DBC, 0x80094E68], [0x80092E38, 0x80094EE4], [0x80092F00,
 name = "game/xobjactor.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjactor.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80106A14, 0x80108424], GGTP01 = [0x8010926C, 0x8010AC48] }
@@ -955,7 +958,7 @@ sections = { ".rodata" = [0x8020B248, 0x80211AD0], ".sdata2" = [0x8065E120, 0x80
 name = "game/xobjactor3.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjactor3.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80108424, 0x80115538], GGTP01 = [0x8010AC48, 0x80117D44] }
@@ -971,7 +974,7 @@ sections = { ".data" = [0x8022C110, 0x80232B10], ".sdata2" = [0x8065E208, 0x8066
 name = "game/xobjactortoy.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjactortoy.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80115538, 0x80122E0C], GGTP01 = [0x80117D44, 0x80125618] }
@@ -987,7 +990,7 @@ sections = { ".data" = [0x80210314, 0x80216A20], ".rodata" = [0x8020B6C8, 0x8021
 name = "game/xobjactorjenny.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjactorjenny.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80122E0C, 0x8012641C], GGTP01 = [0x80125618, 0x80128C28] }
@@ -1003,7 +1006,7 @@ sections = { ".data" = [0x8022D388, 0x80233D88], ".sdata2" = [0x8065E570, 0x8066
 name = "game/xobjactormama.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjactormama.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x8012641C, 0x8012931C], GGTP01 = [0x80128C28, 0x8012BB28] }
@@ -1019,7 +1022,7 @@ sections = { ".data" = [0x8022D5E8, 0x80233FE8], ".sdata2" = [0x8065E600, 0x8066
 name = "game/xobjactorpapa.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjactorpapa.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x8012931C, 0x8012C858], GGTP01 = [0x8012BB28, 0x8012F064] }
@@ -1035,7 +1038,7 @@ sections = { ".data" = [0x8022D818, 0x80234218], ".sdata2" = [0x8065E6B0, 0x8066
 name = "game/xobjactortao.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjactortao.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x8012C858, 0x8012F428], GGTP01 = [0x8012F064, 0x80131C34] }
@@ -1051,7 +1054,7 @@ sections = { ".data" = [0x8022DA60, 0x80234460], ".sdata2" = [0x8065E750, 0x8066
 name = "game/xobjattachment.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjattachment.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800D552C, 0x800D7DB8], GGTP01 = [0x800D7BFC, 0x800DA488] }
@@ -1065,7 +1068,7 @@ undecompiled = [[0x800D552C, 0x800D7BFC], [0x800D5580, 0x800D7C50], [0x800D55BC,
 name = "game/xobjwireeff.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjwireeff.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800D7DB8, 0x800D9B10], GGTP01 = [0x800DA488, 0x800DC1E0] }
@@ -1081,7 +1084,7 @@ sections = { ".data" = [0x80210314, 0x80216A20] }
 name = "game/xobjeffect.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjeffect.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800D9B10, 0x800DD234], GGTP01 = [0x800DC1E0, 0x800DF904] }
@@ -1097,7 +1100,7 @@ sections = { ".data" = [0x80210314, 0x80216A20], ".sdata2" = [0x8065D934, 0x8066
 name = "game/xobjsound.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjsound.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800DD234, 0x800DD5A0], GGTP01 = [0x800DF904, 0x800DFC70] }
@@ -1113,7 +1116,7 @@ sections = { ".data" = [0x80228FF8, 0x8022F9F8], ".sdata2" = [0x8065D9B8, 0x8066
 name = "game/xobjitem.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjitem.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800DD5A0, 0x800E25AC], GGTP01 = [0x800DFC70, 0x800E4C7C] }
@@ -1129,7 +1132,7 @@ sections = { ".bss" = [0x8037DC70, 0x80384A70], ".data" = [0x80225444, 0x8022BE4
 name = "game/xobjleticker.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjleticker.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800E25AC, 0x800E6950], GGTP01 = [0x800E4C7C, 0x800E8EF8] }
@@ -1145,7 +1148,7 @@ sections = { ".bss" = [0x8037E3E0, 0x803851E0], ".data" = [0x8020FF0C, 0x8021661
 name = "game/xobjarmy.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjarmy.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800E6950, 0x800EA30C], GGTP01 = [0x800E8EF8, 0x800EC8B4] }
@@ -1161,7 +1164,7 @@ sections = { ".bss" = [0x8037E470, 0x80385270], ".sbss" = [0x8065B2B0, 0x8066215
 name = "game/xobjspider.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjspider.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800EA40C, 0x800F49F0], GGTP01 = [0x800EC9F0, 0x800F723C] }
@@ -1177,7 +1180,7 @@ sections = { ".data" = [0x8022AA10, 0x80231410] }
 name = "game/xobjspidersmall.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjspidersmall.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800F49F0, 0x80100264], GGTP01 = [0x800F723C, 0x80102ACC] }
@@ -1191,7 +1194,7 @@ undecompiled = [[0x800F49F0, 0x800F723C], [0x800F4AAC, 0x800F72F8], [0x800F4C10,
 name = "game/xobjchr.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjchr.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80093BD8, 0x800BC480], GGTP01 = [0x80095C84, 0x800BEA30] }
@@ -1207,7 +1210,7 @@ sections = { ".data" = [0x80210314, 0x80216A20], ".rodata" = [0x8020A308, 0x8021
 name = "game/xobjspiderboss.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjspiderboss.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80100264, 0x80106A14], GGTP01 = [0x80102ACC, 0x8010926C] }
@@ -1223,7 +1226,7 @@ sections = { ".data" = [0x8022B8F0, 0x802322F0] }
 name = "game/cxobj.cpp"
 source = "games/chibi-robo/decomp/src/game/cxobj.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80025150, 0x80028000], GGTP01 = [0x800255F0, 0x80028690] }
@@ -1239,7 +1242,7 @@ sections = { ".rodata" = [0x801FF31C, 0x80201CC4], ".sdata2" = [0x8065C210, 0x80
 name = "game/sound.cpp"
 source = "games/chibi-robo/decomp/src/game/sound.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x8001D9B0, 0x800207C8], GGTP01 = [0x8001DDE0, 0x80020B94] }
@@ -1255,7 +1258,7 @@ sections = { ".data" = [0x80210C10, 0x80217318], ".sdata2" = [0x8065C08C, 0x8066
 name = "game/xobjdemo.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjdemo.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80028000, 0x8003135C], GGTP01 = [0x80028690, 0x80031C98] }
@@ -1271,7 +1274,7 @@ sections = { ".data" = [0x80211670, 0x80217D90], ".sdata2" = [0x8065C2DC, 0x8066
 name = "game/cinterpolation.cpp"
 source = "games/chibi-robo/decomp/src/game/cinterpolation.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80135118, 0x801353E4], GGTP01 = [0x80137924, 0x80137BF0] }
@@ -1287,7 +1290,7 @@ sections = { ".sdata2" = [0x8065E8D0, 0x806659E0] }
 name = "game/caminfo.cpp"
 source = "games/chibi-robo/decomp/src/game/caminfo.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801353E4, 0x801382E8], GGTP01 = [0x80137BF0, 0x8013AA2C] }
@@ -1303,7 +1306,7 @@ sections = { ".data" = [0x80210314, 0x80216A20], ".sdata2" = [0x8065E8EC, 0x8066
 name = "game/ccameraactionmap2.cpp"
 source = "games/chibi-robo/decomp/src/game/ccameraactionmap2.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80139E40, 0x80142438], GGTP01 = [0x8013C5DC, 0x80144CA8] }
@@ -1319,7 +1322,7 @@ sections = { ".data" = [0x80210314, 0x80216A20], ".sdata2" = [0x8065E988, 0x8066
 name = "game/globals.cpp"
 source = "games/chibi-robo/decomp/src/game/globals.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x8006DBC8, 0x80070304], GGTP01 = [0x8006FA14, 0x8007214C] }
@@ -1335,7 +1338,7 @@ sections = { ".bss" = [0x80367180, 0x8036DE98], ".data" = [0x80212D88, 0x802194A
 name = "game/xobjchrmove.cpp"
 source = "games/chibi-robo/decomp/src/game/xobjchrmove.cpp"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x800BD2D8, 0x800D552C], GGTP01 = [0x800BF888, 0x800D7BFC] }
