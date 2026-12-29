@@ -269,7 +269,7 @@ third batch (`lobj.c`).
   functions show differences that come from the cases (`HSD_MtxGetRotationMtx`, `HSD_MtxSRTQuat`: a simulated callee
   writes no memory, so the local it should fill keeps what the stack held, which is not the same in the two versions).
   In a third (`HSD_TObjSetupVolatileTev`), the oracle measures the original one cycle short when two simulated calls
-  follow each other directly. None of the three is counted.
+  follow each other directly (issue #94). None of the three is counted.
 - **Results** (at D1): over the five reference scenarios, the twelve verified functions were compared 7,402,837 times in US
   and 7,774,037 in PAL (every call compared), without a difference, together with their synthetic cases; all their
   blocks were covered (some branches only by the synthetic cases). The oracle also checks that every byte stored by
@@ -554,8 +554,9 @@ third batch (`lobj.c`).
 - A function counts as decompiled only once it is `verified`; one that already replaces its recompiled version but is
   not verified yet (`unverified`) is shown in a separate column.
   Counted apart and never added to the verified figure, 78 more functions have every reachable block compared with the
-  original and no difference, in both US and PAL, but from too few distinct game states (46) or, for some of their
-  blocks, only from generated ones (32) (`tools/decomp_oracle.py report --record-covered`).
+  original and no difference, in both US and PAL, but from too few distinct game states or, for some of their blocks,
+  only from generated ones (`tools/decomp_oracle.py report --record-covered`). This shows no known difference; it does
+  not verify them.
 - **Oracle triage** (`tools/decomp_triage.py`, local, read-only): groups the oracle's stored differences of a label
   into classes (function, sort of difference, location with its field name, shape) without concluding on a cause;
   on the stored negative witnesses and the anomalies of batch 6 it finds the classes written by hand, in US and PAL.
