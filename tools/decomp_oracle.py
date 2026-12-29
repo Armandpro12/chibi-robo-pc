@@ -18,7 +18,7 @@ Commands (run from any checkout; scenarios through tools/ab.py of the main check
   py -3 tools/decomp_oracle.py run --exe "build/.../chibi-robo-{version}-Release-oracle/bin/chibi-robo.exe"
         --label L [--versions GGTE01,GGTP01] [--scenarios title-boot,new-game,...] [--no-synthetic]
   py -3 tools/decomp_oracle.py report --label L[,L2...] [--min-cases 10] [--saturation 1000] [--max-not-compared 0]
-        [--promote [--dry-run]]
+        [--promote [--dry-run]] [--set-aside LABEL=REASON ...]
   py -3 tools/decomp_oracle.py report --label L --carry-from COMMIT --carry-exe L=EXE [...]
         (comments changed, executables identical: tools/decomp_carry.py)
   py -3 tools/decomp_oracle.py replay --label L [--versions ...] [--negative DIR] [--extra-source FILE]
@@ -28,7 +28,7 @@ Commands (run from any checkout; scenarios through tools/ab.py of the main check
   py -3 tools/decomp_oracle.py cases --grid [--versions ...] [--functions a,b] [--out build/oracle-grid] [--list]
         [--manifest FILE]                                           (value grids, tools/decomp_grid.py)
   py -3 tools/decomp_oracle.py run --exe ... --label G --grid build/oracle-grid --scenarios new-game
-  py -3 tools/decomp_oracle.py report --label L --grid-label G
+  py -3 tools/decomp_oracle.py report --label L[,L2...] --grid-label G[,G2...] [--record-covered]
   py -3 tools/decomp_oracle.py cost --label L[,L2...] [--versions ...] [--dry-run]   (whole guest cost table)
   py -3 tools/decomp_oracle.py cost --label L[,Lp] --merge NAME,... [--after ROW] [--dry-run]
         (only these rows and their path-dependent lines, everything else kept byte for byte)
@@ -44,8 +44,8 @@ stored case shows (tools/decomp_grid.py); a warning, never a refused promotion.
 `run` refuses a label folder that already holds results (one label = one run of one build), and writes run-<ID>.json
 next to the results: executable and its SHA-1, hash of the sources and of the synthetic cases, scenarios, bench
 verdict, and the GCRT_* environment variables it passed (inherited ones and --env). Without --scenarios it replays
-the list `oracle_scenarios` of the [decomp] section of games/<game>/game.toml. It refuses, before any launch, an
-inherited or --env variable that can change what the oracle compares or the starting states (RESTRICTED_ENV_*: names
+the list `oracle_scenarios` of the [decomp] section of games/<game>/game.toml; `--scenarios none --play NAME` runs the
+progression scenarios alone. It refuses, before any launch, an inherited or --env variable that can change what the oracle compares or the starting states (RESTRICTED_ENV_*: names
 starting with GCRT_DECOMP_ or GCRT_HLE_, GCRT_FORCE_ARG, GCRT_HOST_CALL_FILTER, GCRT_GUEST_HISTORY; the tool sets
 GCRT_DECOMP_ORACLE_OUT and GCRT_DECOMP_ORACLE_SYNTHETIC itself) unless --allow-env is given; such results never
 promote.
@@ -105,6 +105,22 @@ lose the promotion; promote with the committed table, whatever table each execut
 "verified" therefore means: no difference on every compared call and synthetic case, with every reachable block of
 the original exercised. This is basic-block coverage (not edge or path coverage), and it does not prove equivalence
 on states that were never compared.
+Fully compared, not verified (report, counted apart and never added to `verified`): an enabled row that is not
+`verified` nor proposed, and meets in EVERY version the rule above except its number of states, the blocks being
+allowed to come from the generated cases of --grid-label. It is called by the game, but in too few states, or some of
+its blocks only ran on generated states. One difference anywhere, one block missing, one version short, or a problem
+with the results (those of the grid included) and it is not counted. --record-covered writes the list with the digests
+of the code it is about to a local file (tools/decomp_proof.py), replacing the previous list. When it refuses to write
+one, it withdraws the previous list (renamed, no longer counted), so that a list never outlives a later report that
+could not confirm it; --dry-run leaves the list alone, and so does a command that stops before reading the results.
+tools/decomp_progress.py counts only the lines whose digests are still current.
+Other labels (--promote, --record-covered). The labels given are a choice, so a difference could sit in one that was
+left out. Before a function is promoted or counted, every other label of the bench whose results were built from the
+same sources is searched (header line first: results of other sources are not read further). What would refuse the
+function if that label were given (other_label_refusals) refuses it here, in that function only, and the exit code is
+3. A label that cannot be read in full is named, and what it still shows counts. --set-aside LABEL=REASON leaves a label
+out on purpose (a control executable built wrong, for instance): the reason is required, printed with what the label
+would have refused, and stored in the labels cell of the digests written.
 --promote refuses thresholds weaker than the defaults (--min-cases below 10, --saturation between 1 and 999,
 --max-not-compared above 0): the table is only ever promoted under the stated rule; the thresholds used are printed
 on the first line of the report and on the --promote line.
@@ -375,6 +391,9 @@ def sha1_file(path: Path) -> str:
     return h.hexdigest()
 
 
+NO_SCENARIO = "none"  # run --scenarios none --play ...: the progression scenarios alone
+
+
 def default_scenarios(game_cfg: dict) -> str:
     """Comma-separated scenarios of `oracle_scenarios` in the [decomp] section of game.toml."""
     names = game_cfg.get("decomp", {}).get("oracle_scenarios")
@@ -410,6 +429,8 @@ def cmd_run(args) -> int:
     bench = Path(args.bench_root).resolve() if args.bench_root else main_checkout()
     versions = versions_of(game_cfg, args.versions)
     scenarios = args.scenarios or default_scenarios(game_cfg)
+    if scenarios == NO_SCENARIO and not args.play:
+        raise SystemExit(f"--scenarios {NO_SCENARIO} runs nothing of the bench: it goes with --play")
     synthetic_files(game_cfg)  # refuses a generated case among the hand-written ones before any launch
     exes = {}
     for version in versions:
@@ -465,7 +486,10 @@ def run_version(args, game: str, game_cfg: dict, bench: Path, version: str, exe:
         cmd += ["--env", item]
     if jobs > 1:
         cmd += ["--jobs", str(jobs)]
-    if log is None:
+    if scenarios == NO_SCENARIO:
+        rc = 0
+        console(f"== {version}: no bench scenario (--scenarios {NO_SCENARIO}): the verdict is that of --play")
+    elif log is None:
         print("+", " ".join(cmd), flush=True)
         rc = subprocess.run(cmd, cwd=bench).returncode
         print(f"== {version}: tools/ab.py check returned {rc} (bench verdict of the oracle executable)")
@@ -673,8 +697,8 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                  allow_absent: bool = False) -> tuple[dict, list[str]]:
     """{function: aggregate} over every oracle file of `labels` for `version`, and the problems found. A problem is
     blocking: --promote refuses, and every verdict of the version fails. `current`: {"sources": hash, "synthetic":
-    hash} the results must have been produced with (None: not checked). `seen`: new_seen(), shared by the calls of one
-    report (None: this call only). `addresses`: {function: address in `version`} of the table's DOL rows, which every
+    hash} the results must have been produced with (None: not checked; no "synthetic" for grid labels). `seen`:
+    new_seen(), shared by the calls of one report (None: this call only). `addresses`: {function: address in `version`} of the table's DOL rows, which every
     summary must carry (None: not checked).
     Each label is read against the functions ITS executable registers: one summary per registered function (gc_oracle.cpp
     writes one for each, header `functions` their count), so a label of an executable built from another table (rows
@@ -712,7 +736,7 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
             if info.get("bench_returncode") != 0:
                 problems.append(f"{label}/{version}: bench verdict of the oracle run {info.get('bench_returncode')} "
                                 f"(scenario not ok: crash or regression)")
-            if current is not None and info.get("synthetic") != current["synthetic"]:
+            if current is not None and "synthetic" in current and info.get("synthetic") != current["synthetic"]:
                 problems.append(f"{label}/{version}: synthetic cases {info.get('synthetic')} differ from the current "
                                 f"ones {current['synthetic']} (or were not run)")
             if info.get("env_restricted"):
@@ -832,9 +856,7 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                     if int(rec.get("synthetic_path_mismatches", 0)):
                         a["synthetic_path_mismatches"] = (a.get("synthetic_path_mismatches", 0)
                                                           + int(rec["synthetic_path_mismatches"]))
-                        problems.append(f"{path.name}: {name}: {rec['synthetic_path_mismatches']} synthetic cases whose "
-                                        f"cost by path differs from the original's cycles (ORACLE-PATH-CASE ... "
-                                        f"MISMATCH in stdout)")
+                        problems.append(f"{path.name}: {name}: {rec['synthetic_path_mismatches']} {CASE_COST_DIFFERS}")
                     if "restore_errors" not in rec:
                         problems.append(f"{path.name}: {name}: summary without restore_errors (old oracle executable)")
                     elif int(rec["restore_errors"]):
@@ -1074,6 +1096,39 @@ def verdict(a: dict | None, min_cases: int, saturation: int = 0, problems: list[
     return True, f"{a['compared']} comparisons, {n} distinct cases, {cov}, 0 differences"
 
 
+# Problem of read_results (its count and the function's name before it).
+CASE_COST_DIFFERS = ("synthetic cases whose cost by path differs from the original's cycles (ORACLE-PATH-CASE ... MISMATCH "
+                     "in stdout)")
+
+
+def fully_compared(a: dict | None, grid: dict | None, max_not_compared: int = DEFAULT_MAX_NOT_COMPARED) -> bool:
+    """The promotion rule without its number of states, `grid` (the same function in the grid labels) added: its blocks
+    count as run, and what would refuse a promotion there (a difference, even one the triage table sorts, a case not
+    compared, or a cost by path that differs) refuses here. The function must be called and compared by the game in the labels of `a`."""
+    if grid and grid.get("synthetic_path_mismatches"):
+        return False
+    if a and grid:
+        a = {**a, **{k: a.get(k, 0) + grid.get(k, 0) for k in ("mismatches", "not_compared", "refused_switches",
+                                                               "synthetic_mismatches", "synthetic_not_compared")},
+             **{k: {b: a[k].get(b, 0) + grid[k].get(b, 0) for b in {*a[k], *grid[k]}}
+                for k in ("block_hits", "dead_block_hits")},
+             "leaf": a["leaf"] | grid["leaf"], "reasons": a["reasons"] | grid["reasons"]}
+    return verdict(a, 0, 0, None, max_not_compared)[0]
+
+
+def read_grid_results(bench: Path, game: str, labels: list[str], version: str, sources: str, seen: dict,
+                      addresses: dict[str, int], kinds: dict[str, str]) -> tuple[dict, list[str]]:
+    """read_results of grid labels, with its checks. No hash of cases is expected: each grid has its own. A generated
+    case whose cost by path differs is no problem with the results: it refuses its function (fully_compared)."""
+    problems = []
+    for label in labels:
+        info = oracle_dir(bench, game, label, version) / f"run-{version}.json"
+        if info.exists() and not json.loads(info.read_text(encoding="utf-8")).get("grid"):
+            problems.append(f"{label}/{version}: not a grid run (run --grid)")
+    agg, found = read_results(bench, game, labels, version, {"sources": sources}, seen, addresses, kinds)
+    return agg, problems + [p for p in found if not p.endswith(CASE_COST_DIFFERS)]
+
+
 def folder_key(path: Path) -> str:
     """Identity of a folder by its path: resolved (links and junctions followed) and case-folded the way the system
     compares names (os.path.normcase: case-insensitive on Windows only)."""
@@ -1156,7 +1211,198 @@ def cmd_labels(args) -> int:
     return 0
 
 
-EXIT_GRID_OPEN = 3  # `report --grid-label`: a grid difference is open, or the grid was not read in full
+RECORD_KIND = re.compile(rb'"kind":\s*"(\w+)"')
+RECORD_FUNCTION = re.compile(rb'"function":\s*"([^"]+)"')
+
+
+def other_label_refusals(rec: dict, max_not_compared: int) -> list[str]:
+    """What a summary holds that would refuse its function if its label were given to `report` (verdict, and the
+    problems read_results names for one function). Blocks it did not run and few states are no evidence against it."""
+    n = {k: int(rec.get(k, 0)) for k in ("mismatches", "synthetic_mismatches", "synthetic_not_compared", "refused_switches",
+                                         "path_mismatches", "synthetic_path_mismatches", "restore_errors")}
+    uncompared = int(rec.get("not_compared", 0))
+    uncompared -= min(int(rec.get("fpu_reclaimed_in_original", 0)) + int(rec.get("parked_in_original", 0)), uncompared)
+    out = [f"{count} {what}" for count, what in (
+        (n["mismatches"], "compared calls with differences"),
+        (n["synthetic_mismatches"], "synthetic cases with differences"),
+        (uncompared if uncompared > max_not_compared else 0, "calls not compared"),
+        (n["synthetic_not_compared"], "synthetic cases not compared"),
+        (n["refused_switches"], "thread switches refused"),
+        (n["path_mismatches"] + n["synthetic_path_mismatches"], "calls or cases whose cost by path differs"),
+        (n["restore_errors"], "failed self-checks of the undo or redo"),
+        (sum(map(int, rec.get("dead_block_hits") or [])), "runs of blocks the analysis calls unreachable")) if count]
+    if int(rec["calls"]) and rec.get("leaf") not in ("yes", "calls"):
+        out.append(f"not comparable ({rec.get('reason') or rec.get('leaf')})")
+    return out
+
+
+def other_labels(bench: Path, game: str, given: list[str], versions: list[str], sources: set[str], names: set[str],
+                 max_not_compared: int) -> tuple[dict[str, dict], dict[str, list[str]], list[str]]:
+    """The labels of the bench not in `given` whose results were built from `sources`: {label: {(version, function of
+    `names`): {"why": [reason], "mismatches": [raw line], "grid": bool}}}, {label: [what could not be read]}, and what
+    was not searched for another reason than its sources. The header line of a file is read first, the rest only if its
+    sources fit."""
+    root = oracle_dir(bench, game, "x", "x").parent.parent
+    skip = {folder_key(root / label / v) for label in given for v in versions}
+    found: dict[str, dict] = {}
+    unread: dict[str, list[str]] = defaultdict(list)
+    empty: list[str] = []
+    unsigned: list[str] = []
+    for folder in sorted(root.iterdir()) if root.is_dir() else ():
+        if not folder.is_dir():
+            continue
+        for v in versions:
+            if not (folder / v).is_dir() or folder_key(folder / v) in skip:
+                continue
+            files = {}
+            for path in sorted((folder / v).glob("oracle-*.jsonl")):
+                with path.open("rb") as f:
+                    try:
+                        header = json.loads(f.readline())
+                        files[path] = header if header.get("kind") == "header" else None
+                    except (ValueError, AttributeError):  # not JSON, not text, not a record
+                        files[path] = None
+            if files and all(h and h.get("sources") not in sources for h in files.values()):
+                if not all(h.get("sources") for h in files.values()):  # an executable older than this field
+                    unsigned.append(f"{folder.name}/{v}")
+                continue
+            try:
+                info = json.loads((folder / v / f"run-{v}.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                info = {}
+            if not files and not info:
+                empty.append(f"{folder.name}/{v}")
+                continue
+            # A file without a readable header has the sources its run file names; without either, they are unknown.
+            of = {path: h.get("sources", "") if h else info.get("sources") for path, h in files.items()}
+            if not any(x is None or x in sources for x in (of.values() if of else [info.get("sources")])):
+                continue
+            hits = found.setdefault(folder.name, {})
+            if not files:
+                unread[folder.name].append(f"{v}: no oracle file")
+            if not info:
+                unread[folder.name].append(f"{v}: no readable run-{v}.json")
+            elif info.get("bench_returncode") != 0:
+                unread[folder.name].append(f"{v}: bench verdict {info.get('bench_returncode')}")
+            for path, header in files.items():
+                if of[path] is not None and of[path] not in sources:
+                    continue
+                summaries, ended, damaged = 0, False, 0
+                with path.open("rb") as f:
+                    for line in f:
+                        kind = RECORD_KIND.search(line)
+                        kind = kind[1] if kind else b""
+                        if kind in (b"case", b"header"):
+                            continue
+                        if kind == b"end":
+                            ended = True
+                        elif kind == b"mismatch":  # not parsed here: a line cut short still names its function
+                            name = RECORD_FUNCTION.search(line)
+                            name = name[1].decode(errors="replace") if name else ""
+                            damaged += not name
+                            if name in names:
+                                hit = hits.setdefault((v, name), {"why": [], "mismatches": []})
+                                hit["mismatches"].append(line)
+                                hit["grid"] = bool(info.get("grid"))
+                        elif kind == b"summary":
+                            # The starting states, last and most of the line, are not needed.
+                            cut = line.find(b',"fingerprints":[')
+                            try:
+                                rec = json.loads(line if cut < 0 else line[:cut] + b"}")
+                                name, why = rec["function"], other_label_refusals(rec, max_not_compared)
+                            except (ValueError, KeyError, TypeError):
+                                damaged += 1
+                                continue
+                            summaries += 1
+                            if why and name in names:
+                                hit = hits.setdefault((v, name), {"why": [], "mismatches": []})
+                                hit["why"] += why
+                                hit["grid"] = bool(info.get("grid"))
+                        else:
+                            damaged += 1
+                bad = [] if header else ["no readable header" + ("" if of[path] else ", sources unknown")]
+                bad += ([f"{damaged} unreadable lines"] if damaged else []) + ([] if ended else ["no end line"])
+                if header and summaries != header.get("functions"):
+                    bad.append(f"{summaries} summaries for {header.get('functions')} functions")
+                if bad:
+                    unread[folder.name].append(f"{v}/{path.name}: {', '.join(bad)}")
+    return found, unread, [f"{what}: {', '.join(where)}" for what, where in (
+        ("no result at all", empty), ("no hash of the sources, executables older than it", unsigned)) if where]
+
+
+def parse_set_aside(args, bench: Path, game: str, given: list[str]) -> dict[str, str]:
+    """{folder key of a label: its reason} of --set-aside; a label not there, given to the report, named twice or
+    without a reason stops the report."""
+    out: dict[str, str] = {}
+    root = oracle_dir(bench, game, "x", "x").parent.parent
+    if args.set_aside and not (args.promote or args.record_covered):
+        raise SystemExit("--set-aside goes with --promote or --record-covered: other labels are only searched then")
+    for item in args.set_aside:
+        label, _, reason = item.partition("=")
+        label, reason = label.strip(), " ".join(reason.split())
+        if not label or not reason:
+            raise SystemExit(f"--set-aside {item}: expected LABEL=REASON, the reason is required")
+        key = folder_key(root / label)
+        if not (root / label).is_dir() or key not in {folder_key(p) for p in root.iterdir()}:
+            raise SystemExit(f"--set-aside {label}: no such label")
+        if key in {folder_key(root / x) for x in given}:
+            raise SystemExit(f"--set-aside {label}: the report is given this label")
+        if key in out:
+            raise SystemExit(f"--set-aside {label}: named twice")
+        out[key] = reason
+    return out
+
+
+def search_other_labels(bench: Path, game: str, given: list[str], versions: list[str], sources: set[str],
+                        promoted: set[str], covered: set[str], aside: dict[str, str], triage: dict,
+                        max_not_compared: int) -> tuple[dict[str, list[str]], list[str]]:
+    """Prints what the labels left out of this report hold against the functions about to be promoted or counted;
+    ({function: reasons} to refuse, the labels set aside as the digests name them). As with --grid-label, a grid only
+    refuses a promotion by a difference no triage line sorts; anything refuses a function from the count."""
+    import decomp_grid
+    found, unread, unsearched = other_labels(bench, game, given, versions, sources, promoted | covered, max_not_compared)
+    root = oracle_dir(bench, game, "x", "x").parent.parent
+    refused: dict[str, list[str]] = defaultdict(list)
+    print(f"Other labels built from the same sources, not given to this report ({' and '.join(versions)}): "
+          f"{len(found)} searched: {', '.join(found) or '-'}")
+    cells = []
+    for label in sorted(found):
+        reason = aside.get(folder_key(root / label))
+        against: dict[str, list[str]] = defaultdict(list)
+        for (v, name), hit in sorted(found[label].items()):
+            why = "; ".join(dict.fromkeys(hit["why"])) or f"{len(hit['mismatches'])} differences recorded (no summary)"
+            if hit["grid"] and name in promoted:
+                records = []
+                for line in hit["mismatches"]:
+                    with contextlib.suppress(ValueError):
+                        records.append(json.loads(line))
+                still_open = [r for r in records if not decomp_grid.sort_difference(triage.get(name, []), r)[0]]
+                # Stopped by a damaged record, and by a counted difference that left none: nothing shows it is sorted.
+                if not still_open and len(records) == len(hit["mismatches"]) and \
+                        (records or "with differences" not in why):
+                    continue
+            against[name].append(f"{v}: label {label}, not given: {why}")
+        if reason:
+            print(f"  SET ASIDE {label} (reason: {reason}): "
+                  + (f"it would refuse {len(against)} functions: {', '.join(sorted(against))}" if against
+                     else "it holds nothing against these functions"))
+            cells.append(f"aside:{label}={reason.replace(',', ';')}")
+        else:
+            for name, reasons in sorted(against.items()):
+                refused[name] += reasons
+                print("\n".join(f"  REFUSED {name}: {r}" for r in reasons))
+        for what in unread.get(label, []):
+            print(f"  WARNING {label}/{what}: not read in full" + (" (set aside)" if reason else ""))
+    for key in aside.keys() - {folder_key(root / x) for x in found}:
+        print(f"  SET ASIDE {Path(key).name} (reason: {aside[key]}): no effect, it holds no result of these sources")
+    for what in unsearched:
+        print(f"  not searched, {what}")
+    return refused, cells
+
+
+EXIT_GRID_OPEN = 3  # `report`: a grid difference is open, the grid was not read in full, or a label left out refuses
+NO_SCENARIO_NOTE = ("run with --scenarios none: progression scenarios only, no comparison of images, sound or saves (its "
+                    "bench verdict says only that they ended well)")
 
 
 def carry_results(args, game: str, game_cfg: dict, bench: Path, labels: list[str], versions: list[str],
@@ -1199,6 +1445,8 @@ def cmd_report(args) -> int:
     same = same_folders(bench, game, labels, versions_of(game_cfg, args.versions))
     if same:
         raise SystemExit(f"--label {args.label}: {'; '.join(same)} (one run would be counted twice)")
+    grid_labels = [x for x in args.grid_label.split(",") if x]
+    aside = parse_set_aside(args, bench, game, labels + grid_labels)
     weaker = weaker_thresholds(args)
     if args.promote and weaker:
         raise SystemExit(f"--promote refused: thresholds weaker than the promotion rule ({'; '.join(weaker)}); the "
@@ -1255,6 +1503,9 @@ def cmd_report(args) -> int:
                     continue  # no result file: a problem, reported below
                 print(f"Label {label}, {v}: no folder for this version (its verdicts come from the other labels)")
                 continue
+            info_path = oracle_dir(bench, game, label, v) / f"run-{v}.json"
+            if info_path.exists() and json.loads(info_path.read_text(encoding="utf-8")).get("scenarios") == NO_SCENARIO:
+                print(f"Label {label}, {v}: {NO_SCENARIO_NOTE}")
             missing, extra = sorted(enabled - have), sorted(have - enabled)
             if missing or extra:
                 print(f"Label {label}, {v}: executable registers {len(have)} functions"
@@ -1341,18 +1592,44 @@ def cmd_report(args) -> int:
             reasons.append("not every version was read (--versions)")
         proposed[f.name] = (ok_all, reasons)
     import decomp_grid
-    grid_labels = [x for x in args.grid_label.split(",") if x]
+    triage = Path(args.grid_triage) if args.grid_triage else game_cfg["_dir"] / "decomp" / "grid_triage.tsv"
     grid = None
     if grid_labels:
         # A grid given here can only refuse: an open difference refuses its function, and only that one (a difference
         # the triage table sorts refuses nothing). Read before the status lines, so that they tell the truth.
-        triage = Path(args.grid_triage) if args.grid_triage else game_cfg["_dir"] / "decomp" / "grid_triage.tsv"
         grid = decomp_grid.report_grid(sys.modules[__name__], bench, game, grid_labels, versions,
                                        decomp_grid.read_triage(triage), current["sources"])
         for (version, name), count in sorted(grid.open_differences.items()):
             if name in proposed:
                 proposed[name] = (False, [*proposed[name][1], f"{version}: {count} open grid differences"])
+    # Fully compared, not verified: counted apart, whatever the promotion says.
+    covered: dict[str, bool] = {}  # {name: some of its blocks only ran on generated cases}
+    unread = list(problems)
+    if set(versions) != {v["game_id"] for v in game_cfg.get("versions", [])}:
+        unread.append("not every version was read (--versions)")
+    grid_results: dict[str, dict] = {v: {} for v in versions}
+    for v in versions if grid_labels else ():
+        addresses = {f.name: f.addresses[v] for f in functions if f.module == "dol" and f.addresses.get(v) is not None}
+        grid_results[v], p = read_grid_results(bench, game, grid_labels, v, current["sources"], seen, addresses, kinds)
+        unread += [f"grid: {x}" for x in p]
+    for f in functions if not unread else ():
+        if f.kind != "replaced" or proposed[f.name][0]:
+            continue
+        pairs = [(results[v].get(f.name), grid_results[v].get(f.name)) for v in versions]
+        if all(fully_compared(a, g, args.max_not_compared) for a, g in pairs):
+            covered[f.name] = not all(fully_compared(a, None, args.max_not_compared) for a, _ in pairs)
     exit_code = EXIT_GRID_OPEN if grid and (grid.open_differences or grid.unread) else 0
+    aside_cells: list[str] = []
+    promoting = {f.name for f in functions if f.kind != "listed" and proposed[f.name][0]}
+    if (args.promote or args.record_covered) and (promoting or covered):
+        refused, aside_cells = search_other_labels(
+            bench, game, labels + grid_labels, versions, {current["sources"], expected["sources"]}, promoting,
+            set(covered), aside, decomp_grid.read_triage(triage), args.max_not_compared)
+        for name, reasons in refused.items():
+            covered.pop(name, None)
+            if name in promoting:
+                proposed[name] = (False, [*proposed[name][1], *reasons])
+            exit_code = EXIT_GRID_OPEN
     print()
     for f in functions:
         ok, reasons = proposed[f.name]
@@ -1376,11 +1653,40 @@ def cmd_report(args) -> int:
                 for site, targets in a.get("call_targets", {}).items():
                     observed.setdefault(site, set()).update(targets)
             print("\n".join(build.closure_report(game, game_cfg, v, observed)))
+    print()
+    if unread:
+        print(f"Fully compared, not verified: not counted, {len(unread)} problems with the results, e.g. {unread[0]}")
+    else:
+        apart = {generated: [n for n, g in covered.items() if g == generated] for generated in (False, True)}
+        print(f"Fully compared, not verified (every reachable block compared, no difference, in {' and '.join(versions)}; "
+              f"counted apart, never verified): {len(covered)}")
+        print(f"  too few real states: {len(apart[False])}: {', '.join(apart[False]) or '-'}")
+        print(f"  some blocks only on generated cases: {len(apart[True])}: {', '.join(apart[True]) or '-'}")
+        cost = sorted({n for v in versions for n, g in grid_results[v].items() if g.get("synthetic_path_mismatches")})
+        if cost:
+            print(f"  never counted, the cost by path of a generated case differs: {len(cost)}: {', '.join(cost)}")
+        if not (args.promote or args.record_covered):
+            print("  the labels not given to this report were not searched (--promote and --record-covered do)")
     for p in problems:
         print(f"WARNING: {p}")
     # Required kinds: information only, printed whatever the promotion says.
     if not args.no_kinds:
         decomp_grid.report_kinds(sys.modules[__name__], game_cfg, bench, game, labels + grid_labels, versions)
+    if args.record_covered:
+        refused = unread or weaker or temporary_disables(game_cfg)
+        if refused:
+            print(f"--record-covered refused: {refused[0]}{' ...' if len(refused) > 1 else ''}")
+            if not args.dry_run:
+                import decomp_proof
+                print(decomp_proof.withdraw_covered(game_cfg, bench))
+            return 2
+        if args.dry_run:
+            print("--record-covered --dry-run: nothing written")
+        else:
+            import decomp_proof
+            print(decomp_proof.record_covered(game_cfg, bench, covered, versions, current["sources"],
+                                              [*([f"carried:{carried['old_sources']}"] if carried else []), *labels,
+                                               *aside_cells], grid_labels))
     if not args.promote:
         return exit_code
     if problems:
@@ -1409,7 +1715,8 @@ def cmd_report(args) -> int:
     digests = decomp_proof.proof_path(game_cfg, bench)
     # Computed before the table is written: a failure here leaves it as it was.
     lines, missing = (decomp_proof.pending_proofs(game_cfg, digests, promote, versions, current["sources"],
-                                                  [f"carried:{carried['old_sources']}", *labels] if carried else labels)
+                                                  [*([f"carried:{carried['old_sources']}"] if carried else []), *labels,
+                                                   *aside_cells])
                       if digests else ([], []))
     write_status(game_cfg, promote, versions)
     print(f"--promote: {', '.join(promote)} -> verified in {df.config(game_cfg)[0].name} ({rule})")
@@ -2043,7 +2350,8 @@ def main() -> int:
     r.add_argument("--exe", required=True, help='oracle executable; "{version}" replaced by the ID')
     r.add_argument("--label", required=True)
     r.add_argument("--versions")
-    r.add_argument("--scenarios", help="comma-separated (default: [decomp] oracle_scenarios of game.toml)")
+    r.add_argument("--scenarios", help="comma-separated (default: [decomp] oracle_scenarios of game.toml); "
+                   f"{NO_SCENARIO} with --play: no bench scenario (one another label ran already is refused as a copy)")
     r.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
     r.add_argument("--allow-env", action="store_true",
                    help="accept restricted GCRT_* variables (inherited or --env; see RESTRICTED_ENV_*): an experiment, "
@@ -2075,7 +2383,13 @@ def main() -> int:
                    help="real calls a function may leave uncompared (default %(default)s)")
     k.add_argument("--promote", action="store_true",
                    help="write the proposed statuses (refused with thresholds weaker than the defaults)")
-    k.add_argument("--dry-run", action="store_true", help="with --promote: show what would be written, write nothing")
+    k.add_argument("--record-covered", action="store_true", help="write the list of the functions fully compared but "
+                   "not verified, with their digests, to the local file tools/decomp_progress.py counts them from")
+    k.add_argument("--dry-run", action="store_true", help="with --promote or --record-covered: write nothing "
+                   "(--promote shows what it would write)")
+    k.add_argument("--set-aside", action="append", default=[], metavar="LABEL=REASON",
+                   help="with --promote or --record-covered: do not let this label, not given to the report, refuse a "
+                        "function; the reason is required, printed and stored with the digests (repeatable)")
     k.add_argument("--grid-label", default="", metavar="L,...",
                    help="labels of grid runs (run --grid): an open difference refuses its function (exit code 3), a "
                         "sorted one nothing; reported apart, their cases count for the required kinds, "
