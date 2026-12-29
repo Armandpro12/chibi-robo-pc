@@ -101,6 +101,7 @@ extern const Vec vertical_line_end = { 0.0f, -1.0f, 0.0f };
 #define IN_OWN_COPY 1
 #define RETURN_TEST(condition) (condition)
 #define LOCAL_ANGLES(name) Vec name
+#define READ_ANGLES(jobj, angles) HSD_JObjGetRotation(jobj, GC_PTR_CAST(Quaternion, GC_ADDRESS_OF(angles)))
 #define LOCAL_VEC(name, value) Vec name = value
 #else
 constexpr s32 inline_depth = 0;
@@ -128,6 +129,16 @@ struct AnglesAndOverflow : public Vec {
     BE(f32) overflow;
 };
 #define LOCAL_ANGLES(name) GC_GUEST_LOCAL(AnglesAndOverflow, name)
+// Reads the angles of a joint into a vector that the original has right before the quaternion it computes next, at least
+// where it inlines the function: the fourth number goes over the start of that quaternion, which is computed after.
+#define READ_ANGLES(jobj, angles)                                                                                      \
+    [&] {                                                                                                              \
+        LOCAL_ANGLES(read);                                                                                            \
+        INLINED(HSD_JObjGetRotation, (jobj, GC_PTR_CAST(Quaternion, GC_ADDRESS_OF(read))));                            \
+        (angles).x = read.x;                                                                                           \
+        (angles).y = read.y;                                                                                           \
+        (angles).z = read.z;                                                                                           \
+    }()
 #define LOCAL_VEC(name, value)                                                                                         \
     GC_GUEST_LOCAL(Vec, name);                                                                                         \
     name = value
@@ -623,10 +634,10 @@ INLINABLE(3) void JObj_ResetTree(PTR(HSD_Joint) description, PTR(HSD_JObj) jobj)
 INLINABLE(0) static inline void JObj_UseQuaternion(PTR(HSD_JObj) jobj)
 {
     if (GC_FALLS_THROUGH(!(jobj->flags & JOBJ_USE_QUATERNION))) {
-        LOCAL_ANGLES(angles);
+        GC_GUEST_LOCAL(Vec, angles);
         GC_GUEST_LOCAL(Quaternion, rotation);
 
-        INLINED(HSD_JObjGetRotation, (jobj, GC_PTR_CAST(Quaternion, GC_ADDRESS_OF(angles))));
+        READ_ANGLES(jobj, angles);
         EulerToQuat(GC_ADDRESS_OF(angles), GC_ADDRESS_OF(rotation));
         INLINED(HSD_JObjSetRotation, (jobj, GC_ADDRESS_OF(rotation)));
         jobj->flags |= JOBJ_USE_QUATERNION;

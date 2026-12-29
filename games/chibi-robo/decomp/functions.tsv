@@ -1028,6 +1028,6 @@ message_window_init	dol	800821DC	80084114	0x32C	unverified	-
 card_thread_return_one	dol	8008A2A0	8008C23C	0x8	unverified	-
 sinit_msg2_cpp	dol	8008A314	8008C2B0	0x4C	unverified	-
 hsd_synth_sfx_compute_mix	dol	801EF7FC	801F21F0	0xFC4	unverified	-
-draw_shape_anim	dol	801ACB7C	801AF478	0x720	unverified	-
+draw_shape_anim	dol	801ACB7C	801AF478	0x720	disabled	-
 ps_setup_tev	dol	801E4F3C	801E7838	0x6D8	unverified	-
 ps_create_generator_from_bank	dol	801E442C	801E6D28	0x82C	unverified	-
