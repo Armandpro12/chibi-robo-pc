@@ -1,6 +1,6 @@
 /* HSD cameras (sysdolphin/baselib/cobj.c): the reference screen size, the accessors of a camera (eye position and
- * interest, field of view, near and far planes, scissor box, viewport, projection, flags), the current camera,
- * allocation, and the camera class. Part of the unit: its other functions are not written yet.
+ * interest, inverse viewing matrix, field of view, near and far planes, scissor box, viewport, projection, flags), the
+ * current camera, allocation, release, and the camera class. Part of the unit: its other functions are not written yet.
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
@@ -36,13 +36,17 @@ extern HSD_ClassInfo hsdObj;
 extern HSD_ClassInfo* default_cobj_class;
 extern HSD_CObj* current_cobj;
 
-/* Functions of the unit not written yet: the camera class's, reached by their address. */
+/* The camera class's functions, reached by their address: only CObjRelease is written so far. */
 void CObjUpdateFunc(void* object, s32 type, HSD_ObjData* value);
 s32 CObjLoad(HSD_CObj* cobj, HSD_CObjDesc* desc);
 void CObjRelease(HSD_Class* object);
 void CObjAmnesia(HSD_ClassInfo* info);
 
 /* Functions of other units and libraries this unit calls. */
+u32 PSMTXInverse(MtxPtr source, HSD_CObjMtx* inverse);
+void HSD_AObjRemove(HSD_AObj* aobj);
+HSD_CObjMtx* HSD_MtxAlloc(void);
+void HSD_MtxFree(HSD_CObjMtx* mtx);
 HSD_Class* hsdNew(HSD_ClassInfo* info);
 void hsdInitClassInfo(HSD_ClassInfo* info, HSD_ClassInfo* parent, char* library_name, char* class_name, s32 info_size,
                       s32 obj_size);
@@ -55,6 +59,33 @@ void __assert(char* file, s32 line, char* expression);
 #endif
 
 #define COBJ_ASSERT_FAILED(line, expression) __assert(GC_TEXT(cobj_file, "cobj.c"), line, expression)
+
+/* The three functions below are the reference counting of object.h, as lobj.c writes it: only inlined here. */
+/* One reference less: says whether the object must be released (no reference left, or a count that is not
+ * counted). */
+static inline s32 HSD_ObjRefDec(PTR(HSD_Obj) object)
+{
+    s32 not_counted = object->ref_count == HSD_OBJ_NOREF;
+    if (GC_FALLS_THROUGH(not_counted))
+        return not_counted;
+    return object->ref_count-- == 0;
+}
+
+/* Releases an object and gives its memory back, through its class. */
+static inline void HSD_ObjDelete(PTR(HSD_Class) object)
+{
+    if (GC_FALLS_THROUGH(object != NULL)) {
+        object->class_info->release(object);
+        object->class_info->destroy(object);
+    }
+}
+
+/* Drops one reference to an object, deleting it when none is left. */
+static inline void HSD_ObjUnref(PTR(HSD_Obj) object)
+{
+    if (GC_FALLS_THROUGH(object != NULL) && GC_FALLS_THROUGH(HSD_ObjRefDec(object)))
+        HSD_ObjDelete(GC_PTR_CAST(HSD_Class, object));
+}
 
 /* Sets the size of the screen the cameras are described for [hypothesis on its use]; both must be positive. */
 void HSD_CObjSetReferenceSize(s32 ref_width, s32 ref_height)
@@ -106,6 +137,19 @@ s32 HSD_CObjMtxIsDirty(PTR(HSD_CObj) cobj)
            (GC_FALLS_THROUGH(cobj->eyepos != NULL) && GC_TAKEN((cobj->eyepos->flags & WOBJ_POSITION_CHANGED) != 0)) ||
            (GC_FALLS_THROUGH(cobj->interest != NULL) &&
             GC_FALLS_THROUGH((cobj->interest->flags & WOBJ_POSITION_CHANGED) != 0));
+}
+
+/* The inverse of the camera's viewing matrix, computed again if it is out of date, in a matrix the camera keeps. The
+ * viewing matrix itself is taken as it is. */
+PTR(HSD_CObjMtx) HSD_CObjGetInvViewingMtxPtrDirect(PTR(HSD_CObj) cobj)
+{
+    if (GC_FALLS_THROUGH((cobj->flags & COBJ_INVERSE_VIEW_MTX_DIRTY) != 0)) {
+        if (GC_FALLS_THROUGH(cobj->inverse_view_mtx == NULL))
+            cobj->inverse_view_mtx = HSD_MtxAlloc();
+        PSMTXInverse(cobj->view_mtx, cobj->inverse_view_mtx);
+        GC_CALL(HSD_CObjClearFlags)(cobj, COBJ_INVERSE_VIEW_MTX_DIRTY);
+    }
+    return cobj->inverse_view_mtx;
 }
 
 /* The field of view of a perspective camera; 0 for another projection or without a camera. */
@@ -267,10 +311,24 @@ s32 CObjInit(PTR(HSD_Class) object)
     if (GC_FALLS_THROUGH(result < 0))
         return result;
     /* The original compiler inlines it here (its body appears whole in this function's machine code). */
-    HSD_CObjSetFlags(cobj, COBJ_PROJECTION_MTX_DIRTY | COBJ_MTX_DIRTY);
+    HSD_CObjSetFlags(cobj, COBJ_INVERSE_VIEW_MTX_DIRTY | COBJ_MTX_DIRTY);
     cobj->eyepos = HSD_WObjAlloc();
     cobj->interest = HSD_WObjAlloc();
     return 0;
+}
+
+/* Releases a camera (the camera class's `release`): its animation, its references to its eye position and interest, its
+ * inverse viewing matrix, then what the parent class releases. */
+void CObjRelease(PTR(HSD_Class) object)
+{
+    PTR(HSD_CObj) cobj = GC_PTR_CAST(HSD_CObj, object);
+
+    HSD_AObjRemove(cobj->aobj);
+    HSD_ObjUnref(GC_PTR_CAST(HSD_Obj, HSD_CObjGetEyePositionWObj(cobj)));
+    HSD_ObjUnref(GC_PTR_CAST(HSD_Obj, HSD_CObjGetInterestWObj(cobj)));
+    if (GC_FALLS_THROUGH(cobj->inverse_view_mtx != NULL))
+        HSD_MtxFree(cobj->inverse_view_mtx);
+    hsdCObj.parent.head.parent->release(object);
 }
 
 /* NonMatching (CodeWarrior): only the offsets of the class names differ; the original's strings of functions not written

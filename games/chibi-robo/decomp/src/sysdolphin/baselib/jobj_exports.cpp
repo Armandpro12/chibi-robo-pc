@@ -20,7 +20,8 @@ static_assert(offsetof(HSD_JObj, next) == 8 && offsetof(HSD_JObj, parent) == 0xC
                   offsetof(HSD_JObj, flags) == 0x14 && offsetof(HSD_JObj, u) == 0x18 &&
                   offsetof(HSD_JObj, scale) == 0x2C && offsetof(HSD_JObj, translate) == 0x38 &&
                   offsetof(HSD_JObj, mtx) == 0x44 && offsetof(HSD_JObj, scl) == 0x74 &&
-                  offsetof(HSD_JObj, robj) == 0x80,
+                  offsetof(HSD_JObj, envelopemtx) == 0x78 && offsetof(HSD_JObj, aobj) == 0x7C &&
+                  offsetof(HSD_JObj, robj) == 0x80 && offsetof(HSD_JObj, id) == 0x84,
               "field offsets of HSD_JObj read in the original code");
 static_assert(offsetof(HSD_Obj, ref_count) == 4 && offsetof(HSD_Obj, ref_count_individual) == 6,
               "offsets of the reference counts read in the original code");
@@ -105,7 +106,25 @@ JOBJ_GUEST(f32, PSVECDotProduct, global_id::ps_vec_dot_product)
 JOBJ_GUEST(void, PSVECCrossProduct, global_id::ps_vec_cross_product)
 JOBJ_GUEST(PTR(HSD_RObj), HSD_RObjGetByType, global_id::hsd_robj_get_by_type)
 JOBJ_GUEST(PTR(HSD_Class), hsdNew, global_id::hsd_new)
+JOBJ_GUEST(void, HSD_AObjReqAnim, global_id::hsd_aobj_req_anim)
+JOBJ_GUEST(void, HSD_AObjRemove, global_id::hsd_aobj_remove)
+JOBJ_GUEST(void, HSD_DObjRemoveAnimAllByFlags, global_id::hsd_dobj_remove_anim_all_by_flags)
+JOBJ_GUEST(void, HSD_DObjReqAnimAllByFlags, global_id::hsd_dobj_req_anim_all_by_flags)
+JOBJ_GUEST(void, HSD_RObjRemoveAnimAllByFlags, global_id::hsd_robj_remove_anim_all_by_flags)
+JOBJ_GUEST(void, HSD_RObjReqAnimAllByFlags, global_id::hsd_robj_req_anim_all_by_flags)
+JOBJ_GUEST(void, HSD_VecFree, global_id::hsd_vec_free)
+JOBJ_GUEST(void, HSD_MtxFree, global_id::hsd_mtx_free)
 #undef JOBJ_GUEST
+
+// The table and the place of the result may be null: their types are given here.
+constexpr gc::guest_function<global_id::hsd_id_get_data_from_table> hsd_id_get_data_from_table{};
+static PTR(void) HSD_IDGetDataFromTable(PTR(HSD_IDTable) table, u32 id, PTR(BE(s32)) success) {
+    return gcsrc::call_guest<PTR(void)>(hsd_id_get_data_from_table.address(), table, id, success);
+}
+constexpr gc::guest_function<global_id::hsd_id_remove_by_id_from_table> hsd_id_remove_by_id_from_table{};
+static void HSD_IDRemoveByIDFromTable(PTR(HSD_IDTable) table, u32 id) {
+    gcsrc::call_guest<void>(hsd_id_remove_by_id_from_table.address(), table, id);
+}
 
 // hsdInitClassInfo is given sizeof (a 64-bit size_t here, which the gateway would pass as a register pair); the
 // original passes a word.
@@ -148,7 +167,41 @@ static void set_child_mtx_dirty(PTR(HSD_JObj) child) {
 #define JOBJ_CHILD_MTX_IS_DIRTY(child) child_mtx_is_dirty(child)
 #define JOBJ_SET_CHILD_MTX_DIRTY(child) set_child_mtx_dirty(child)
 
+// HSD_JObjRemoveAnimAllByFlags and HSD_JObjReqAnimAllByFlags (jobj.c): the original inlines five levels of its own
+// recursion. anim_depth is the depth of the copy that runs in the current call from the gateway: the copies at depth 0
+// to 4 hold the function on the joint itself and the next level inline (plain C++ calls, their branches on this call's
+// walk); the copy at depth 5 makes both calls as the original does (through the gateway, which starts a new walk at
+// depth 0).
+static thread_local s32 anim_depth = 0;
+constexpr s32 anim_inlined_depth = 5;
+template <auto Function, class... A> static void on_joint(A... args) {
+    if (anim_depth == anim_inlined_depth)
+        GC_CALL(*Function)(args...);
+    else
+        Function(args...);
+}
+template <auto Function, class... A> static void on_child(A... args) {
+    const s32 depth = anim_depth;
+    if (depth == anim_inlined_depth) {
+        anim_depth = 0;
+        GC_CALL(*Function)(args...);
+    } else {
+        anim_depth = depth + 1;
+        Function(args...);
+    }
+    anim_depth = depth;
+}
+#define JOBJ_REMOVE_ANIM(jobj, flags) on_joint<&HSD_JObjRemoveAnimByFlags>(jobj, flags)
+#define JOBJ_REMOVE_CHILD_ANIM(child, flags) on_child<&HSD_JObjRemoveAnimAllByFlags>(child, flags)
+#define JOBJ_REQ_ANIM(jobj, frame, flags) on_joint<&HSD_JObjReqAnimByFlags>(jobj, frame, flags)
+#define JOBJ_REQ_CHILD_ANIM(child, frame, flags) on_child<&HSD_JObjReqAnimAllByFlags>(child, frame, flags)
+
 #include "jobj.c"
+
+#undef JOBJ_REMOVE_ANIM
+#undef JOBJ_REMOVE_CHILD_ANIM
+#undef JOBJ_REQ_ANIM
+#undef JOBJ_REQ_CHILD_ANIM
 
 #undef JOBJ_CHILD_MTX_IS_DIRTY
 #undef JOBJ_SET_CHILD_MTX_DIRTY
@@ -165,6 +218,12 @@ static void set_child_mtx_dirty(PTR(HSD_JObj) child) {
 
 GC_DECOMP_EXPORT(hsd_jobj_check_depend, hsd_jobj::HSD_JObjCheckDepend, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_mtx_is_dirty, hsd_jobj::HSD_JObjMtxIsDirty, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_jobj_remove_anim_by_flags, hsd_jobj::HSD_JObjRemoveAnimByFlags, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_jobj_remove_anim_all_by_flags, hsd_jobj::HSD_JObjRemoveAnimAllByFlags, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_jobj_remove_anim_all, hsd_jobj::HSD_JObjRemoveAnimAll, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_jobj_req_anim_by_flags, hsd_jobj::HSD_JObjReqAnimByFlags, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_jobj_req_anim_all_by_flags, hsd_jobj::HSD_JObjReqAnimAllByFlags, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_jobj_req_anim, hsd_jobj::HSD_JObjReqAnim, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_sort_anim, hsd_jobj::JObjSortAnim, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_unref, hsd_jobj::HSD_JObjUnref, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_unref_this, hsd_jobj::HSD_JObjUnrefThis, gc::abi::flag_path_marked);
@@ -183,4 +242,5 @@ GC_DECOMP_EXPORT(hsd_jobj_set_dptcl_callback, hsd_jobj::HSD_JObjSetDPtclCallback
 GC_DECOMP_EXPORT(hsd_jobj_set_jsound_callback, hsd_jobj::HSD_JObjSetJSoundCallback, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_jobj_set_ptcl_target_callback, hsd_jobj::HSD_JObjSetPtclTargetCallback, gc::abi::flag_none);
 GC_DECOMP_EXPORT(jobj_init, hsd_jobj::JObjInit, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(jobj_release, hsd_jobj::JObjRelease, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(jobj_info_init, hsd_jobj::JObjInfoInit, gc::abi::flag_none);

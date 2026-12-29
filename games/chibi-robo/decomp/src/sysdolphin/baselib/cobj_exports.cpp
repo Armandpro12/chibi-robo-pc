@@ -30,6 +30,9 @@ static_assert(offsetof(HSD_ClassInfoHead, parent) == 0x14 && offsetof(HSD_ClassI
                   offsetof(HSD_ClassInfo, release) == 0x30 && offsetof(HSD_ClassInfo, amnesia) == 0x38 &&
                   offsetof(HSD_CObjInfo, load) == 0x3C && offsetof(HSD_CObjInfo, update) == 0x40,
               "offsets of the parent class and of the camera class's functions (CObjInit, CObjInfoInit)");
+static_assert(offsetof(HSD_CObj, inverse_view_mtx) == 0x88 && offsetof(HSD_ClassInfo, destroy) == 0x34 &&
+                  offsetof(HSD_Obj, ref_count) == 4,
+              "offsets read by HSD_CObjGetInvViewingMtxPtrDirect and CObjRelease");
 static_assert(offsetof(HSD_WObj, flags) == 8, "offset of the world position's flags (HSD_CObjMtxIsDirty)");
 
 // --- the unit's data (the game's, in its memory) --------------------------------------------------------------------
@@ -74,9 +77,18 @@ constexpr gc::guest_function<global_id::cobj_update_func_function> cobj_update_f
 COBJ_GUEST(void, wobj_set_position, global_id::hsd_wobj_set_position)
 COBJ_GUEST(PTR(HSD_WObj), wobj_alloc, global_id::hsd_wobj_alloc)
 COBJ_GUEST(PTR(HSD_Class), hsdNew, global_id::hsd_new)
+COBJ_GUEST(void, HSD_AObjRemove, global_id::hsd_aobj_remove)
+COBJ_GUEST(PTR(HSD_CObjMtx), HSD_MtxAlloc, global_id::hsd_mtx_alloc)
+COBJ_GUEST(void, HSD_MtxFree, global_id::hsd_mtx_free)
 #undef COBJ_GUEST
 #define HSD_WObjSetPosition wobj_set_position
 #define HSD_WObjAlloc wobj_alloc
+
+// The matrix functions take the address of a matrix's first row.
+constexpr gc::guest_function<global_id::ps_mtx_inverse> mtx_inverse_function{};
+static u32 PSMTXInverse(MtxPtr source, PTR(HSD_CObjMtx) inverse) {
+    return gcsrc::call_guest<u32>(mtx_inverse_function.address(), gc::address_of(source[0][0]), inverse);
+}
 
 // hsdInitClassInfo is given sizeof (a 64-bit size_t here, which the gateway would pass as a register pair); the
 // original passes a word.
@@ -129,6 +141,8 @@ GC_DECOMP_EXPORT(hsd_cobj_set_reference_size, hsd_cobj::HSD_CObjSetReferenceSize
 GC_DECOMP_EXPORT(hsd_cobj_set_interest, hsd_cobj::HSD_CObjSetInterest, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_cobj_set_eye_position, hsd_cobj::HSD_CObjSetEyePosition, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_cobj_mtx_is_dirty, hsd_cobj::HSD_CObjMtxIsDirty, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_cobj_get_inv_viewing_mtx_ptr_direct, hsd_cobj::HSD_CObjGetInvViewingMtxPtrDirect,
+                 gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_cobj_get_fov, hsd_cobj::HSD_CObjGetFov, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_cobj_set_fov, hsd_cobj::HSD_CObjSetFov, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_cobj_set_near, hsd_cobj::HSD_CObjSetNear, gc::abi::flag_path_marked);
@@ -147,4 +161,5 @@ GC_DECOMP_EXPORT(hsd_cobj_clear_flags, hsd_cobj::HSD_CObjClearFlags, gc::abi::fl
 GC_DECOMP_EXPORT(hsd_cobj_get_current, hsd_cobj::HSD_CObjGetCurrent, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_cobj_alloc, hsd_cobj::HSD_CObjAlloc, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cobj_init, hsd_cobj::CObjInit, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cobj_release, hsd_cobj::CObjRelease, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cobj_info_init, hsd_cobj::CObjInfoInit, gc::abi::flag_none);

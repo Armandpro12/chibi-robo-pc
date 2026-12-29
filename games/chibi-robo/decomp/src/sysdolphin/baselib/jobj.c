@@ -1,5 +1,5 @@
-/* HSD joint objects (sysdolphin/baselib/jobj.c), in part: the nodes of a model's joint tree. References, tree
- * building, flags, the current joint, the marking of the matrices to compute again, the second joint of an inverse
+/* HSD joint objects (sysdolphin/baselib/jobj.c), in part: the nodes of a model's joint tree. Animations, references,
+ * tree building, flags, the current joint, the marking of the matrices to compute again, the second joint of an inverse
  * kinematics chain, and the joint class.
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
@@ -43,7 +43,6 @@ extern void* ptcl_target_callback;
 extern HSD_JObj* current_jobj;
 
 /* Functions of the joint class not decompiled yet (this unit). */
-void JObjRelease(HSD_Class* object);
 void JObjAmnesia(HSD_ClassInfo* info);
 s32 JObjLoad(HSD_JObj* jobj, HSD_Joint* joint, HSD_JObj* parent);
 void HSD_JObjMakePositionMtx(HSD_JObj* jobj, Mtx34* vmtx, Mtx34* pmtx);
@@ -53,6 +52,16 @@ void JObjReleaseChild(HSD_JObj* jobj);
 void JObjUpdateFunc(void* object, s32 type, HSD_ObjData* value);
 
 /* Functions of other units and libraries this unit calls. */
+void HSD_AObjReqAnim(HSD_AObj* aobj, f32 frame);
+void HSD_AObjRemove(HSD_AObj* aobj);
+void HSD_DObjRemoveAnimAllByFlags(HSD_DObj* dobj, u32 flags);
+void HSD_DObjReqAnimAllByFlags(HSD_DObj* dobj, f32 frame, u32 flags);
+void HSD_RObjRemoveAnimAllByFlags(HSD_RObj* robj, u32 flags);
+void HSD_RObjReqAnimAllByFlags(HSD_RObj* robj, f32 frame, u32 flags);
+void* HSD_IDGetDataFromTable(HSD_IDTable* table, u32 id, s32* success);
+void HSD_IDRemoveByIDFromTable(HSD_IDTable* table, u32 id);
+void HSD_VecFree(Vec3* vec);
+void HSD_MtxFree(Mtx34* mtx);
 HSD_RObj* HSD_RObjGetByType(HSD_RObj* robj, u32 type, u32 subtype);
 f64 acos(f64 x);
 void PSMTXRotAxisRad(Mtx34* m, Vec3* axis, f32 angle);
@@ -74,6 +83,14 @@ void __assert(char* file, s32 line, char* expression);
  * (jobj_exports.cpp) follows the depth to mark the original's branches and make its calls. */
 #define JOBJ_CHILD_MTX_IS_DIRTY(child) HSD_JObjMtxIsDirty(child)
 #define JOBJ_SET_CHILD_MTX_DIRTY(child) HSD_JObjSetMtxDirtySub(child)
+
+/* HSD_JObjRemoveAnimAllByFlags and HSD_JObjReqAnimAllByFlags: the function on the joint itself, and the recursive call
+ * on a child. The original inlines five levels of the recursion: the first five copies hold the function on the joint
+ * itself, the last one calls it, then the function itself on the children. Plain calls here too. */
+#define JOBJ_REMOVE_ANIM(jobj, flags) HSD_JObjRemoveAnimByFlags(jobj, flags)
+#define JOBJ_REMOVE_CHILD_ANIM(child, flags) HSD_JObjRemoveAnimAllByFlags(child, flags)
+#define JOBJ_REQ_ANIM(jobj, frame, flags) HSD_JObjReqAnimByFlags(jobj, frame, flags)
+#define JOBJ_REQ_CHILD_ANIM(child, frame, flags) HSD_JObjReqAnimAllByFlags(child, frame, flags)
 #endif
 
 #define JOBJ_ASSERT_FAILED(line, expression) __assert(GC_TEXT(jobj_file_jobj_c, "jobj.c"), line, expression)
@@ -190,6 +207,84 @@ void HSD_JObjCheckDepend(PTR(HSD_JObj) jobj)
     }
 }
 
+/* Whether the joint's union holds display objects. A macro: the original has it in line at every depth of the two
+ * recursions below, past the depth where it calls the inline functions. */
+#define JOBJ_HOLDS_DOBJ(jobj) (((jobj)->flags & (JOBJ_PTCL | JOBJ_SPLINE)) ? 0 : 1)
+
+/* Removes the animations of a joint that `flags` names: its own, its display objects', its reference objects'. */
+void HSD_JObjRemoveAnimByFlags(PTR(HSD_JObj) jobj, u32 flags)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        if (GC_FALLS_THROUGH(flags & JOBJ_ANIM)) {
+            HSD_AObjRemove(jobj->aobj);
+            jobj->aobj = NULL;
+        }
+        if (GC_FALLS_THROUGH(JOBJ_HOLDS_DOBJ(jobj)))
+            HSD_DObjRemoveAnimAllByFlags(jobj->u.dobj, flags);
+        HSD_RObjRemoveAnimAllByFlags(jobj->robj, flags);
+    }
+}
+
+/* HSD_JObjRemoveAnimByFlags on a joint and on those under it (not those of an instance: they belong to the joint it
+ * repeats). */
+void HSD_JObjRemoveAnimAllByFlags(PTR(HSD_JObj) jobj, u32 flags)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        JOBJ_REMOVE_ANIM(jobj, flags);
+        if (GC_FALLS_THROUGH(!(jobj->flags & JOBJ_INSTANCE))) {
+            PTR(HSD_JObj) child;
+
+            for (child = jobj->child; GC_TAKEN(child != NULL); child = child->next) /* tested at the bottom only */
+                JOBJ_REMOVE_CHILD_ANIM(child, flags);
+        }
+    }
+}
+
+/* Removes every animation of a joint and of those under it. */
+void HSD_JObjRemoveAnimAll(PTR(HSD_JObj) jobj)
+{
+    GC_CALL(HSD_JObjRemoveAnimAllByFlags)(jobj, JOBJ_EVERY_ANIM);
+}
+
+/* Starts the animations of a joint that `flags` names at `frame`: its own, its display objects', its reference
+ * objects'. */
+void HSD_JObjReqAnimByFlags(PTR(HSD_JObj) jobj, f32 frame, u32 flags)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        if (GC_FALLS_THROUGH(flags & JOBJ_ANIM))
+            HSD_AObjReqAnim(jobj->aobj, frame);
+        if (GC_FALLS_THROUGH(JOBJ_HOLDS_DOBJ(jobj)))
+            HSD_DObjReqAnimAllByFlags(jobj->u.dobj, frame, flags);
+        HSD_RObjReqAnimAllByFlags(jobj->robj, frame, flags);
+    }
+}
+
+/* HSD_JObjReqAnimByFlags on a joint and on those under it (not those of an instance: they belong to the joint it
+ * repeats). */
+void HSD_JObjReqAnimAllByFlags(PTR(HSD_JObj) jobj, f32 frame, u32 flags)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        JOBJ_REQ_ANIM(jobj, frame, flags);
+        if (GC_FALLS_THROUGH(!(jobj->flags & JOBJ_INSTANCE))) {
+            PTR(HSD_JObj) child;
+
+            for (child = jobj->child; GC_TAKEN(child != NULL); child = child->next) /* tested at the bottom only */
+                JOBJ_REQ_CHILD_ANIM(child, frame, flags);
+        }
+    }
+}
+
+/* Starts every animation of a joint (not of those under it) at `frame`. */
+void HSD_JObjReqAnim(PTR(HSD_JObj) jobj, f32 frame)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        HSD_AObjReqAnim(jobj->aobj, frame);
+        if (GC_FALLS_THROUGH(JOBJ_HOLDS_DOBJ(jobj)))
+            HSD_DObjReqAnimAllByFlags(jobj->u.dobj, frame, JOBJ_EVERY_ANIM);
+        HSD_RObjReqAnimAllByFlags(jobj->robj, frame, JOBJ_EVERY_ANIM);
+    }
+}
+
 /* Moves the first TYPE_JOBJ curve to the front of the animation's curve list; nothing without an animation, a curve, or
  * a curve of that kind. The list is walked through the address of each link. */
 void JObjSortAnim(PTR(HSD_AObj) aobj)
@@ -281,16 +376,10 @@ void HSD_JObjAddChild(PTR(HSD_JObj) jobj, PTR(HSD_JObj) child)
     HSD_JObjRaiseRootFlags(jobj, child->flags);
 }
 
-/* Whether the joint's union holds display objects. Only inlined in the original. */
-static inline s32 HSD_JObjHoldsDObj(PTR(HSD_JObj) jobj)
-{
-    return (jobj->flags & (JOBJ_PTCL | JOBJ_SPLINE)) ? 0 : 1;
-}
-
 /* The joint's display objects, null if there is no joint or if it holds particles or a spline. */
 PTR(HSD_DObj) HSD_JObjGetDObj(PTR(HSD_JObj) jobj)
 {
-    if (GC_TAKEN(jobj == NULL) || GC_FALLS_THROUGH(!HSD_JObjHoldsDObj(jobj)))
+    if (GC_TAKEN(jobj == NULL) || GC_FALLS_THROUGH(!JOBJ_HOLDS_DOBJ(jobj)))
         return NULL;
     return jobj->u.dobj;
 }
@@ -573,6 +662,22 @@ s32 JObjInit(PTR(HSD_Class) object)
         result = 0;
     }
     return result;
+}
+
+/* Releases what a joint holds (the joint class's `release`): what is under it, its place in the table of identifiers if
+ * it is the object registered there, its accumulated scale and its envelope matrix, then the parent class's part. */
+void JObjRelease(PTR(HSD_Class) object)
+{
+    PTR(HSD_JObj) jobj = GC_PTR_CAST(HSD_JObj, object);
+
+    HSD_JObjGetInfo(jobj)->release_child(jobj);
+    if (GC_FALLS_THROUGH(GC_PTR_CAST(HSD_JObj, HSD_IDGetDataFromTable(NULL, jobj->id, NULL)) == jobj))
+        HSD_IDRemoveByIDFromTable(NULL, jobj->id);
+    if (GC_FALLS_THROUGH(jobj->scl != NULL))
+        HSD_VecFree(jobj->scl);
+    if (GC_FALLS_THROUGH(jobj->envelopemtx != NULL))
+        HSD_MtxFree(jobj->envelopemtx);
+    hsdJObj.parent.head.parent->release(object);
 }
 
 /* Sets up the joint class: a child of the class of reference-counted objects, and its functions. */

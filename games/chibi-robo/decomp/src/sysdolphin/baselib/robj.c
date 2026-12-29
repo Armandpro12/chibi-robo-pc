@@ -1,5 +1,6 @@
 /* HSD reference objects (sysdolphin/baselib/robj.c), in part: the constraints and references attached to joints and
- * world positions. The pools of the unit, the lookup by type, and the animation of a list of reference objects.
+ * world positions. The pools of the unit, a new object, the lookup by type, and the animation of a list of reference
+ * objects.
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
@@ -9,7 +10,7 @@
  * 1.0) and, for HSD_RObjGetByType, cbr_decomp's robj.c (https://github.com/eavpsp/cbr_decomp, folder
  * decomp_dtk_main/src, CC0 1.0) and doldecomp/melee's sysdolphin (names only, project rules); all of them are
  * [hypothesis] (order and size of the functions, and what they do). The code was written from the disassembly of both
- * versions (identical in US and PAL, the addresses aside). */
+ * versions (identical in US and PAL, the addresses aside). The assertion line is the original's, read in its code. */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw (as the other
@@ -32,6 +33,9 @@ void HSD_AObjReqAnim(HSD_AObj* aobj, f32 frame);
 void HSD_AObjInterpretAnim(HSD_AObj* aobj, void* object, void (*update)(void* object, s32 type, HSD_ObjData* value));
 void HSD_AObjRemove(HSD_AObj* aobj);
 void HSD_ObjAllocInit(HSD_ObjAllocData* data, u32 size, u32 alignment);
+void* HSD_ObjAlloc(HSD_ObjAllocData* data);
+void* memset(void* destination, s32 value, u32 size);
+void __assert(const char* file, s32 line, const char* expression);
 #endif
 
 /* Sets up the pools of reference objects and of their values. */
@@ -113,4 +117,15 @@ void HSD_RObjReqAnimAllByFlags(PTR(HSD_RObj) robj, f32 frame, u32 flags)
         return;
     for (; GC_TAKEN(robj != NULL); robj = robj->next) /* tested at the bottom only */
         HSD_RObjReqAnimByFlags(robj, frame, flags);
+}
+
+/* A new reference object from the pool, its fields zero. */
+PTR(HSD_RObj) HSD_RObjAlloc(void)
+{
+    PTR(HSD_RObj) robj = GC_PTR_CAST(HSD_RObj, HSD_ObjAlloc(GC_ADDRESS_OF(robj_alloc_data)));
+
+    if (GC_FALLS_THROUGH(robj == NULL))
+        __assert(GC_TEXT(robj_file_robj_c, "robj.c"), 965, GC_TEXT(robj_new, "new"));
+    memset(robj, 0, sizeof(HSD_RObj));
+    return robj;
 }

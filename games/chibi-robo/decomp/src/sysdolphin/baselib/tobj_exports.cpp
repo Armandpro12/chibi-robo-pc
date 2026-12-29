@@ -6,6 +6,10 @@
 
 namespace hsd_tobj {
 
+// The game runs with FPSCR[NI] = 1 (non-IEEE mode, see spline.cpp): the unit's operations are computed as the console
+// does in that mode.
+#define GC_FP_MODE ::gc::fp::mode::non_ieee
+
 #include "tobj.h"
 
 static_assert(sizeof(HSD_ClassInfo) == 0x3C && sizeof(HSD_TObjInfo) == 0x4C && sizeof(HSD_TObj) == 0xAC,
@@ -19,6 +23,11 @@ static_assert(offsetof(HSD_TObj, next) == 8 && offsetof(HSD_TObj, id) == 0xC && 
                   offsetof(HSD_TObj, aobj) == 0x64 && offsetof(HSD_TObj, tluttbl) == 0x6C &&
                   offsetof(HSD_TObj, coord) == 0xA4 && offsetof(HSD_TObj, tev) == 0xA8,
               "field offsets of HSD_TObj read in the original code");
+static_assert(offsetof(HSD_TObj, rotate) == 0x18 && offsetof(HSD_TObj, scale) == 0x28 &&
+                  offsetof(HSD_TObj, translate) == 0x34 && offsetof(HSD_TObj, wrap_t) == 0x44 &&
+                  offsetof(HSD_TObj, repeat_s) == 0x48 && offsetof(HSD_TObj, repeat_t) == 0x49 &&
+                  offsetof(HSD_TObj, mtx) == 0x74 && sizeof(Mtx34) == 0x30 && sizeof(HSD_TObjRotation) == 0x10,
+              "field offsets of HSD_TObj read by MakeTextureMtx");
 static_assert(offsetof(HSD_TObjInfo, make_mtx) == 0x3C && offsetof(HSD_TObjInfo, load) == 0x40 &&
                   offsetof(HSD_TObjInfo, make_texp) == 0x44 && offsetof(HSD_TObjInfo, update) == 0x48,
               "offsets of the texture class's functions (TObjInfoInit)");
@@ -56,6 +65,7 @@ constexpr text<0x7, global_id::hsd_tobj_file_tobj_c> tobj_file_tobj_c{};
 constexpr text<0x6, global_id::hsd_tobj_idesc> tobj_idesc{};
 constexpr text<0x4, global_id::hsd_tobj_new> tobj_new{};
 constexpr text<0x2, global_id::hsd_tobj_0> tobj_0{};
+constexpr text<0x21, global_id::hsd_tobj_tobj_repeat_s_tobj_repeat_t> tobj_assert_repeat{};
 
 // The texture class's functions, stored in hsdTObj by TObjInfoInit (their guest addresses).
 constexpr gc::guest_function<global_id::tobj_amnesia_function> tobj_amnesia_function{};
@@ -80,7 +90,19 @@ TOBJ_GUEST(void, HSD_AObjRemove, global_id::hsd_aobj_remove)
 TOBJ_GUEST(s32, HSD_LObjGetLightMaskDiffuse, global_id::hsd_lobj_get_light_mask_diffuse)
 TOBJ_GUEST(void, HSD_Free, global_id::hsd_free)
 TOBJ_GUEST(PTR(HSD_Class), hsdNew, global_id::hsd_new)
+TOBJ_GUEST(void, PSMTXConcat, global_id::ps_mtx_concat)
+TOBJ_GUEST(void, HSD_MkRotationMtx, global_id::hsd_mk_rotation_mtx)
 #undef TOBJ_GUEST
+
+// The matrix functions, whose numbers are singles.
+constexpr gc::guest_function<global_id::ps_mtx_trans> mtx_translation_function{};
+static void PSMTXTrans(PTR(Mtx34) m, f32 x, f32 y, f32 z) {
+    gcsrc::call_guest<void>(mtx_translation_function.address(), m, x, y, z);
+}
+constexpr gc::guest_function<global_id::ps_mtx_scale> ps_mtx_scale{};
+static void PSMTXScale(PTR(Mtx34) m, f32 x, f32 y, f32 z) {
+    gcsrc::call_guest<void>(ps_mtx_scale.address(), m, x, y, z);
+}
 
 // The GX function, with the console's argument types.
 constexpr gc::guest_function<global_id::gx_set_tex_coord_gen2> gx_set_tex_coord_gen2{};
@@ -126,8 +148,12 @@ static u32 coord_source_path(u32 source) {
     return source;
 }
 
+// The single quotient of the CPU (gc_float.h, in the mode above).
+#define TOBJ_FDIVS(a, b) ::gc::fp::fdivs(GC_FP_MODE, (a), (b))
+
 #include "tobj.c"
 
+#undef TOBJ_FDIVS
 #undef hsdTObj
 #undef bump_tex_gen_types
 #undef shadow_tev_desc
@@ -146,6 +172,7 @@ GC_DECOMP_EXPORT(hsd_tobj_alloc, hsd_tobj::HSD_TObjAlloc, gc::abi::flag_path_mar
 GC_DECOMP_EXPORT(hsd_tobj_remove_all, hsd_tobj::HSD_TObjRemoveAll, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_setup_volatile_tev, hsd_tobj::HSD_TObjSetupVolatileTev, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_setup_texture_coord_gen, hsd_tobj::HSD_TObjSetupTextureCoordGen, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(make_texture_mtx, hsd_tobj::MakeTextureMtx, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_get_current_by_type, hsd_tobj::_HSD_TObjGetCurrentByType, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_req_anim_all_by_flags, hsd_tobj::HSD_TObjReqAnimAllByFlags, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_remove_anim_all, hsd_tobj::HSD_TObjRemoveAnimAll, gc::abi::flag_path_marked);

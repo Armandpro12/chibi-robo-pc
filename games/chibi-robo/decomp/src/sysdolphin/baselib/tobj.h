@@ -19,12 +19,31 @@ typedef struct HSD_ObjData HSD_ObjData;
 typedef struct HSD_TExp HSD_TExp;
 typedef struct HSD_TObjDesc HSD_TObjDesc;
 
-/* An image (HSD_ImageDesc, 0x18 bytes): its size in pixels is all that is read here. */
+/* A 3x4 matrix, row after row, and a 3D vector: the records of mtx.h, which cannot be included here (its lobj.h
+ * describes the object header too). */
+typedef struct Mtx34 {
+    BE(f32) rows[3][4];
+} Mtx34;
+typedef struct Vec3 {
+    BE(f32) x;
+    BE(f32) y;
+    BE(f32) z;
+} Vec3;
+
+/* The rotation of a texture: an angle around each axis, then a fourth number, as in HSD_TObj [hypothesis on its
+ * role]. */
+typedef struct HSD_TObjRotation {
+    Vec3 angles;
+    BE(f32) fourth;
+} HSD_TObjRotation;
+
+/* An image (HSD_ImageDesc, 0x18 bytes): its size in pixels, and its format (GXTexFmt, written by shadow.c). */
 typedef struct HSD_ImageDesc {
     PTR(void) image_ptr;
     BE(u16) width;
     BE(u16) height;
-    BE(u32) fields_not_used_here[4]; /* format and mipmap settings [hypothesis] */
+    BE(u32) format;
+    BE(u32) fields_not_used_here[3]; /* mipmap settings [hypothesis] */
 } HSD_ImageDesc;
 
 /* A palette and the TEV settings of a texture: only their sizes are used here. */
@@ -59,7 +78,8 @@ typedef struct HSD_TObj {
     PTR(HSD_AObj) aobj;
     PTR(void) imagetbl;        /* images of its animation [hypothesis] */
     PTR(PTR(HSD_Tlut)) tluttbl; /* palettes of its animation, up to a null pointer */
-    BE(u32) fields_not_used_here[13]; /* current palette, texture matrix [hypothesis] */
+    BE(u32) field_not_used_here; /* current palette [hypothesis] */
+    Mtx34 mtx;                 /* texture matrix (MakeTextureMtx) */
     BE(u32) coord;             /* GX texture coordinate */
     PTR(HSD_TObjTev) tev;
 } HSD_TObj;
@@ -128,7 +148,10 @@ typedef struct HSD_TevDesc {
     HSD_TevConf tevconf;
 } HSD_TevDesc;
 
-/* GX values (Dolphin SDK GXEnum.h names): the TEV stages. */
+/* GX value (Dolphin SDK GXEnum.h names): coordinates that mirror the image at each repetition (wrap_s, wrap_t). */
+enum { GX_MIRROR = 2 };
+
+/* The same: the TEV stages. */
 enum { GX_TEV_ADD = 0, GX_TEV_SUB = 1 };
 enum { GX_CC_CPREV = 0, GX_CC_TEXC = 8, GX_CC_RASC = 10, GX_CC_ZERO = 15 };
 enum { GX_CA_APREV = 0, GX_CA_ZERO = 7 };

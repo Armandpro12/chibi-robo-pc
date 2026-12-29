@@ -15,4 +15,15 @@ typedef struct HSD_SList {
     PTR(void) data;
 } HSD_SList;
 
+/* A cell of a doubly linked list (0xC bytes, the size given to its pool) [hypothesis on the fields: no function of the
+ * unit reads them]. */
+typedef struct HSD_DList {
+    PTR(struct HSD_DList) next;
+    PTR(struct HSD_DList) prev;
+    PTR(void) data;
+} HSD_DList;
+
+/* Function of the unit called before its definition. */
+PTR(HSD_SList) HSD_SListPrependList(PTR(HSD_SList) list, PTR(HSD_SList) prev);
+
 #endif /* HSD_LIST_H */

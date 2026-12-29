@@ -1,6 +1,6 @@
 /* HSD texture objects (sysdolphin/baselib/tobj.c): the textures of a material, in a list. So far: allocation and
- * release, requests and removal of their animations, the generation of their coordinates, the TEV stages of the bump
- * and shadow textures, and the texture class.
+ * release, requests and removal of their animations, their matrix, the generation of their coordinates, the TEV stages
+ * of the bump and shadow textures, and the texture class.
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
@@ -103,7 +103,7 @@ extern HSD_ClassInfo hsdObj;
 extern HSD_ClassInfo* default_tobj_class;
 extern HSD_TObj* tobj_head;
 
-/* The class functions of the unit that are not written yet: only their addresses are used here. */
+/* The class functions of the unit, whose addresses are used here; only MakeTextureMtx is written so far. */
 void TObjAmnesia(HSD_ClassInfo* info);
 void MakeTextureMtx(HSD_TObj* tobj);
 s32 TObjLoad(HSD_TObj* tobj, HSD_TObjDesc* desc);
@@ -122,9 +122,16 @@ void hsdFreeMemPiece(void* piece, s32 size);
 HSD_Class* hsdNew(HSD_ClassInfo* info);
 void hsdInitClassInfo(HSD_ClassInfo* info, HSD_ClassInfo* parent, char* library_name, char* class_name, s32 info_size,
                       s32 obj_size);
+void PSMTXConcat(Mtx34* a, Mtx34* b, Mtx34* result);
+void PSMTXTrans(Mtx34* m, f32 x, f32 y, f32 z);
+void PSMTXScale(Mtx34* m, f32 x, f32 y, f32 z);
+void HSD_MkRotationMtx(Mtx34* m, Vec3* rotation);
 void GXSetTexCoordGen2(u32 coord, u32 function, u32 source, u32 matrix, u8 normalize, u32 post_matrix);
 void* memset(void* destination, int value, u32 size);
 void __assert(char* file, s32 line, char* expression);
+
+/* The single quotient (fdivs). */
+#define TOBJ_FDIVS(a, b) ((a) / (b))
 #endif
 
 #define TOBJ_ASSERT_FAILED(line, expression) __assert(GC_TEXT(tobj_file_tobj_c, "tobj.c"), line, expression)
@@ -366,6 +373,55 @@ void HSD_TObjSetupTextureCoordGen(PTR(HSD_TObj) tobj)
             }
         }
     }
+}
+
+#if GC_ORIGINAL_COMPILER
+/* Texts of functions of this unit that are not written yet, at their place among the unit's texts. Each goes away with
+ * its function. */
+static const char texmtx_index_text[] = "texmtx index exceed hardware limit (%d).\n";
+static const char imagedesc_text[] = "imagedesc";
+static const char image_ptr_text[] = "imagedesc->image_ptr";
+static const char texmap_id_text[] = "unexpected texmap id.\n";
+#endif
+
+/* Scale under which a texture has no size left. */
+#define TOBJ_NULL_SCALE 1e-10f
+
+/* The number of repetitions `repeat` over the scale `scale` of a texture, 0 for a scale next to zero. */
+#define REPEAT_OVER_SCALE(repeat, scale)                                                                               \
+    (GC_FALLS_THROUGH(GC_FRSP(GC_FABS(scale)) < TOBJ_NULL_SCALE) ? 0.0f : TOBJ_FDIVS((f32)(repeat), scale))
+
+/* Computes the matrix of a texture (the texture class's `make_mtx`) from its translation, its rotation and its scale:
+ * the coordinates are translated, turned, then scaled by the repetitions over the scale. A texture mirrored along t is
+ * moved by the height of one repetition too. */
+void MakeTextureMtx(PTR(HSD_TObj) tobj)
+{
+    f32 scale_s;
+    f32 scale_t;
+    f32 scale_r;
+    GC_GUEST_LOCAL(Mtx34, step); /* the rotation, then the scale */
+    GC_GUEST_LOCAL(HSD_TObjRotation, rotation);
+    s32 repeated;
+
+    repeated = GC_FALLS_THROUGH(tobj->repeat_s != 0) && GC_FALLS_THROUGH(tobj->repeat_t != 0);
+    if (GC_FALLS_THROUGH(!repeated))
+        TOBJ_ASSERT_FAILED(698, GC_TEXT(tobj_assert_repeat, "tobj->repeat_s && tobj->repeat_t"));
+    scale_s = REPEAT_OVER_SCALE(tobj->repeat_s, tobj->scale[0]);
+    scale_t = REPEAT_OVER_SCALE(tobj->repeat_t, tobj->scale[1]);
+    scale_r = tobj->scale[2];
+    rotation.angles.x = tobj->rotate[0];
+    rotation.angles.y = tobj->rotate[1];
+    rotation.angles.z = -tobj->rotate[2];
+    PSMTXTrans(GC_ADDRESS_OF(tobj->mtx), -tobj->translate[0],
+               -GC_FADDS(tobj->translate[1],
+                         GC_FALLS_THROUGH((s32)tobj->wrap_t == GX_MIRROR)
+                             ? TOBJ_FDIVS(1.0f, TOBJ_FDIVS((f32)tobj->repeat_t, tobj->scale[1]))
+                             : 0.0f),
+               tobj->translate[2]);
+    HSD_MkRotationMtx(GC_ADDRESS_OF(step), GC_ADDRESS_OF(rotation.angles));
+    PSMTXConcat(GC_ADDRESS_OF(step), GC_ADDRESS_OF(tobj->mtx), GC_ADDRESS_OF(tobj->mtx));
+    PSMTXScale(GC_ADDRESS_OF(step), scale_s, scale_t, scale_r);
+    PSMTXConcat(GC_ADDRESS_OF(step), GC_ADDRESS_OF(tobj->mtx), GC_ADDRESS_OF(tobj->mtx));
 }
 
 /* The first texture after `from` (from the head of the list being set up when `from` is null) whose coordinate source

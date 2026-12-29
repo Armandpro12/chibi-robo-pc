@@ -1,9 +1,7 @@
 /* HSD library start-up (sysdolphin, initialize.c): types of the unit, shared by initialize.c and its clang companion
- * initialize_exports.cpp. The display mode and the video state are video.c's (video.h), the memory functions memory.c's
- * (memory.h).
+ * initialize_exports.cpp. The display mode, the video state and the rendering passes are video.c's (video.h), the
+ * memory functions memory.c's (memory.h).
  *
- * HSD_RenderPass and its values: names of cbr_decomp's video.h (https://github.com/eavpsp/cbr_decomp, folder
- * decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0) [hypothesis: this game's code only stores and returns the word].
  * GX_PF_RGB565_Z16, HSD_INIT_MEMORY_CALLBACKS, HSD_INIT_HEAP_MAX_NUM and HSD_INIT_AUDIO_HEAP_SIZE are in the texts of
  * the unit; the other names are this project's, from what the code does [hypothesis], or the SDK's public ones
  * (GX_ZC_LINEAR, GX_ZC_MID). Layouts read in this game's code (both versions): offsets checked by static asserts in
@@ -12,16 +10,9 @@
 #define HSD_INITIALIZE_H
 
 #include "decomp/gcsrc.h"
+#include "lobj.h" /* GXLightObj, GXColor */
 #include "memory.h"
 #include "video.h"
-
-/* Rendering pass, stored as a word. */
-typedef enum HSD_RenderPass {
-    HSD_RP_SCREEN = 0,
-    HSD_RP_TOPHALF = 1,
-    HSD_RP_BOTTOMHALF = 2,
-    HSD_RP_OFFSCREEN = 3
-} HSD_RenderPass;
 
 /* GX caches to invalidate at the start of the next pass (HSD_RequestGXInvalidate). The polygon code asks for the
  * first, the texture code for the second [hypothesis on why]. */
@@ -44,12 +35,26 @@ typedef enum HSD_InitParam {
 } HSD_InitParam;
 #define HSD_INIT_PARAM_COUNT 8
 
-/* What the start-up gives of the main memory (0x14 bytes), of which only the frame buffers are written here. */
+/* How the main memory is shared out at the start-up, in bytes (0x14 bytes) [hypothesis on the names of the first two
+ * and of the queue's size: from the difference HSD_OSInit computes]. */
 typedef struct HSD_MemReport {
-    BE(u32) fields_not_used_here[2];
-    BE(u32) xfb; /* bytes of the external frame buffers */
-    BE(u32) last_fields_not_used_here[2];
+    BE(u32) total;  /* memory of the console */
+    BE(u32) system; /* all that is neither free for the library nor in the two next fields: the OS and the program */
+    BE(u32) xfb;    /* bytes of the external frame buffers */
+    BE(u32) fifo;   /* bytes of the GX command queue */
+    BE(u32) heap;   /* bytes of the library's heap */
 } HSD_MemReport;
+
+/* Every kind of state, for HSD_StateInvalidate (state.c). */
+#define HSD_STATE_ALL (-1)
+
+/* The lights of the GPU. */
+#define GX_LIGHT_COUNT 8
+
+/* The default memory functions, whose addresses HSD_OSInit takes before their definition. */
+PTR(void) _HSD_MemAllocDefaultCB(u32 size, u32 alignment, s32 heap);
+void _HSD_MemFreeDefaultCB(PTR(void) block);
+u32 _HSD_MemGetRemainDefaultCB(void);
 
 /* Function of the unit called with GC_CALL. */
 s32 HSD_GetHeap(void);
