@@ -91,7 +91,7 @@ extern int __float_nan[];
 #define SHAPE_TABLE_END (-1)
 #define SHAPE_HEIGHT_COUNT 32
 
-// flags of HSD_PEDesc (pobj.h of sysdolphin)
+// flags of HSD_PEDesc (state.h of sysdolphin)
 #define PE_ALPHA_UPDATE 0x02
 #define PE_DST_ALPHA 0x04
 

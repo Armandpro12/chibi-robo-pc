@@ -4,6 +4,7 @@
 #include "decomp/gcsrc.h"
 #include "decomp_globals.h"
 
+#include <cmath>
 #include <cstddef>
 
 // The game runs with FPSCR[NI] = 1 (non-IEEE mode, see spline.cpp): the unit's operations are computed as the console
@@ -21,6 +22,7 @@ GAME_VTABLE(CInterpolationEaseInOut_vtable, global_id::game_vt_23_c_interpolatio
 #undef GAME_VTABLE
 
 #include "cinterpolation.h"
+#include "float_guest.h"
 
 #if defined(__clang__)
 #pragma clang diagnostic push

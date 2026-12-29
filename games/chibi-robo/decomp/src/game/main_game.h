@@ -3,7 +3,7 @@
 // them; field names say what that code does with the field and are [hypothesis].
 //
 // The European version has 4 more bytes before `word_before_flags`, then 4 more before `flags` (which is aligned to 8
-// bytes), and 8 bytes less somewhere between `state_word_c` and `object_list_a`: from there on, both versions have the
+// bytes), and 8 bytes less somewhere between `state_word_c` and `word_472c`: from there on, both versions have the
 // same layout. Read in the code of both versions.
 #ifndef GAME_MAIN_GAME_H
 #define GAME_MAIN_GAME_H

@@ -17,7 +17,7 @@ s32 XObjCoin_GetFlagNumber(XObjCoin* object);
 s32 XObjItem_GetFlagNumber(XObjItem* object);
 void XObjFlags_ClearSharedFlags(XObjFlags* object);
 
-// A function of another unit (game/globals.cpp).
+// A function of another unit (game/globals.cpp), which returns a s16; the original uses its result as a whole word.
 s32 Globals_GetSlotShort(s32 index);
 }
 

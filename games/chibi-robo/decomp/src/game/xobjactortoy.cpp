@@ -76,6 +76,7 @@ GC_CONSTRUCTOR_OF(CJObj)
 void XObjActorToy_UpdatePartVisibility(PTR(XObjActorToy) actor)
 {
     CJObj part;
+    GC_CONSTRUCT(CJObj, part);
 
     if (GC_FALLS_THROUGH((actor->status_b.flags & TOY_STATUS_SHOWS_PART) != 0)) {
         JointPath3 path = actor_toy_constants.part_with_flag;

@@ -98,7 +98,7 @@ XObj* CGame_GetObject(CGame* game, s32 index);
 GameBool ChrState_IsJ(ChrState* self, s32 state);
 CVec* __ct__4CVecFfff(CVec* self, f32 x, f32 y, f32 z);
 u32 XObjChr_TestFlagsB(XObjChr* robot, u32 mask);
-GameBool CGame_IsPausedByFlag0(CGame* game);
+GameBool CGame_IsFlag1AloneSet(CGame* game);
 void XObjChr_UpdateSlidingValue(XObjChr* robot, u32 frames);
 void XObjChr_ResetSlidingValue(XObjChr* robot);
 CVec CJObj_GetChildTranslateCopy(CJObj* object, s32 depth, const s32* path);
@@ -387,7 +387,6 @@ void SpiralStreaks_Update(PTR(SpiralStreaks) effect, u32 frames)
 
 // --- a table of nine keys -------------------------------------------------------------------------------------------
 
-// Gives a new value to the entry whose key is `key`; nothing is done when no entry has it.
 static inline s32 FindKey(PTR(KeyedValues) table, s32 key)
 {
     s32 i;
@@ -399,6 +398,7 @@ static inline s32 FindKey(PTR(KeyedValues) table, s32 key)
     return -1;
 }
 
+// Gives a new value to the entry whose key is `key`; nothing is done when no entry has it.
 void KeyedValues_Set(PTR(KeyedValues) table, s32 key, s32 value)
 {
     s32 index = FindKey(table, key);
@@ -905,8 +905,8 @@ static inline GameBool HasStateOnly(PTR(CGame) game)
            GC_FALLS_THROUGH(game->state_word_c == 0);
 }
 
-// The game's flag 1 is set, without the flags 2 and 0x20 and without the state above; taken for a pause [hypothesis].
-GameBool CGame_IsPausedByFlag0(PTR(CGame) game)
+// The game's flag 1 is set, without the flags 2 and 0x20 and without the state above.
+GameBool CGame_IsFlag1AloneSet(PTR(CGame) game)
 {
     return GC_FALLS_THROUGH((game->flags & 1) != 0) && GC_FALLS_THROUGH((game->flags & 0x22) == 0) &&
            GC_FALLS_THROUGH(!HasStateOnly(game));

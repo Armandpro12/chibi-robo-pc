@@ -1250,7 +1250,7 @@ CGame_GetObject	GGTE01	800B3154	matched	GC/2.7	base+game
 ChrState_IsJ	GGTE01	800B317C	matched	GC/2.7	base+game
 __ct__4CVecFfff	GGTE01	800B3190	matched	GC/2.7	base+game
 XObjChr_TestFlagsB	GGTE01	800B31AC	matched	GC/2.7	base+game
-CGame_IsPausedByFlag0	GGTE01	800B517C	matched	GC/2.7	base+game
+CGame_IsFlag1AloneSet	GGTE01	800B517C	matched	GC/2.7	base+game
 XObjChr_UpdateSlidingValue	GGTE01	800B5C3C	matched	GC/2.7	base+game
 XObjChr_ResetSlidingValue	GGTE01	800B5E1C	matched	GC/2.7	base+game
 CJObj_GetChildTranslateCopy	GGTE01	800BAD80	matched	GC/2.7	base+game
@@ -1273,7 +1273,7 @@ Sound_GetVolumeAtDistance	GGTE01	8001DF00	matched	GC/2.7	base+game
 Sound_SetVolume	GGTE01	8001E468	matched	GC/2.7	base+game
 Sound_IsSfxPlaying	GGTE01	8001E6C8	matched	GC/2.7	base+game
 XObjDemo_Reset	GGTE01	800284E0	matched	GC/2.7	base+game
-XObjDemo_CheckCardRead	GGTE01	8002C3F0	54.8%	GC/2.7	base+game
+CardScreen_CheckRead	GGTE01	8002C3F0	54.8%	GC/2.7	base+game
 __sinit_xobjdemo_cpp	GGTE01	80031004	0.0%	GC/2.7	base+game
 CInterpolationEaseInOut_GetValue	GGTE01	80135278	matched	GC/2.7	base+game
 CInterpolationEaseInOut_Update	GGTE01	80135280	matched	GC/2.7	base+game
@@ -1513,7 +1513,7 @@ CGame_GetObject	GGTP01	800B56B0	matched	GC/2.7	base+game
 ChrState_IsJ	GGTP01	800B56D8	matched	GC/2.7	base+game
 __ct__4CVecFfff	GGTP01	800B56EC	matched	GC/2.7	base+game
 XObjChr_TestFlagsB	GGTP01	800B5708	matched	GC/2.7	base+game
-CGame_IsPausedByFlag0	GGTP01	800B76EC	matched	GC/2.7	base+game
+CGame_IsFlag1AloneSet	GGTP01	800B76EC	matched	GC/2.7	base+game
 XObjChr_UpdateSlidingValue	GGTP01	800B81AC	matched	GC/2.7	base+game
 XObjChr_ResetSlidingValue	GGTP01	800B838C	matched	GC/2.7	base+game
 CJObj_GetChildTranslateCopy	GGTP01	800BD314	matched	GC/2.7	base+game
@@ -1536,7 +1536,7 @@ Sound_GetVolumeAtDistance	GGTP01	8001E330	matched	GC/2.7	base+game
 Sound_SetVolume	GGTP01	8001E874	matched	GC/2.7	base+game
 Sound_IsSfxPlaying	GGTP01	8001EAD4	matched	GC/2.7	base+game
 XObjDemo_Reset	GGTP01	80028B94	matched	GC/2.7	base+game
-XObjDemo_CheckCardRead	GGTP01	8002CB18	54.8%	GC/2.7	base+game
+CardScreen_CheckRead	GGTP01	8002CB18	54.8%	GC/2.7	base+game
 __sinit_xobjdemo_cpp	GGTP01	80031940	0.0%	GC/2.7	base+game
 CInterpolationEaseInOut_GetValue	GGTP01	80137A84	matched	GC/2.7	base+game
 CInterpolationEaseInOut_Update	GGTP01	80137A8C	matched	GC/2.7	base+game

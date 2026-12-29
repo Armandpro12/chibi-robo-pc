@@ -4,7 +4,7 @@
 
 #include "game.h"
 
-// The fields this unit reaches of HSD records that sysdolphin/baselib/dobj.h, mobj.h and pobj.h describe whole (the
+// The fields this unit reaches of HSD records that sysdolphin/baselib/dobj.h and mobj.h describe whole (the
 // original compiler does not find these headers' own includes from this folder).
 struct HSD_PEDesc {
     BE(u8) flags; // PE_* below

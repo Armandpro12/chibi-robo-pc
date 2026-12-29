@@ -59,7 +59,7 @@ constexpr gc::global<DemoStateMethods, global_id::xobjdemo_demo_state_methods> d
 XOBJDEMO_GUEST(void, XObj_Reset, global_id::x_obj_reset)
 #undef XOBJDEMO_GUEST
 
-// The original's branches of XObjDemo_CheckCardRead's two switches (GC_PATH_SWITCH), in its order (signed compares).
+// The original's branches of CardScreen_CheckRead's two switches (GC_PATH_SWITCH), in its order (signed compares).
 static s32 card_state_path(s32 state) {
     if (GC_TAKEN(state == 4))
         return state;
@@ -91,5 +91,5 @@ static s32 card_result_path(s32 result) {
 } // namespace game_xobjdemo
 
 GC_DECOMP_EXPORT(x_obj_demo_reset, game_xobjdemo::XObjDemo_Reset, gc::abi::flag_none);
-GC_DECOMP_EXPORT(x_obj_demo_check_card_read, game_xobjdemo::XObjDemo_CheckCardRead, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(card_screen_check_read, game_xobjdemo::CardScreen_CheckRead, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(sinit_xobjdemo_cpp, game_xobjdemo::__sinit_xobjdemo_cpp, gc::abi::flag_none);

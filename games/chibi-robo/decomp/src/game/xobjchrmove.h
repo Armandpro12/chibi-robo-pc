@@ -34,7 +34,7 @@ struct ChrGlow {
     BE(f32) strength; // from 0 to 1
 };
 
-// The object in front of the robot, and what the robot does with it.
+// An object the robot can act on, and what it does with it [hypothesis].
 struct ChrTarget {
     BE(u8) fields_not_used_here[0x20];
     PTR(XObj) object;

@@ -105,8 +105,8 @@ public:
     GAME_DESTRUCTOR(XObjHBox)
 };
 
-// What the objects of one kind (dust, items, coins) share; only its address is used here. The records of the items and
-// of the coins are 0xC bytes longer.
+// What the objects of one kind (dust, items, coins) share: words XObjFlags_ClearSharedFlags clears. The records of the
+// items and of the coins are 0xC bytes longer.
 #define EVT_FLAG_WORD_COUNT 128
 class CEvtFlags {
 public:
@@ -227,9 +227,9 @@ struct ActorSequence {
     BE(u8) fields_not_used_here_b[0x38 - 0xC];
 };
 
-// A character. Every field is reset by XObjActor_ResetState, which tells the numbers, the vectors and the words apart;
+// A character. XObjActor_ResetState resets almost every field and tells the numbers, the vectors and the words apart;
 // their roles are not known yet, except the motion's (XObjActor_ClearMotion) [hypothesis]. Its size is [hypothesis]: a
-// multiple of 8, and each class derived from it has a pointer to one of its own methods at 0xC78.
+// multiple of 8, and the characters of the family have a pointer to one of their own methods at 0xC78.
 class XObjActor : public XObj {
 public:
     BE(f32) number_a;

@@ -7,7 +7,7 @@
 //
 // Function order: the original's; the unit holds other functions between these, not decompiled yet. Names: XObjDemo
 // from the game's type descriptors (RTTI), the other structures are [hypothesis]; Class_Method names say what the
-// function was seen to do [hypothesis] (XObjDemo_CheckCardRead receives a CardScreen, not an XObjDemo). Written from
+// function was seen to do [hypothesis] (CardScreen_CheckRead receives a CardScreen, not an XObjDemo). Written from
 // the disassembly of both versions (identical code in US and PAL).
 #include "decomp/gcsrc.h"
 #include "xobjdemo.h"
@@ -15,7 +15,7 @@
 #if GC_ORIGINAL_COMPILER
 extern "C" {
 void XObjDemo_Reset(XObjDemo* demo);
-void XObjDemo_CheckCardRead(CardScreen* screen, s32 frames);
+void CardScreen_CheckRead(CardScreen* screen, s32 frames);
 void __sinit_xobjdemo_cpp(void);
 
 // A function of another unit.
@@ -70,7 +70,7 @@ static inline void ChangeState(PTR(CardScreen) screen, s32 state)
 
 // Looks at the card operation the screen waits for: once it has succeeded, keeps what the screen shows of the selected
 // slot; if it has failed, goes to the state that tells why.
-void XObjDemo_CheckCardRead(PTR(CardScreen) screen, s32 frames)
+void CardScreen_CheckRead(PTR(CardScreen) screen, s32 frames)
 {
     PTR(MemoryCard) card = GC_ADDRESS_OF(MainGame.card);
     s32 card_state = card->state;

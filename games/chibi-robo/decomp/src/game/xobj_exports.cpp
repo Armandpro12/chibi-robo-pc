@@ -26,7 +26,7 @@ static_assert(offsetof(HSD_DObj, next) == 4 && offsetof(HSD_DObj, mobj) == 8 && 
               "guest layout of the HSD records");
 static_assert(sizeof(ObjectShape) == 0x20 && offsetof(ObjectShape, offset_x) == 4 &&
                   offsetof(ObjectShape, angle) == 0x10 && offsetof(ObjectShape, size_x) == 0x14 &&
-                  sizeof(ColorFade) == 0x24,
+                  offsetof(ColorFade, target) == 0xC && offsetof(ColorFade, step) == 0x18 && sizeof(ColorFade) == 0x24,
               "guest layout of the shapes and the colours");
 static_assert(offsetof(XObj, group1_object_vec) == 0xC8 && offsetof(XObj, group2_object_vec) == 0xF8 &&
                   offsetof(XObj, group3_object_vec) == 0x128 && offsetof(XObj, second_color) == 0x164 &&
@@ -35,6 +35,9 @@ static_assert(offsetof(XObj, group1_object_vec) == 0xC8 && offsetof(XObj, group2
                   offsetof(XObj, previous_enabled_shapes) == 0x254 && offsetof(XObj, shape_heights) == 0x6FC &&
                   offsetof(XObj, highest_height) == 0x77C && offsetof(XObj, selected_height) == 0x780 &&
                   offsetof(XObj, selected_shape) == 0x784 && offsetof(XObj, word_788) == 0x788 &&
+                  offsetof(XObj, word_78c) == 0x78C && offsetof(XObj, float_89c) == 0x89C &&
+                  offsetof(CAnmQueue, second_word) == 4 && offsetof(CAnmQueue, entries) == 8 &&
+                  sizeof(AnimationQueueEntry) == 8 &&
                   offsetof(XObj, float_790) == 0x790 && offsetof(XObj, vec_b) == 0x794 &&
                   offsetof(XObj, anm_queue) == 0x80C && offsetof(XObj, float_898) == 0x898 &&
                   offsetof(XObj, color_flags) == 0x8B0 && offsetof(XObj, color_fades) == 0x8B4,
@@ -86,20 +89,13 @@ static CVec CVec_Add(gc::ptr<const CVec> vec, const Vec& other) {
     return call_vec_function(CVec_Add_function.address(), vec, other);
 }
 
-// CVec_Multiply, by value and by call.
+// CVec_Multiply: its second vector is a pointer here, and the unit's other functions call it as CVec_Add is called.
 CVec CVec_Multiply(gc::ptr<const CVec> vec, gc::ptr<const Vec> other);
 #define VEC_BY_VALUE gc::ptr<const Vec>
 #define VALUE_OF(vec) (*(vec))
+constexpr gc::guest_function<global_id::c_vec_multiply> CVec_Multiply_function{};
 static CVec VEC_PRODUCT(gc::ptr<const CVec> vec, const Vec& other) {
-#if defined(GC_DECOMP_ORACLE)
-    // gc::abi::call does not return structures while the oracle replays the calls: through the function's address.
-    static const u32 address = gc::abi::detail::address_of_function(reinterpret_cast<void (*)()>(&CVec_Multiply));
-    return call_vec_function(address, vec, other);
-#else
-    GC_GUEST_LOCAL(Vec, copy);
-    copy = other;
-    return GC_CALL(CVec_Multiply)(vec, gc::ptr<const Vec>(gc::address_of(copy)));
-#endif
+    return call_vec_function(CVec_Multiply_function.address(), vec, other);
 }
 
 // --- the branches of the unit's switches, in the original's order ---------------------------------------------------

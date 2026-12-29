@@ -19,9 +19,7 @@ s32 CInterpolationEaseInOut_Start(EaseInOutState* interpolation, f32 value, f32 
 #endif
 
 // Operations gcsrc.h has no name for, each with one rounding: a * c + b (fmadds), b - a * c (fnmsubs), the single
-// quotient (fdivs). Under clang, fnmsubs is made from fmadds: the same result, except the sign of a result that is not
-// a number [hypothesis: does not happen here]. The original compiler makes a product of a quotient by a power of two
-// (OVER_2, OVER_4).
+// quotient (fdivs). The original compiler makes a product of a quotient by a power of two (OVER_2, OVER_4).
 #if GC_ORIGINAL_COMPILER
 #define INTERPOLATION_FMADDS(a, c, b) ((a) * (c) + (b))
 #define INTERPOLATION_FNMSUBS(a, c, b) ((b) - (a) * (c))
@@ -30,7 +28,7 @@ s32 CInterpolationEaseInOut_Start(EaseInOutState* interpolation, f32 value, f32 
 #define INTERPOLATION_OVER_4(a) ((a) / 4.0f)
 #else
 #define INTERPOLATION_FMADDS(a, c, b) ::gc::fp::fmadds(GC_FP_MODE, (a), (c), (b))
-#define INTERPOLATION_FNMSUBS(a, c, b) (-::gc::fp::fmadds(GC_FP_MODE, (a), (c), -(b)))
+#define INTERPOLATION_FNMSUBS(a, c, b) single_fnmsubs((a), (c), (b))
 #define INTERPOLATION_FDIVS(a, b) ::gc::fp::fdivs(GC_FP_MODE, (a), (b))
 #define INTERPOLATION_OVER_2(a) GC_FMULS((a), 0.5f)
 #define INTERPOLATION_OVER_4(a) GC_FMULS((a), 0.25f)

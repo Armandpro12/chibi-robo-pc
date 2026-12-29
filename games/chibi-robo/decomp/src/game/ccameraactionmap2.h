@@ -7,13 +7,13 @@
 
 #include "main_game.h"
 
-// A place the camera can go to.
+// A place the camera can go to [hypothesis].
 struct MapPoint {
     CVec position;
     BE(u8) fields_not_used_here[0x20 - 0x10];
 };
 
-// The wall the camera is behind of.
+// The wall the camera is behind of [hypothesis].
 struct WallHit {
     BE(u8) fields_not_used_here[0xC];
     BE(s32) box;    // its number among the walls' boxes

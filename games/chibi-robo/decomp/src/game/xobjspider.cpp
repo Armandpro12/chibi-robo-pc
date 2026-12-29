@@ -5,7 +5,7 @@
 //
 // Function order: the original's; the unit holds other functions, not decompiled yet. Names: the class from the game's
 // type descriptors (RTTI), the methods from what they were seen to do [hypothesis]. Written from the disassembly of
-// both versions (identical code in US and PAL).
+// both versions: the same code, but the fields of the spider are 4 bytes further in PAL (see XObjSpider in xobjs.h).
 #include "decomp/gcsrc.h"
 #include "xobjspider.h"
 

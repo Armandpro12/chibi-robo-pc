@@ -143,7 +143,7 @@ static inline GameBool HasStateOnly(PTR(CGame) game)
            GC_FALLS_THROUGH(game->state_word_c == 0);
 }
 
-// The same test as CGame_IsPausedByFlag0 (game/xobjchr.cpp).
+// The same test as CGame_IsFlag1AloneSet (game/xobjchr.cpp).
 static inline GameBool IsPausedByFlag0(PTR(CGame) game)
 {
     return GC_FALLS_THROUGH((game->flags & 1) != 0) && GC_FALLS_THROUGH((game->flags & 0x22) == 0) &&

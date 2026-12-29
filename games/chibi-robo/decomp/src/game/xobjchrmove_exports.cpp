@@ -27,7 +27,8 @@ static_assert(offsetof(ChrAction, robot) == 0x0 && offsetof(ChrAction, state) ==
                   offsetof(ChrAction, ring_angle_b) == 0xB8,
               "guest layout of ChrAction");
 static_assert(offsetof(ChrTarget, object) == 0x20 && offsetof(ChrTarget, use) == 0x24, "guest layout of ChrTarget");
-static_assert(offsetof(ChrButtons, buttons) == 0x14 && offsetof(ChrGlow, strength) == 0x10,
+static_assert(offsetof(ChrButtons, buttons) == 0x14 && offsetof(ObjectAttribute, type) == 0x14 &&
+                  offsetof(ObjectAttribute, subtype) == 0x16 && offsetof(ChrGlow, strength) == 0x10,
               "guest layout of the small types");
 static_assert(offsetof(XObjChr, stops_ring) == 0xC44 && offsetof(XObjChr, tool) == 0x95D0 &&
                   offsetof(XObjChr, next_tool) == 0x95D4,
@@ -57,13 +58,7 @@ template <class F, class E> [[noreturn]] static void __assert(const F& file, s32
     gcsrc::call_guest_no_return(msl_assert.address(), file, line, expression);
 }
 
-// The single result of b - a * c with one rounding, as the console computes it: the opposite of a * c - b, and a result
-// that is not a number keeps its sign.
-static f32 single_fnmsubs(f32 a, f32 c, f32 b) {
-    const f64 opposite = ::std::isnan(b) ? f64{b} : ::gc::fp::fneg(b);
-    const f32 difference = ::gc::fp::fmadds(GC_FP_MODE, a, c, opposite);
-    return ::std::isnan(difference) ? difference : static_cast<f32>(::gc::fp::fneg(difference));
-}
+#include "float_guest.h"
 
 #include "xobjchrmove.cpp"
 

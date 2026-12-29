@@ -109,15 +109,10 @@ template <class F, class E> [[noreturn]] static void __assert(const F& file, s32
     gcsrc::call_guest_no_return(msl_assert.address(), file, line, expression);
 }
 
-// The word of a float, the C library's NaN, and b - a * c with one rounding (fnmsubs: the opposite of a * c - b, except
-// that a NaN keeps its sign).
+// The word of a float and the C library's NaN.
 #define FLOAT_WORD(x) ::std::bit_cast<s32>(x)
 #define C_LIBRARY_NAN ::std::bit_cast<f32>(0x7FFFFFFFu)
-static f32 single_fnmsubs(f32 a, f32 c, f32 b) {
-    const f64 opposite = ::std::isnan(b) ? f64{b} : ::gc::fp::fneg(b);
-    const f32 difference = ::gc::fp::fmadds(GC_FP_MODE, a, c, opposite);
-    return ::std::isnan(difference) ? difference : static_cast<f32>(::gc::fp::fneg(difference));
-}
+#include "float_guest.h"
 
 // The branches of the switch on the exponent of a float (all ones, zero, or another one; no sign).
 static s32 exponent_path(s32 exponent) {
@@ -241,7 +236,7 @@ GC_DECOMP_EXPORT(c_game_get_object, game_xobjchr::CGame_GetObject, gc::abi::flag
 GC_DECOMP_EXPORT(chr_state_is_j, game_xobjchr::ChrState_IsJ, gc::abi::flag_none);
 GC_DECOMP_EXPORT(ct_4_c_vec_ffff, game_xobjchr::__ct__4CVecFfff, gc::abi::flag_none);
 GC_DECOMP_EXPORT(x_obj_chr_test_flags_b, game_xobjchr::XObjChr_TestFlagsB, gc::abi::flag_none);
-GC_DECOMP_EXPORT(c_game_is_paused_by_flag0, game_xobjchr::CGame_IsPausedByFlag0, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(c_game_is_flag1_alone_set, game_xobjchr::CGame_IsFlag1AloneSet, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_chr_update_sliding_value, game_xobjchr::XObjChr_UpdateSlidingValue, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_chr_reset_sliding_value, game_xobjchr::XObjChr_ResetSlidingValue, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_jobj_get_child_translate_copy, game_xobjchr::CJObj_GetChildTranslateCopy, gc::abi::flag_none);
