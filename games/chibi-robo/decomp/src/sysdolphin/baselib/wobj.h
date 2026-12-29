@@ -1,5 +1,5 @@
 /* HSD world positions (sysdolphin, wobj.c): types of the unit, shared by wobj.c and its clang companion
- * wobj_exports.cpp. The C++ units not yet in one source for both compilers see HSD_WObj through wobj_cpp.h.
+ * wobj_exports.cpp.
  *
  * Names from cbr_decomp's wobj.h, aobj.h and jobj.h (https://github.com/eavpsp/cbr_decomp, folder
  * decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0) and doldecomp/melee's sysdolphin (names only, project rules); no

@@ -1,13 +1,12 @@
-/* HSD cameras (sysdolphin, cobj.c): types of the unit, shared by cobj.c and its clang companion cobj_exports.cpp. The
- * C++ units not yet in one source for both compilers see HSD_CObj through cobj.h.
+/* HSD cameras (sysdolphin, cobj.c): types of the unit, shared by cobj.c and its clang companion cobj_exports.cpp.
  *
  * Names from cbr_decomp's cobj.h (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src/sysdolphin/baselib,
  * CC0 1.0) and doldecomp/melee's sysdolphin (names only, project rules); no code or comment copied. The class and
  * vector types are lobj.c's (lobj.h), the world positions wobj.c's (wobj.h). Layouts read in this game's code (both
  * versions): offsets checked by static asserts in cobj_exports.cpp; the fields no function of the unit reaches yet keep
  * cbr_decomp's names [hypothesis]. */
-#ifndef HSD_COBJ_C_H
-#define HSD_COBJ_C_H
+#ifndef HSD_COBJ_H
+#define HSD_COBJ_H
 
 #include "decomp/gcsrc.h"
 
@@ -96,4 +95,4 @@ typedef struct HSD_CObjInfo {
     GC_FUNCTION_POINTER(void, update, (PTR(void) object, s32 type, PTR(HSD_ObjData) value));
 } HSD_CObjInfo;
 
-#endif /* HSD_COBJ_C_H */
+#endif /* HSD_COBJ_H */

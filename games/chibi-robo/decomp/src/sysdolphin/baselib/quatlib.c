@@ -58,8 +58,6 @@ static inline void blend(PTR(Quaternion) from, PTR(Quaternion) to, f32 from_weig
     result->w = MTX_FMADDS(from_weight, from->w, GC_FMULS(to_weight, to->w));
 }
 
-/* NonMatching (CodeWarrior): same instructions in the same order; between nearly opposite quaternions, the original
- * keeps 2 * t and the weight of `*from` in other saved registers. */
 /* The spherical interpolation from `*from` (t = 0) to `*to` (t = 1); linear when the two are nearly equal. Always
  * returns 1.
  *
@@ -68,17 +66,18 @@ static inline void blend(PTR(Quaternion) from, PTR(Quaternion) to, f32 from_weig
 s32 QuatSlerp(PTR(Quaternion) from, PTR(Quaternion) to, f32 t, PTR(Quaternion) result)
 {
     f32 cos_angle;
+    f32 angle;
     f32 from_weight;
     f32 to_weight;
+    f32 sin_angle;
 
     cos_angle = MTX_FMADDS(from->w, to->w,
                            MTX_FMADDS(from->z, to->z, MTX_FMADDS(from->x, to->x, GC_FMULS(from->y, to->y))));
 
     if (GC_FALLS_THROUGH(GC_FADDS(1.0f, cos_angle) > QUAT_EPSILON)) {
         if (GC_FALLS_THROUGH(GC_FSUBS(1.0f, cos_angle) > QUAT_EPSILON)) {
-            f32 angle = GC_FRSP(acos(cos_angle));
-            f32 sin_angle = GC_FRSP(sin(angle));
-
+            angle = GC_FRSP(acos(cos_angle));
+            sin_angle = GC_FRSP(sin(angle));
             from_weight = MTX_FDIVS(GC_FRSP(sin(GC_FMULS(GC_FSUBS(1.0f, t), angle))), sin_angle);
             to_weight = MTX_FDIVS(GC_FRSP(sin(GC_FMULS(t, angle))), sin_angle);
         } else {
@@ -92,14 +91,24 @@ s32 QuatSlerp(PTR(Quaternion) from, PTR(Quaternion) to, f32 t, PTR(Quaternion) r
         result->z = -from->w;
         result->w = from->z;
         if (GC_FALLS_THROUGH(t < 0.5f)) {
-            from_weight = GC_FRSP(sin(GC_FRSP(GC_FMUL(QUAT_HALF_PI, GC_FSUBS(1.0f, GC_FMULS(2.0f, t))))));
-            to_weight = GC_FRSP(sin(GC_FRSP(GC_FMUL(QUAT_HALF_PI, GC_FMULS(2.0f, t)))));
-            blend(from, to, from_weight, to_weight, result);
+            f32 from_part;
+            f32 to_part;
+            f32 half_way;
+
+            half_way = GC_FMULS(2.0f, t);
+            from_part = GC_FRSP(sin(GC_FRSP(GC_FMUL(QUAT_HALF_PI, GC_FSUBS(1.0f, half_way)))));
+            to_part = GC_FRSP(sin(GC_FRSP(GC_FMUL(QUAT_HALF_PI, half_way))));
+            blend(from, to, from_part, to_part, result);
         } else {
+            f32 from_part;
+            f32 to_part;
+            f32 half_way;
+
             t = GC_FSUBS(t, 0.5f);
-            from_weight = GC_FRSP(sin(GC_FRSP(GC_FMUL(QUAT_HALF_PI, GC_FSUBS(1.0f, GC_FMULS(2.0f, t))))));
-            to_weight = GC_FRSP(sin(GC_FRSP(GC_FMUL(QUAT_HALF_PI, GC_FMULS(2.0f, t)))));
-            blend(from, to, from_weight, to_weight, result);
+            half_way = GC_FMULS(2.0f, t);
+            from_part = GC_FRSP(sin(GC_FRSP(GC_FMUL(QUAT_HALF_PI, GC_FSUBS(1.0f, half_way)))));
+            to_part = GC_FRSP(sin(GC_FRSP(GC_FMUL(QUAT_HALF_PI, half_way))));
+            blend(from, to, from_part, to_part, result);
         }
     }
     return 1;

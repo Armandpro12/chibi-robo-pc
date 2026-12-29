@@ -6,7 +6,7 @@
 
 namespace hsd_robj {
 
-#include "robj_c.h"
+#include "robj.h"
 
 static_assert(sizeof(HSD_RObj) == 0x1C && sizeof(HSD_Rvalue) == 0xC,
               "guest layout of the pooled records (sizes given to HSD_ObjAllocInit)");

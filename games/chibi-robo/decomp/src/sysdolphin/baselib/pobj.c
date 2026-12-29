@@ -16,7 +16,7 @@
  * in its code. Unlike most of the HSD C units, this one saves its registers with stmw/lmw. */
 
 #include "decomp/gcsrc.h"
-#include "pobj_c.h"
+#include "pobj.h"
 
 #if GC_ORIGINAL_COMPILER
 /* The polygon object class: its info_init, every other field zero until PObjInfoInit fills them. */

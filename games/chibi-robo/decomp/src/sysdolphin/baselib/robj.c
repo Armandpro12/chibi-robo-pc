@@ -17,7 +17,7 @@
 #pragma use_lmw_stmw off
 #endif
 #include "decomp/gcsrc.h"
-#include "robj_c.h"
+#include "robj.h"
 
 #if GC_ORIGINAL_COMPILER
 /* Zero-initialised data of the unit: the pools of reference objects and of their values. */

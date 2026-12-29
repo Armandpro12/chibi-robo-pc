@@ -6,7 +6,7 @@
 
 namespace hsd_object {
 
-#include "object_c.h"
+#include "object.h"
 
 static_assert(sizeof(HSD_ClassInfo) == 0x3C && sizeof(HSD_Obj) == 8,
               "guest layout of the class record and of HSD_Obj (sizes given to hsdInitClassInfo)");

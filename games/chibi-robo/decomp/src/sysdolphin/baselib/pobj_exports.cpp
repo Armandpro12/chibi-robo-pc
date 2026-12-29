@@ -9,7 +9,7 @@
 
 namespace hsd_pobj {
 
-#include "pobj_c.h"
+#include "pobj.h"
 
 static_assert(sizeof(HSD_ClassInfo) == 0x3C && sizeof(HSD_PObjInfo) == 0x4C && sizeof(HSD_PObj) == 0x1C,
               "guest layout of the class record and of HSD_PObj (sizes given to hsdInitClassInfo)");

@@ -15,7 +15,7 @@
  * (identical in US and PAL, the addresses aside). Assertion lines are the original's, read in its code. */
 
 #include "decomp/gcsrc.h"
-#include "tobj_c.h"
+#include "tobj.h"
 
 #if GC_ORIGINAL_COMPILER
 /* The texture class: its info_init, every other field zero until TObjInfoInit fills them. */

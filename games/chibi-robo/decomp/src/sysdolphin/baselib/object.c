@@ -16,7 +16,7 @@
 #pragma use_lmw_stmw off
 #endif
 #include "decomp/gcsrc.h"
-#include "object_c.h"
+#include "object.h"
 
 #if GC_ORIGINAL_COMPILER
 /* The class of the reference-counted objects: its info_init, every other field zero until ObjInfoInit fills them. */

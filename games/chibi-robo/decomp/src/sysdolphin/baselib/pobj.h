@@ -1,13 +1,13 @@
 /* HSD polygon objects (sysdolphin, pobj.c): types of the unit, shared by pobj.c and its clang companion
- * pobj_exports.cpp. pobj.h is the C++ header of the units still written in C++.
+ * pobj_exports.cpp.
  *
- * Names from cbr_decomp's pobj.h and forward.h as pobj.h gives them (https://github.com/eavpsp/cbr_decomp, folder
+ * Names from cbr_decomp's pobj.h and forward.h (https://github.com/eavpsp/cbr_decomp, folder
  * decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0) and doldecomp/melee's sysdolphin (names only, project rules); the
  * vertex attributes and formats have the names of the console's SDK. No code or comment copied. The class, vector and
  * list types are lobj.c's (lobj.h). Layouts read in this game's code (both versions): offsets checked by static
  * asserts in pobj_exports.cpp; a field no function of the unit reaches yet keeps its name from there [hypothesis]. */
-#ifndef HSD_POBJ_C_H
-#define HSD_POBJ_C_H
+#ifndef HSD_POBJ_H
+#define HSD_POBJ_H
 
 #include "decomp/gcsrc.h"
 #include "lobj.h"
@@ -178,4 +178,4 @@ typedef struct HSD_MtxMark {
     BE(u32) mark;
 } HSD_MtxMark;
 
-#endif /* HSD_POBJ_C_H */
+#endif /* HSD_POBJ_H */

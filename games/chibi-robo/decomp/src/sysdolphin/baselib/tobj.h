@@ -1,17 +1,17 @@
 /* HSD texture objects (sysdolphin, tobj.c): types of the unit, shared by tobj.c, its clang companion tobj_exports.cpp
- * and shadow.h. The C++ units see HSD_TObj through tobj.h.
+ * and shadow.h.
  *
  * Names from cbr_decomp's tobj.h, tev.h, texp.h and class.h (https://github.com/eavpsp/cbr_decomp, folder
  * decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0) and doldecomp/melee's sysdolphin (names only, project rules); no
- * code or comment copied. The class and object records are class.c's and object.c's (object_c.h). Layouts read in this
+ * code or comment copied. The class and object records are class.c's and object.c's (object.h). Layouts read in this
  * game's code (both versions): offsets checked by static asserts in tobj_exports.cpp. The TEV description is texp.h's
  * record: texp.h cannot be included here, as it describes HSD_TObj for its own use, nor tev.h, whose description
  * starts its union with another member (the initial values below need the full settings). */
-#ifndef HSD_TOBJ_C_H
-#define HSD_TOBJ_C_H
+#ifndef HSD_TOBJ_H
+#define HSD_TOBJ_H
 
 #include "decomp/gcsrc.h"
-#include "object_c.h"
+#include "object.h"
 
 /* Objects of other units, reached only through their functions or by address. */
 typedef struct HSD_AObj HSD_AObj;
@@ -178,4 +178,4 @@ enum { GX_PNMTX0 = 0, GX_TEXMTX0 = 30, GX_IDENTITY = 60, GX_PTIDENTITY = 125 };
 /* The GX lights a bump texture can follow (the ambient light is not one). */
 enum { BUMP_LIGHT_COUNT = 8 };
 
-#endif /* HSD_TOBJ_C_H */
+#endif /* HSD_TOBJ_H */

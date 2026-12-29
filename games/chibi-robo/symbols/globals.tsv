@@ -513,6 +513,7 @@ hsd_pobj_previous_vertex_desc	previous_vertex_desc (pobj.c)	8065B8E4	80662784	4	
 hsd_pobj_previous_vertex_desc_array	previous_vertex_desc_array (pobj.c)	8065B8E8	80662788	4	.sbss	data	hsd_clear_vtx_desc	hypothesis	variable reached by pobj.c, same offsets in both versions
 hsd_pobj_file_pobj_c	text file_pobj_c (pobj.c)	8065F8D8	80666A20	7	.sdata2	data	get_shape_vertex_xyz,hsd_pobj_resolve_refs_all	hypothesis	text used by pobj.c, same text in both versions
 ps_mtx_rot_axis_rad	PSMTXRotAxisRad	8016BD6C	8016E61C	4	.text	function	resolve_ik_joint2	hypothesis	callee of jobj.c, same place in both versions
+jobj_update_func_function	JObjUpdateFunc	801C5084	801C7980	4	.text	callback	jobj_info_init	hypothesis	function whose address jobj.c takes (lis/addi in both versions)
 jobj_load_function	JObjLoad	801C4114	801C6A10	4	.text	callback	jobj_info_init	hypothesis	function whose address jobj.c takes (lis/addi in both versions)
 hsd_jobj_make_matrix_function	HSD_JObjMakeMatrix	801C659C	801C8E98	4	.text	callback	jobj_info_init	hypothesis	function whose address jobj.c takes (lis/addi in both versions)
 jobj_init_function	JObjInit	801C8CF4	801CB5F0	4	.text	callback	jobj_info_init	hypothesis	function whose address jobj.c takes (lis/addi in both versions)
@@ -522,7 +523,7 @@ jobj_amnesia_function	JObjAmnesia	801C92C4	801CBBC0	4	.text	callback	jobj_info_i
 hsd_jobj_make_position_mtx_function	HSD_JObjMakePositionMtx	801C9FB4	801CC8B0	4	.text	callback	jobj_info_init	hypothesis	function whose address jobj.c takes (lis/addi in both versions)
 hsd_jobj_disp_sub_function	HSD_JObjDispSub	801CA1C0	801CCABC	4	.text	callback	jobj_info_init	hypothesis	function whose address jobj.c takes (lis/addi in both versions)
 hsd_robj_get_by_type	HSD_RObjGetByType	801D0CC4	801D35C0	4	.text	function	resolve_ik_joint2	hypothesis	callee of jobj.c, same place in both versions
-hsd_jobj_ik_unit_vector	ik_unit_vector (jobj.c)	8020FAB8	802161C0	C	.rodata	data	resolve_ik_joint2	hypothesis	variable reached by jobj.c, same offsets in both versions
+hsd_jobj_ik_default_scale	ik_default_scale (jobj.c)	8020FAB8	802161C0	C	.rodata	data	resolve_ik_joint2	hypothesis	variable reached by jobj.c, same offsets in both versions
 hsd_jobj_info	hsdJObj (jobj.c)	80259F18	80260A38	54	.data	data	hsd_jobj_add_child,hsd_jobj_alloc,hsd_jobj_set_current,jobj_info_init,jobj_init	hypothesis	variable reached by jobj.c, same offsets in both versions
 hsd_jobj_file_object_h	text file_object_h (jobj.c)	8025A0F8	80260C18	9	.data	data	hsd_jobj_unref	hypothesis	text used by jobj.c, same text in both versions; also reached as hsdJObj + 0x1E0, without a relocation of its own
 hsd_jobj_hsd_obj_o_ref_count_hsd_obj_noref	text hsd_obj_o_ref_count_hsd_obj_noref (jobj.c)	8025A104	80260C24	27	.data	data	-	hypothesis	text used by jobj.c, same text in both versions; also reached as hsdJObj + 0x1EC, without a relocation of its own

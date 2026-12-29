@@ -6,7 +6,7 @@
 
 namespace hsd_cobj {
 
-#include "cobj_c.h"
+#include "cobj.h"
 
 static_assert(sizeof(HSD_ClassInfo) == 0x3C && sizeof(HSD_CObjInfo) == 0x44 && sizeof(HSD_CObj) == 0x8C,
               "guest layout of the class record and of HSD_CObj (sizes given to hsdInitClassInfo)");

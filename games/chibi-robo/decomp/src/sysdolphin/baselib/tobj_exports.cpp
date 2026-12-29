@@ -6,7 +6,7 @@
 
 namespace hsd_tobj {
 
-#include "tobj_c.h"
+#include "tobj.h"
 
 static_assert(sizeof(HSD_ClassInfo) == 0x3C && sizeof(HSD_TObjInfo) == 0x4C && sizeof(HSD_TObj) == 0xAC,
               "guest layout of the class record and of HSD_TObj (sizes given to hsdInitClassInfo)");

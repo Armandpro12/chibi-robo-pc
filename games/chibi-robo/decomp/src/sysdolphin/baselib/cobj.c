@@ -20,7 +20,7 @@
 #pragma use_lmw_stmw off
 #endif
 #include "decomp/gcsrc.h"
-#include "cobj_c.h"
+#include "cobj.h"
 
 #if GC_ORIGINAL_COMPILER
 /* The camera class: its info_init, every other field zero until CObjInfoInit fills them. */

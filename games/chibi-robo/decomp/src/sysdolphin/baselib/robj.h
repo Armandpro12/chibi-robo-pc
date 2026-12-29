@@ -1,11 +1,11 @@
 /* HSD reference objects (sysdolphin, robj.c): types of the unit, shared by robj.c and its clang companion
- * robj_exports.cpp. robj.h is the C++ header of the units still written in C++.
+ * robj_exports.cpp.
  *
- * Names from cbr_decomp's robj.h as robj.h gives them (https://github.com/eavpsp/cbr_decomp, folder
+ * Names from cbr_decomp's robj.h (https://github.com/eavpsp/cbr_decomp, folder
  * decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0) and doldecomp/melee's sysdolphin (names only, project rules).
  * Layouts read in this game's code (both versions): offsets checked by static asserts in robj_exports.cpp. */
-#ifndef HSD_ROBJ_C_H
-#define HSD_ROBJ_C_H
+#ifndef HSD_ROBJ_H
+#define HSD_ROBJ_H
 
 #include "decomp/gcsrc.h"
 #include "objalloc.h"
@@ -37,4 +37,4 @@ typedef struct HSD_Rvalue {
     BE(u32) fields_not_used_here[3];
 } HSD_Rvalue;
 
-#endif /* HSD_ROBJ_C_H */
+#endif /* HSD_ROBJ_H */
