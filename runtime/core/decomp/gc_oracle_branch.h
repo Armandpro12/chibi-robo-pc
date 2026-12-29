@@ -182,6 +182,21 @@ branch_u32 call_site_group_charge(branch_u32 address, branch_u32 start, branch_u
     return call_site_group_charge(address, start, size, read_word, false);
 }
 
+// Cost of a compared call. The guest cycles between its entry and its end are the original's own, those of its calls,
+// and at most one thing of the decompiled version, which runs no guest code: the OS's FPU switch, when the gateway
+// claims the FPU for a floating-point argument (gc_abi.h claim_fpu_if_off: an original that holds no floating-point
+// instruction, entered with MSR[FP] = 0). The original's callee paid for the same switch in its own run. Cycles charged
+// while the decompiled version ran without turning the FPU on have no known reason: they are left in, so that the
+// call shows as a difference of cost.
+inline unsigned long long claim_cycles(bool fpu_was_off, bool fpu_is_on, unsigned long long charged) {
+    return fpu_was_off && fpu_is_on ? charged : 0;
+}
+// The original's own cycles, to compare with the cost of the path its decompiled version walked.
+inline unsigned long long exclusive_cycles(unsigned long long total, unsigned long long callees,
+                                           unsigned long long claim) {
+    return callees + claim < total ? total - callees - claim : 0;
+}
+
 } // namespace gc::oracle
 
 #endif // GC_ORACLE_BRANCH_H
