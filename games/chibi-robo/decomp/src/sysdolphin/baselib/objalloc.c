@@ -81,7 +81,7 @@ u32 HSD_ObjAllocAddFree(PTR(HSD_ObjAllocData) data, u32 num)
     PTR(BE(u8)) block;
     u32 excess;
     u32 available;
-    PTR(HSD_ObjFreeBlock) next;
+    PTR(HSD_ObjFreeBlock) entry;
 
     OBJALLOC_ASSERT(238, data != NULL, GC_TEXT(objalloc_data, "data"));
 
@@ -110,10 +110,11 @@ u32 HSD_ObjAllocAddFree(PTR(HSD_ObjAllocData) data, u32 num)
 
     CHAIN_BLOCKS_PATH(num - 1);
     for (i = 0; i < num - 1; i++) {
-        next = BLOCK_AT(data, block, i + 1);
-        BLOCK_AT(data, block, i)->next = next;
+        entry = BLOCK_AT(data, block, i);
+        entry->next = BLOCK_AT(data, block, i + 1);
     }
-    BLOCK_AT(data, block, i)->next = data->free_head;
+    entry = BLOCK_AT(data, block, i);
+    entry->next = data->free_head;
     data->free_head = GC_PTR_CAST(HSD_ObjFreeBlock, block);
     data->free_count += num;
     return num;

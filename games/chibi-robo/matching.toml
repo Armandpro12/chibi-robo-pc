@@ -354,3 +354,123 @@ externals = { memory_callbacks = [0x8064CA70, 0x806538F0] }
 undecompiled = [[0x801D42C8, 0x801D6BC4]]
 # Where the original placed the texts of these functions -> [GGTE01, GGTP01].
 sections = { ".data" = [0x8025A9F0, 0x80261510] }
+
+[[unit]]
+name = "sysdolphin/baselib/video.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/video.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801CB32C, 0x801CC0A0], GGTP01 = [0x801CDC28, 0x801CE99C] }
+functions = { HSD_VISetUserPostRetraceCallback = [0x801CB32C, 0x801CDC28], HSD_VISetUserGXDrawDoneCallback = [0x801CB380, 0x801CDC7C], HSD_VIGetDrawDoneWaitingFlag = [0x801CB894, 0x801CE190], HSD_VIDrawDoneXFB = [0x801CBD04, 0x801CE600], HSD_VISetConfigure = [0x801CBDD8, 0x801CE6D4], HSD_VISetBlack = [0x801CBE60, 0x801CE75C] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { hsd_vi = [0x8064AF20, 0x80651DA0] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801CB3D4, 0x801CDCD0], [0x801CB644, 0x801CDF40], [0x801CB850, 0x801CE14C], [0x801CB8A4, 0x801CE1A0], [0x801CBAFC, 0x801CE3F8], [0x801CBE78, 0x801CE774]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".data" = [0x8025A584, 0x802610A4], ".sdata" = [0x8065AF38, 0x80661DD0] }
+
+[[unit]]
+name = "sysdolphin/baselib/controller.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/controller.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801CC0A0, 0x801CD980], GGTP01 = [0x801CE99C, 0x801D027C] }
+functions = { HSD_PadSetQueueType = [0x801CC0A0, 0x801CE99C], HSD_VIIsResetRequested = [0x801CC0DC, 0x801CE9D8] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { pad_library_data = [0x8064C520, 0x806533A0] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801CC0F8, 0x801CE9F4], [0x801CC3A4, 0x801CECA0], [0x801CCB58, 0x801CF454], [0x801CD060, 0x801CF95C], [0x801CD4DC, 0x801CFDD8], [0x801CD67C, 0x801CFF78], [0x801CD714, 0x801D0010]]
+
+[[unit]]
+name = "sysdolphin/baselib/initialize.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/initialize.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801CA87C, 0x801CB32C], GGTP01 = [0x801CD178, 0x801CDC28] }
+functions = { HSD_DVDInit = [0x801CA9B8, 0x801CD2B4], HSD_AllocateXFB = [0x801CA9BC, 0x801CD2B8], HSD_AllocateFifo = [0x801CAAF0, 0x801CD3EC], _HSD_MemAllocDefaultCB = [0x801CAD90, 0x801CD68C], _HSD_MemFreeDefaultCB = [0x801CADF0, 0x801CD6EC], _HSD_MemGetRemainDefaultCB = [0x801CAE24, 0x801CD720], HSD_GetHeap = [0x801CAED4, 0x801CD7D0], HSD_GetCurrentRenderPass = [0x801CAF18, 0x801CD814], HSD_StartRender = [0x801CAF20, 0x801CD81C], HSD_EndRender = [0x801CAFC0, 0x801CD8BC], HSD_RequestGXInvalidate = [0x801CAFC4, 0x801CD8C0], HSD_SetRenderPixelFormat = [0x801CAFD4, 0x801CD8D0], HSD_SetInitParameter = [0x801CB074, 0x801CD970] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { _savegpr_26 = [0x801515EC, 0x80153E9C], _restgpr_26 = [0x80151638, 0x80153EE8], default_render_mode = [0x80236BE8, 0x8023D708], OSAllocFromArenaLo = [0x80162CA8, 0x80165558], OSAllocFromHeap = [0x801626A0, 0x80164F50], OSCheckHeap = [0x80162928, 0x801651D8], OSFreeToHeap = [0x8016279C, 0x8016504C], _HSD_MemSetCallbacks = [0x801D41F8, 0x801D6AF4], __va_arg = [0x80150D50, 0x80153600], current_heap = [0x8065AF18, 0x80661DB0], current_pixel_format = [0x8065BA2C, 0x806628CC], current_render_pass = [0x8065BA44, 0x806628E4], current_z_format = [0x8065AF20, 0x80661DB8], hsd_vi = [0x8064AF20, 0x80651DA0], init_done = [0x8065BA30, 0x806628D0], init_done_reported = [0x8065BA3C, 0x806628DC], iparam_fifo_size = [0x8065AF24, 0x80661DBC], iparam_heap_hi = [0x8065BA24, 0x806628C4], iparam_heap_lo = [0x8065BA20, 0x806628C0], iparam_memory_callbacks = [0x8065BA38, 0x806628D8], iparam_memory_limit = [0x8065BA34, 0x806628D4], iparam_render_mode = [0x8065AF1C, 0x80661DB4], iparam_xfb_max_num = [0x8065AF28, 0x80661DC0], memory_report = [0x8064AF0C, 0x80651D8C], pending_gx_invalidate = [0x8065BA40, 0x806628E0], xfb_pointers = [0x8064AF00, 0x80651D80] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801CA87C, 0x801CD178], [0x801CAB40, 0x801CD43C], [0x801CABEC, 0x801CD4E8], [0x801CAE48, 0x801CD744], [0x801CAEAC, 0x801CD7A8], [0x801CB030, 0x801CD92C]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".data" = [0x8025A310, 0x80260E30], ".sdata" = [0x8065AF18, 0x80661DB0] }
+
+[[unit]]
+name = "sysdolphin/baselib/mtx.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/mtx.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801CEC78, 0x801D04B8], GGTP01 = [0x801D1574, 0x801D2DB4] }
+functions = { HSD_MtxGetRotationMtx = [0x801CF3C8, 0x801D1CC4], HSD_MtxGetTranslation = [0x801CF700, 0x801D1FFC], HSD_MtxGetScale = [0x801CF71C, 0x801D2018], HSD_MkRotationMtx = [0x801CFBF4, 0x801D24F0], HSD_MtxSRT = [0x801CFD30, 0x801D262C], HSD_MtxSRTQuat = [0x801D0008, 0x801D2904], HSD_VecAlloc = [0x801D0358, 0x801D2C54], HSD_VecFree = [0x801D03A4, 0x801D2CA0], HSD_MtxAlloc = [0x801D03D8, 0x801D2CD4], HSD_MtxFree = [0x801D0424, 0x801D2D20], HSD_VecInitAllocData = [0x801D0458, 0x801D2D54], HSD_MtxInitAllocData = [0x801D0488, 0x801D2D84] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { _savegpr_27 = [0x801515F0, 0x80153EA0], _restgpr_27 = [0x8015163C, 0x80153EEC], HSD_ObjAlloc = [0x801D09E4, 0x801D32E0], HSD_ObjAllocInit = [0x801D0B5C, 0x801D3458], HSD_ObjFree = [0x801D0B34, 0x801D3430], PSMTXConcat = [0x8016B8C0, 0x8016E170], PSMTXQuat = [0x8016BE38, 0x8016E6E8], PSMTXScale = [0x8016BE10, 0x8016E6C0], PSVECCrossProduct = [0x8016C768, 0x8016F018], PSVECDotProduct = [0x8016C6FC, 0x8016EFAC], PSVECMag = [0x8016C6B8, 0x8016EF68], PSVECNormalize = [0x8016C65C, 0x8016EF0C], PSVECScale = [0x8016C640, 0x8016EEF0], PSVECSquareMag = [0x8016C6A0, 0x8016EF50], PSVECSubtract = [0x8016C61C, 0x8016EECC], cos = [0x8015C3EC, 0x8015EC9C], mtx_alloc_data = [0x8064C7D4, 0x80653654], sin = [0x8015C954, 0x8015F204], vec_alloc_data = [0x8064C7A8, 0x80653628] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801CEC78, 0x801D1574], [0x801CF0A8, 0x801D19A4], [0x801D01B4, 0x801D2AB0], [0x801D0278, 0x801D2B74]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".sdata" = [0x8065AF40, 0x80661DD8], ".sdata2" = [0x8065FC28, 0x80666D70] }
+
+[[unit]]
+name = "sysdolphin/baselib/util.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/util.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801D04B8, 0x801D0684], GGTP01 = [0x801D2DB4, 0x801D2F80] }
+functions = { HSD_MulColor = [0x801D04B8, 0x801D2DB4], HSD_GetNbBits = [0x801D0524, 0x801D2E20] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = {  }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801D05E4, 0x801D2EE0]]
+
+[[unit]]
+name = "sysdolphin/baselib/quatlib.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/quatlib.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801D3E04, 0x801D41F8], GGTP01 = [0x801D6700, 0x801D6AF4] }
+functions = { EulerToQuat = [0x801D3E04, 0x801D6700], QuatSlerp = [0x801D3F4C, 0x801D6848] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { acos = [0x8015CAA4, 0x8015F354], cos = [0x8015C3EC, 0x8015EC9C], sin = [0x8015C954, 0x8015F204] }
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".sdata2" = [0x8065FCE8, 0x80666E30] }
+
+[[unit]]
+name = "sysdolphin/baselib/robj.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/robj.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801D0C80, 0x801D2C88], GGTP01 = [0x801D357C, 0x801D5584] }
+functions = { HSD_RObjInitAllocData = [0x801D0C80, 0x801D357C], HSD_RObjGetByType = [0x801D0CC4, 0x801D35C0], HSD_RObjAnimAll = [0x801D0D60, 0x801D365C], HSD_RObjRemoveAnimAllByFlags = [0x801D0DC8, 0x801D36C4], HSD_RObjReqAnimAllByFlags = [0x801D0E4C, 0x801D3748] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { HSD_AObjInterpretAnim = [0x801BA8D8, 0x801BD1D4], HSD_AObjRemove = [0x801BABB8, 0x801BD4B4], HSD_AObjReqAnim = [0x801BA898, 0x801BD194], HSD_ObjAllocInit = [0x801D0B5C, 0x801D3458], RObjUpdateFunc = [0x801D0D1C, 0x801D3618], robj_alloc_data = [0x8064C800, 0x80653680], rvalue_alloc_data = [0x8064C82C, 0x806536AC] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801D0D1C, 0x801D3618], [0x801D0ED0, 0x801D37CC], [0x801D0F3C, 0x801D3838], [0x801D0FCC, 0x801D38C8], [0x801D1180, 0x801D3A7C], [0x801D1768, 0x801D4064], [0x801D1970, 0x801D426C], [0x801D1DF4, 0x801D46F0], [0x801D1F08, 0x801D4804], [0x801D237C, 0x801D4C78], [0x801D2418, 0x801D4D14], [0x801D2474, 0x801D4D70], [0x801D24A0, 0x801D4D9C], [0x801D293C, 0x801D5238], [0x801D2944, 0x801D5240], [0x801D29B4, 0x801D52B0], [0x801D2AA8, 0x801D53A4], [0x801D2BA0, 0x801D549C]]
+
+[[unit]]
+name = "sysdolphin/baselib/cobj.c"
+source = "games/chibi-robo/decomp/src/sysdolphin/baselib/cobj.c"
+includes = ["runtime/core"]
+compiler = "GC/1.3.2"
+flags = ["base"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801BF364, 0x801C1DD0], GGTP01 = [0x801C1C60, 0x801C46CC] }
+functions = { HSD_CObjSetReferenceSize = [0x801BF364, 0x801C1C60], HSD_CObjSetInterest = [0x801C0250, 0x801C2B4C], HSD_CObjSetEyePosition = [0x801C0328, 0x801C2C24], HSD_CObjMtxIsDirty = [0x801C0CD8, 0x801C35D4], HSD_CObjGetFov = [0x801C142C, 0x801C3D28], HSD_CObjSetFov = [0x801C1450, 0x801C3D4C], HSD_CObjSetNear = [0x801C1578, 0x801C3E74], HSD_CObjSetFar = [0x801C15A0, 0x801C3E9C], HSD_CObjSetScissor = [0x801C15B0, 0x801C3EAC], HSD_CObjSetScissorx4 = [0x801C15CC, 0x801C3EC8], HSD_CObjSetViewport = [0x801C15E8, 0x801C3EE4], HSD_CObjSetViewportf = [0x801C1674, 0x801C3F70], HSD_CObjSetViewportfx4 = [0x801C16A0, 0x801C3F9C], HSD_CObjGetProjectionType = [0x801C16BC, 0x801C3FB8], HSD_CObjSetProjectionType = [0x801C16D4, 0x801C3FD0], HSD_CObjSetOrtho = [0x801C1708, 0x801C4004], HSD_CObjGetFlags = [0x801C172C, 0x801C4028], HSD_CObjSetFlags = [0x801C1734, 0x801C4030], HSD_CObjClearFlags = [0x801C174C, 0x801C4048], HSD_CObjGetCurrent = [0x801C1764, 0x801C4060], HSD_CObjAlloc = [0x801C176C, 0x801C4068], CObjInit = [0x801C1AEC, 0x801C43E8], CObjInfoInit = [0x801C1D44, 0x801C4640] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { CObjAmnesia = [0x801C1CE4, 0x801C45E0], CObjLoad = [0x801C17C8, 0x801C40C4], CObjRelease = [0x801C1B60, 0x801C445C], CObjUpdateFunc = [0x801BF450, 0x801C1D4C], HSD_WObjAlloc = [0x801D3668, 0x801D5F64], HSD_WObjSetPosition = [0x801D32BC, 0x801D5BB8], current_cobj = [0x8065B9DC, 0x8066287C], default_cobj_class = [0x8065B9D8, 0x80662878], hsdCObj = [0x80259D78, 0x80260898], hsdNew = [0x801D6338, 0x801D8C34], hsdObj = [0x8025A998, 0x802614B8], reference_height = [0x8065AE9C, 0x80661D34], reference_width = [0x8065AE98, 0x80661D30] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801BF3D4, 0x801C1CD0], [0x801BF450, 0x801C1D4C], [0x801BF594, 0x801C1E90], [0x801BF5E4, 0x801C1EE0], [0x801BF640, 0x801C1F3C], [0x801BF8A4, 0x801C21A0], [0x801BFB70, 0x801C246C], [0x801BFC3C, 0x801C2538], [0x801C0140, 0x801C2A3C], [0x801C0164, 0x801C2A60], [0x801C01A4, 0x801C2AA0], [0x801C01E4, 0x801C2AE0], [0x801C02BC, 0x801C2BB8], [0x801C0394, 0x801C2C90], [0x801C0498, 0x801C2D94], [0x801C0680, 0x801C2F7C], [0x801C0964, 0x801C3260], [0x801C09CC, 0x801C32C8], [0x801C0CC8, 0x801C35C4], [0x801C0D24, 0x801C3620], [0x801C0D58, 0x801C3654], [0x801C0DBC, 0x801C36B8], [0x801C0DEC, 0x801C36E8], [0x801C1004, 0x801C3900], [0x801C1470, 0x801C3D6C], [0x801C1490, 0x801C3D8C], [0x801C14C4, 0x801C3DC0], [0x801C14F8, 0x801C3DF4], [0x801C152C, 0x801C3E28], [0x801C1560, 0x801C3E5C], [0x801C1588, 0x801C3E84], [0x801C16E4, 0x801C3FE0], [0x801C17C8, 0x801C40C4], [0x801C19F4, 0x801C42F0], [0x801C1A28, 0x801C4324], [0x801C1B60, 0x801C445C], [0x801C1CE4, 0x801C45E0]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".data" = [0x80259D78, 0x80260898], ".sdata" = [0x8065AE98, 0x80661D30], ".sdata2" = [0x8065FA68, 0x80666BB0] }
