@@ -55,6 +55,10 @@ s32 OSRestoreInterrupts(s32 enabled);
 s32 PADInit(void);
 f64 atan2(f64 y, f64 x);
 void HSD_PadRumbleInit(u16 list_count, HSD_PadRumbleNode* list);
+void HSD_PadRumbleInterpret(void);
+u32 PADRead(HSD_PadRawStatus* status);
+s32 PADReset(u32 channels);
+s32 OSGetResetSwitchState(void);
 
 /* The condition of a loop whose number of turns is known: the original tests it at the end of each turn only. */
 #define KNOWN_TURNS(first_turn, condition) (condition)
@@ -82,6 +86,70 @@ void HSD_PadSetQueueType(s32 type)
 s32 HSD_VIIsResetRequested(void)
 {
     return pad_library_data.reset_requested != 0;
+}
+
+/* Adds a read of the controllers to the queue. When the queue is full, its type says what is lost: the oldest read,
+ * whose buttons go into the next one (or into the new one when the queue holds a single read); the oldest read; the new
+ * one. Only inlined in the original. */
+static inline void push_queue_entry(PTR(HSD_PadLibraryData) library, PTR(HSD_PadQueueEntry) read)
+{
+    PTR(HSD_PadQueueEntry) entry = GC_ADDRESS_OF(library->queue[library->queue_write_index]);
+    PTR(HSD_PadQueueEntry) oldest;
+    s32 i;
+
+    if (GC_FALLS_THROUGH(library->queue_count == library->queue_size)) {
+        switch (GC_PATH_SWITCH(library->queue_type, queue_type_path)) {
+        case PAD_QUEUE_MERGE_OLDEST:
+            library->queue_read_index = (library->queue_read_index + 1) % library->queue_size;
+            oldest = GC_ADDRESS_OF(library->queue[library->queue_read_index]);
+            if (GC_FALLS_THROUGH(library->queue_size != 1)) {
+                for (i = 0; i < PAD_CHANNELS; i++) /* unrolled in the original: no branch */
+                    oldest->status[i].button = entry->status[i].button | oldest->status[i].button;
+            } else {
+                for (i = 0; i < PAD_CHANNELS; i++) /* unrolled too */
+                    read->status[i].button = read->status[i].button | oldest->status[i].button;
+            }
+            break;
+        case PAD_QUEUE_DROP_OLDEST:
+            library->queue_read_index = (library->queue_read_index + 1) % library->queue_size;
+            break;
+        case PAD_QUEUE_DROP_NEW:
+            return;
+        }
+    } else {
+        library->queue_count++;
+    }
+    *entry = *read;
+    library->queue_write_index = (library->queue_write_index + 1) % library->queue_size;
+}
+
+/* Reads the controllers, once the rumble of each one is renewed: the read goes into the queue, the ports without a
+ * controller are reset, and the reset switch is followed (a reset is asked for when it is released). */
+void HSD_PadRenewRawStatus(void)
+{
+    PTR(HSD_PadLibraryData) library = GC_ADDRESS_OF(pad_library_data);
+    GC_GUEST_LOCAL(HSD_PadQueueEntry, read);
+    u32 missing_channels;
+    s32 i;
+
+    HSD_PadRumbleInterpret();
+    read.rumble_channels = PADRead(GC_ADDRESS_OF(read.status[0]));
+    push_queue_entry(library, GC_ADDRESS_OF(read));
+
+    missing_channels = 0;
+    for (i = 0; i < PAD_CHANNELS; i++) { /* unrolled in the original: no branch but the test */
+        if (GC_FALLS_THROUGH(read.status[i].error == PAD_ERROR_NO_CONTROLLER))
+            missing_channels |= pad_channel_masks[i];
+    }
+    if (GC_FALLS_THROUGH(missing_channels != 0))
+        PADReset(missing_channels);
+
+    if (GC_FALLS_THROUGH(OSGetResetSwitchState() != 0)) {
+        library->reset_switch_held = 1;
+    } else if (GC_FALLS_THROUGH(library->reset_switch_held != 0)) {
+        library->reset_requested = 1;
+        library->reset_switch_held = 0;
+    }
 }
 
 /* sqrt of a float, computed in line as the C library's header does (see mtx.c): three Newton steps from the CPU's

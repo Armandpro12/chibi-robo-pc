@@ -13,7 +13,8 @@
  * symbols (names only, project rules) for HSD_SynthSFXAllocateBank, HSD_SynthSFXUpdatePitch, HSD_SynthSFXSetPitchRatio
  * and HSD_SynthSFXUpdateMix, by role; the project's symbol supplement for HSD_SynthSFXGetPendingLoadCount,
  * HSD_SynthSFXUpdateVolume and the three HSD_SynthSFXSetDriver functions; this project, by effect, for the others
- * (HSD_SynthSFXCheckPlaying and HSD_SynthSFXClearMixes among them) and for the inline functions. The code was written
+ * (HSD_SynthSFXCheckPlaying, HSD_SynthSFXClearMixes and
+ * HSD_SynthSFXComputeMix among them) and for the inline functions. The code was written
  * from the disassembly of both versions (identical in US and PAL, the addresses aside). Assertion lines are the
  * original's, read in its code. */
 
@@ -23,6 +24,7 @@
 #pragma use_lmw_stmw off
 #endif
 #include "decomp/gcsrc.h"
+#include "mtx.h"
 #include "synth.h"
 
 #if GC_ORIGINAL_COMPILER
@@ -46,6 +48,13 @@ extern HSD_SynthNode* synth_active_list;
 extern HSD_SynthNode* synth_pitch_dirty_list;
 extern HSD_SynthStream* synth_stream_list;
 extern u32 synth_aram_limit;
+extern s32 synth_output_mode;
+extern f32 synth_pan_levels[SYNTH_LEVEL_COUNT];
+
+/* Two tables of the unit's initialised data, too long to be written here: the original reaches them from the start of
+ * that data. */
+extern f32 synth_depth_levels[SYNTH_LEVEL_COUNT];
+extern u8 synth_pan_delays[SYNTH_DELAY_COUNT];
 
 /* Functions of other libraries this unit calls. */
 void OSReport(const char* format, ...);
@@ -54,6 +63,7 @@ s32 OSRestoreInterrupts(s32 enabled);
 void AXSetVoiceState(AXVPB* voice, u16 state);
 void AXSetVoiceMix(AXVPB* voice, AXVoiceMix* mix);
 void AXSetVoiceSrcRatio(AXVPB* voice, f32 ratio);
+void AXSetVoiceItdTarget(AXVPB* voice, u16 left_delay, u16 right_delay);
 f64 log(f64 x);
 f64 exp(f64 x);
 void __assert(const char* file, s32 line, const char* expression);
@@ -463,6 +473,392 @@ void HSD_SynthSFXClearMixes(PTR(HSD_SynthNode) node)
         if (GC_FALLS_THROUGH(part != 0)) {
             source->u.rear.mix_id = 0;
             CLEAR_MIX(source->u.rear.next_mix);
+        }
+    }
+}
+
+/* The volume of an output, in the sound processor's unit, from its two factors; the second one is for the factors in
+ * double precision. */
+#define OUTPUT_VOLUME(level, factor) GC_FCTIWZ(GC_FMULS(32767.0f, GC_FMULS(level, factor)))
+#define OUTPUT_VOLUME_D(level, factor) GC_FCTIWZ(GC_FMUL(32767.0, GC_FMUL(level, factor)))
+
+/* Silences the outputs of the two sides, direct and of the effect buses. */
+#define CLEAR_SIDES(mix)                                                                                               \
+    ((mix)->left = 0, (mix)->right = 0, (mix)->aux_a_left = 0, (mix)->aux_a_right = 0, (mix)->aux_b_left = 0,          \
+     (mix)->aux_b_right = 0)
+
+/* The entry that holds the mix of the second voice of `node`. */
+#define SECOND_VOICE_NODE(node) GC_ADDRESS_OF(synth_nodes[(node)->voices[1]->user_context])
+
+/* Whether the output mode tells the front from the back. One unsigned comparison, then one, in the original. */
+#define MODE_HAS_DEPTH()                                                                                               \
+    (GC_TAKEN(synth_output_mode == SYNTH_OUTPUT_SURROUND || synth_output_mode == SYNTH_OUTPUT_FOUR_SPEAKERS) ||        \
+     GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_REAR_ENTRY))
+
+/* Sets the variable `pan` to the place of a sound between the two sides, 0 to SYNTH_PAN_MAX. */
+#define COMPUTE_PAN(pan, node)                                                                                         \
+    pan = (node)->pan_offset - SYNTH_PAN_CENTER;                                                                       \
+    pan = (node)->pan + pan;                                                                                           \
+    if (GC_FALLS_THROUGH(pan < 0))                                                                                     \
+        pan = 0;                                                                                                       \
+    if (GC_FALLS_THROUGH(pan > SYNTH_PAN_MAX))                                                                         \
+        pan = SYNTH_PAN_MAX
+
+/* The place of a sound between the back and the front, 0 to SYNTH_DEPTH_FRONT. The inline functions that follow are
+ * named by their effect [hypothesis]. */
+static inline s32 depth_of(PTR(HSD_SynthNode) node)
+{
+    s32 depth = node->depth + node->depth_offset;
+
+    if (GC_FALLS_THROUGH(depth > SYNTH_DEPTH_FRONT))
+        depth = SYNTH_DEPTH_FRONT;
+    return depth;
+}
+
+/* Gives an entry, and the one of its second voice, their target mix at once. The rear entry of a sound also takes the
+ * mix it was asked for. */
+static inline void reach_target_mix(PTR(HSD_SynthNode) node)
+{
+    PTR(HSD_SynthNode) second;
+    PTR(HSD_SynthNode) rear;
+
+    node->mix = node->target_mix;
+    if (GC_FALLS_THROUGH(node->voice_count == 2)) {
+        second = SECOND_VOICE_NODE(node);
+        second->mix = second->target_mix;
+    }
+    if (GC_FALLS_THROUGH(node->rear_index != SYNTH_NO_REAR)) {
+        rear = GC_ADDRESS_OF(synth_nodes[node->rear_index]);
+        if (GC_FALLS_THROUGH(rear->id != SYNTH_REAR_ID))
+            SYNTH_ASSERT_FAILED(3061, GC_TEXT(synth_rearentry_sfxid_2, "rearEntry->sfxID == -2"));
+        if (GC_FALLS_THROUGH(rear->u.rear.mix_id != rear->u.rear.next_mix_id)) {
+            rear->u.rear.mix_id = rear->u.rear.next_mix_id;
+            rear->target_mix = rear->u.rear.next_mix;
+        }
+        rear->mix = rear->target_mix;
+        if (GC_FALLS_THROUGH(rear->voice_count == 2)) {
+            rear = SECOND_VOICE_NODE(rear);
+            if (GC_FALLS_THROUGH(rear->id != SYNTH_SECOND_REAR_ID))
+                SYNTH_ASSERT_FAILED(3069, GC_TEXT(synth_rearentry_sfxid_3, "rearEntry->sfxID == -3"));
+            rear->mix = rear->target_mix;
+        }
+    }
+}
+
+/* Puts an entry in the list of those whose mix moves toward its target, unless it is there already or waits for its
+ * data. */
+static inline void add_mix_change(PTR(HSD_SynthNode) node)
+{
+    s32 enabled = OSDisableInterrupts();
+
+    if (GC_FALLS_THROUGH(node->mix_changes == 0) && GC_FALLS_THROUGH((node->flags & SYNTH_NODE_WAITS) == 0)) {
+        node->mix_changes = 1;
+        node->next_mix_change = synth_active_list;
+        synth_active_list = node;
+    }
+    OSRestoreInterrupts(enabled);
+}
+
+/* Computes the target mix of a sound from its place and its levels, for the output mode in use, and starts its move:
+ * gradual when `gradual` is not 0, otherwise the mix takes the target's value at once. In the mode with delays, the
+ * side away from the sound is also delayed.
+ *
+ * NonMatching (CodeWarrior): the original reaches two tables and the texts from the start of the unit's initialised
+ * data, which this source does not define; a few values are in other registers, and some products have their factors
+ * swapped. */
+void HSD_SynthSFXComputeMix(PTR(HSD_SynthNode) node, s32 gradual)
+{
+    s32 right_delay;
+    s32 left_delay;
+    s32 pan;
+    s32 i;
+
+    if (GC_FALLS_THROUGH(node->voice_count == 1)) {
+        PTR(HSD_SynthNode) rear;
+        PTR(HSD_SynthMix) mix;
+        f32 back;
+        f32 front;
+        f32 right;
+        f32 left;
+        f32 back_left;
+        f32 back_right;
+        s32 depth;
+        s32 place;
+
+        COMPUTE_PAN(pan, node);
+        if (GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_MONO))
+            pan = SYNTH_PAN_CENTER;
+        left = synth_pan_levels[SYNTH_PAN_MAX - pan];
+        right = synth_pan_levels[pan];
+
+        if (MODE_HAS_DEPTH()) {
+            depth = depth_of(node);
+            front = synth_depth_levels[depth];
+            back = synth_depth_levels[SYNTH_DEPTH_FRONT - depth];
+            if (GC_FALLS_THROUGH(depth > 0)) {
+                /* at the back, the sound stays nearer to the center: 60 to 194 */
+                place = GC_FCTIWZ(MTX_FMADDS(0.52755904f, (f32)pan, 60.0f));
+                back_right = synth_pan_levels[place];
+                back_left = synth_pan_levels[SYNTH_PAN_MAX - place];
+            } else {
+                back_left = back_right = 0.0f;
+            }
+        } else {
+            front = 1.0f;
+            back = 0.0f;
+        }
+
+        if (GC_FALLS_THROUGH(node->rear_index != SYNTH_NO_REAR)) {
+            rear = GC_ADDRESS_OF(synth_nodes[node->rear_index]);
+            if (GC_FALLS_THROUGH(rear->id != SYNTH_REAR_ID))
+                SYNTH_ASSERT_FAILED(2656, GC_TEXT(synth_rearentry_sfxid_2, "rearEntry->sfxID == -2"));
+            if (GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_REAR_ENTRY)) {
+                /* The rear entry has one voice, for one side: the louder one, by as much as it is louder; what the
+                 * sides have in common goes to the surround output. When the side changes, its mix is first brought to
+                 * silence, and the new one waits (HSD_SynthSFXUpdateAllMix). */
+                f32 difference;
+
+                mix = GC_ADDRESS_OF(rear->target_mix);
+                if (GC_FALLS_THROUGH(back_left >= back_right)) {
+                    rear->u.rear.next_mix_id = 0;
+                    if (GC_FALLS_THROUGH(rear->u.rear.mix_id == 1)) {
+                        CLEAR_SIDES(mix);
+                        mix = GC_ADDRESS_OF(rear->u.rear.next_mix);
+                    }
+                    difference = GC_FMULS(back, GC_FSUBS(back_left, back_right));
+                    back = GC_FMULS(back, back_right);
+                    mix->left = OUTPUT_VOLUME(node->direct_level, difference);
+                    mix->right = 0;
+                    mix->aux_a_left = OUTPUT_VOLUME(node->aux_a_level, difference);
+                    mix->aux_a_right = 0;
+                    mix->aux_b_left = OUTPUT_VOLUME(node->aux_b_level, difference);
+                    mix->aux_b_right = 0;
+                } else {
+                    rear->u.rear.next_mix_id = 1;
+                    if (GC_FALLS_THROUGH(rear->u.rear.mix_id == 0)) {
+                        CLEAR_SIDES(mix);
+                        mix = GC_ADDRESS_OF(rear->u.rear.next_mix);
+                    }
+                    difference = GC_FMULS(back, GC_FSUBS(back_right, back_left));
+                    back = GC_FMULS(back, back_left);
+                    mix->left = 0;
+                    mix->right = OUTPUT_VOLUME(node->direct_level, difference);
+                    mix->aux_a_left = 0;
+                    mix->aux_a_right = OUTPUT_VOLUME(node->aux_a_level, difference);
+                    mix->aux_b_left = 0;
+                    mix->aux_b_right = OUTPUT_VOLUME(node->aux_b_level, difference);
+                }
+            } else {
+                CLEAR_SIDES(GC_ADDRESS_OF(rear->target_mix));
+                if (GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_SURROUND))
+                    back = GC_FMULS(back, 0.7071678f);
+            }
+        } else if (GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_SURROUND)) {
+            back = GC_FMULS(back, 0.7071678f);
+        }
+
+        if (GC_FALLS_THROUGH(synth_output_mode != SYNTH_OUTPUT_FOUR_SPEAKERS)) {
+            f32 front_left = GC_FMULS(left, front);
+            f32 front_right = GC_FMULS(right, front);
+
+            node->target_mix.left = OUTPUT_VOLUME(node->direct_level, front_left);
+            node->target_mix.right = OUTPUT_VOLUME(node->direct_level, front_right);
+            node->target_mix.surround = OUTPUT_VOLUME(back, node->direct_level);
+            node->target_mix.aux_a_left = OUTPUT_VOLUME(node->aux_a_level, front_left);
+            node->target_mix.aux_a_right = OUTPUT_VOLUME(node->aux_a_level, front_right);
+            node->target_mix.aux_a_surround = OUTPUT_VOLUME(back, node->aux_a_level);
+            node->target_mix.aux_b_left = OUTPUT_VOLUME(node->aux_b_level, front_left);
+            node->target_mix.aux_b_right = OUTPUT_VOLUME(node->aux_b_level, front_right);
+            node->target_mix.aux_b_surround = OUTPUT_VOLUME(back, node->aux_b_level);
+        } else {
+            /* The effect bus B carries the two speakers at the back; the surround outputs of the two buses carry the
+             * effect bus A of these speakers. */
+            f32 front_left = GC_FMULS(left, front);
+            f32 front_right = GC_FMULS(right, front);
+            f32 rear_left = GC_FMULS(back_left, back);
+            f32 rear_right = GC_FMULS(back_right, back);
+
+            node->target_mix.left = OUTPUT_VOLUME(node->direct_level, front_left);
+            node->target_mix.right = OUTPUT_VOLUME(node->direct_level, front_right);
+            node->target_mix.aux_b_left = OUTPUT_VOLUME(node->direct_level, rear_left);
+            node->target_mix.aux_b_right = OUTPUT_VOLUME(node->direct_level, rear_right);
+            node->target_mix.aux_a_left = OUTPUT_VOLUME(node->aux_a_level, front_left);
+            node->target_mix.aux_a_right = OUTPUT_VOLUME(node->aux_a_level, front_right);
+            node->target_mix.aux_a_surround = OUTPUT_VOLUME(node->aux_a_level, rear_left);
+            node->target_mix.aux_b_surround = OUTPUT_VOLUME(node->aux_a_level, rear_right);
+            node->target_mix.surround = 0;
+        }
+    } else {
+        /* two voices, the left side of the sound and its right side, and the two voices of its rear entry */
+        PTR(HSD_SynthNode) rear;
+        PTR(HSD_SynthMix) mix;
+        f32 back;
+        f32 front;
+        f32 right;
+        f32 left;
+        s32 depth;
+
+        COMPUTE_PAN(pan, node);
+        if (GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_MONO))
+            pan = SYNTH_PAN_CENTER;
+        /* each voice keeps its whole level until the sound goes to the other side */
+        if (GC_FALLS_THROUGH(pan <= SYNTH_PAN_CENTER))
+            left = 1.0f;
+        else
+            left = synth_pan_levels[SYNTH_PAN_MAX - (pan - SYNTH_PAN_CENTER) * 2];
+        if (GC_FALLS_THROUGH(pan >= SYNTH_PAN_CENTER))
+            right = 1.0f;
+        else
+            right = synth_pan_levels[pan * 2];
+
+        if (MODE_HAS_DEPTH()) {
+            depth = depth_of(node);
+            front = synth_depth_levels[depth];
+            back = synth_depth_levels[SYNTH_DEPTH_FRONT - depth];
+        } else {
+            front = 1.0f;
+            back = 0.0f;
+        }
+
+        if (GC_FALLS_THROUGH(node->rear_index != SYNTH_NO_REAR)) {
+            rear = GC_ADDRESS_OF(synth_nodes[node->rear_index]);
+            if (GC_FALLS_THROUGH(rear->id != SYNTH_REAR_ID))
+                SYNTH_ASSERT_FAILED(2835, GC_TEXT(synth_rearentry_sfxid_2, "rearEntry->sfxID == -2"));
+            if (GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_REAR_ENTRY)) {
+                f64 rear_left = GC_FMUL(GC_FMUL(0.38, left), back);
+                f64 rear_right = GC_FMUL(GC_FMUL(0.38, right), back);
+
+                rear->target_mix.left = OUTPUT_VOLUME_D(node->direct_level, rear_left);
+                rear->target_mix.right = 0;
+                rear->target_mix.aux_a_left = OUTPUT_VOLUME_D(node->aux_a_level, rear_left);
+                rear->target_mix.aux_a_right = 0;
+                rear->target_mix.aux_b_left = OUTPUT_VOLUME_D(node->aux_b_level, rear_left);
+                rear->target_mix.aux_b_right = 0;
+                mix = GC_ADDRESS_OF(SECOND_VOICE_NODE(rear)->target_mix);
+                mix->left = 0;
+                mix->right = OUTPUT_VOLUME_D(node->direct_level, rear_right);
+                mix->aux_a_left = 0;
+                mix->aux_a_right = OUTPUT_VOLUME_D(node->aux_a_level, rear_right);
+                mix->aux_b_left = 0;
+                mix->aux_b_right = OUTPUT_VOLUME_D(node->aux_b_level, rear_right);
+                back = GC_FRSP(GC_FMUL(back, 0.49));
+            } else {
+                CLEAR_SIDES(GC_ADDRESS_OF(rear->target_mix));
+                mix = GC_ADDRESS_OF(SECOND_VOICE_NODE(rear)->target_mix);
+                CLEAR_SIDES(mix);
+                if (GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_SURROUND))
+                    back = GC_FMULS(back, 0.5f);
+            }
+        } else if (GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_SURROUND)) {
+            back = GC_FMULS(back, 0.5f);
+        }
+
+        mix = GC_ADDRESS_OF(SECOND_VOICE_NODE(node)->target_mix);
+        if (GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_MONO)) {
+            f32 half_left = GC_FMULS(left, 0.5f);
+            f32 half_right = GC_FMULS(right, 0.5f);
+
+            node->target_mix.left = OUTPUT_VOLUME(half_left, node->direct_level);
+            node->target_mix.right = OUTPUT_VOLUME(half_left, node->direct_level);
+            node->target_mix.aux_a_left = OUTPUT_VOLUME(half_left, node->aux_a_level);
+            node->target_mix.aux_a_right = OUTPUT_VOLUME(half_left, node->aux_a_level);
+            node->target_mix.aux_b_left = OUTPUT_VOLUME(half_left, node->aux_b_level);
+            node->target_mix.aux_b_right = OUTPUT_VOLUME(half_left, node->aux_b_level);
+            node->target_mix.surround = 0;
+            node->target_mix.aux_a_surround = 0;
+            node->target_mix.aux_b_surround = 0;
+            mix->left = OUTPUT_VOLUME(half_right, node->direct_level);
+            mix->right = OUTPUT_VOLUME(half_right, node->direct_level);
+            mix->aux_a_left = OUTPUT_VOLUME(half_right, node->aux_a_level);
+            mix->aux_a_right = OUTPUT_VOLUME(half_right, node->aux_a_level);
+            mix->aux_b_left = OUTPUT_VOLUME(half_right, node->aux_b_level);
+            mix->aux_b_right = OUTPUT_VOLUME(half_right, node->aux_b_level);
+            mix->surround = 0;
+            mix->aux_a_surround = 0;
+            mix->aux_b_surround = 0;
+        } else if (GC_FALLS_THROUGH(synth_output_mode != SYNTH_OUTPUT_FOUR_SPEAKERS)) {
+            f32 front_left = GC_FMULS(left, front);
+            f32 back_left = GC_FMULS(left, back);
+            f32 front_right = GC_FMULS(right, front);
+            f32 back_right = GC_FMULS(right, back);
+
+            node->target_mix.left = OUTPUT_VOLUME(node->direct_level, front_left);
+            node->target_mix.aux_a_left = OUTPUT_VOLUME(node->aux_a_level, front_left);
+            node->target_mix.aux_b_left = OUTPUT_VOLUME(node->aux_b_level, front_left);
+            node->target_mix.right = 0;
+            node->target_mix.aux_a_right = 0;
+            node->target_mix.aux_b_right = 0;
+            node->target_mix.surround = OUTPUT_VOLUME(node->direct_level, back_left);
+            node->target_mix.aux_a_surround = OUTPUT_VOLUME(node->aux_a_level, back_left);
+            node->target_mix.aux_b_surround = OUTPUT_VOLUME(node->aux_b_level, back_left);
+            mix->left = 0;
+            mix->aux_a_left = 0;
+            mix->aux_b_left = 0;
+            mix->right = OUTPUT_VOLUME(node->direct_level, front_right);
+            mix->aux_a_right = OUTPUT_VOLUME(node->aux_a_level, front_right);
+            mix->aux_b_right = OUTPUT_VOLUME(node->aux_b_level, front_right);
+            mix->surround = OUTPUT_VOLUME(node->direct_level, back_right);
+            mix->aux_a_surround = OUTPUT_VOLUME(node->aux_a_level, back_right);
+            mix->aux_b_surround = OUTPUT_VOLUME(node->aux_b_level, back_right);
+        } else {
+            /* the outputs of the speakers at the back: see above; each voice goes to both, more to its own */
+            f32 front_left = GC_FMULS(left, front);
+            f64 left_to_left = GC_FMUL(GC_FMUL(0.87, left), back);
+            f64 left_to_right = GC_FMUL(GC_FMUL(0.49, left), back);
+            f32 front_right = GC_FMULS(right, front);
+            f64 right_to_left = GC_FMUL(GC_FMUL(0.49, right), back);
+            f64 right_to_right = GC_FMUL(GC_FMUL(0.87, right), back);
+
+            node->target_mix.left = OUTPUT_VOLUME(node->direct_level, front_left);
+            node->target_mix.right = 0;
+            node->target_mix.aux_b_left = OUTPUT_VOLUME_D(node->direct_level, left_to_left);
+            node->target_mix.aux_b_right = OUTPUT_VOLUME_D(node->direct_level, left_to_right);
+            node->target_mix.aux_a_left = OUTPUT_VOLUME(node->aux_a_level, front_left);
+            node->target_mix.aux_a_right = 0;
+            node->target_mix.aux_a_surround = OUTPUT_VOLUME_D(node->aux_a_level, left_to_left);
+            node->target_mix.aux_b_surround = OUTPUT_VOLUME_D(node->aux_a_level, left_to_right);
+            node->target_mix.surround = 0;
+            mix->left = 0;
+            mix->right = OUTPUT_VOLUME(node->direct_level, front_right);
+            mix->aux_b_left = OUTPUT_VOLUME_D(node->direct_level, right_to_left);
+            mix->aux_b_right = OUTPUT_VOLUME_D(node->direct_level, right_to_right);
+            mix->aux_a_left = 0;
+            mix->aux_a_right = OUTPUT_VOLUME(node->aux_a_level, front_right);
+            mix->aux_a_surround = OUTPUT_VOLUME_D(node->aux_a_level, right_to_left);
+            mix->aux_b_surround = OUTPUT_VOLUME_D(node->aux_a_level, right_to_right);
+            mix->surround = 0;
+        }
+    }
+
+    if (GC_FALLS_THROUGH(gradual == 0))
+        reach_target_mix(node);
+    add_mix_change(node);
+
+    right_delay = 0;
+    left_delay = 0;
+    if (GC_FALLS_THROUGH(synth_output_mode == SYNTH_OUTPUT_DELAY) && GC_FALLS_THROUGH(node->voice_count == 1) &&
+        GC_FALLS_THROUGH(node->delays_sides != 0)) {
+        PTR(BE(u8)) delays = GC_ADDRESS_OF(synth_pan_delays[0]);
+
+        COMPUTE_PAN(pan, node);
+        if (GC_FALLS_THROUGH(pan < SYNTH_PAN_CENTER))
+            left_delay = delays[SYNTH_PAN_CENTER - 1 - pan];
+        else
+            /* in the center, this reads the byte before the table, as the original does */
+            right_delay = delays[pan - (SYNTH_PAN_CENTER + 1)];
+    }
+    for (i = 0; GC_TAKEN(i < node->voice_count); i++) {
+        if (GC_FALLS_THROUGH(node->voices[i]->delays_sides == 1)) {
+            if (GC_TAKEN((node->voices[i]->sync & AX_SYNC_ALL_DELAY_PARAMETERS) != 0) ||
+                GC_FALLS_THROUGH(gradual == 0)) {
+                AXSetVoiceItdTarget(node->voices[i], left_delay, right_delay);
+                node->voices[i]->right_delay = right_delay;
+                node->voices[i]->left_delay = left_delay;
+                node->voices[i]->sync &= ~AX_SYNC_DELAY_TARGET;
+                node->voices[i]->sync |= AX_SYNC_ALL_DELAY_PARAMETERS;
+            } else {
+                AXSetVoiceItdTarget(node->voices[i], left_delay, right_delay);
+            }
         }
     }
 }

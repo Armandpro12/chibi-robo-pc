@@ -55,6 +55,10 @@ constexpr text<0x9, global_id::hsd_shadow_size_0> shadow_size_0{};
 SHADOW_GUEST(void, PSVECSubtract, global_id::ps_vec_subtract)
 SHADOW_GUEST(void, PSVECScale, global_id::ps_vec_scale)
 SHADOW_GUEST(f32, PSVECDotProduct, global_id::ps_vec_dot_product)
+SHADOW_GUEST(void, PSVECNormalize, global_id::ps_vec_normalize)
+SHADOW_GUEST(void, PSVECCrossProduct, global_id::ps_vec_cross_product)
+SHADOW_GUEST(f32, PSVECMag, global_id::ps_vec_mag)
+SHADOW_GUEST(void, HSD_VecGetOrthogonal, global_id::hsd_vec_get_orthogonal)
 SHADOW_GUEST(PTR(HSD_ImageDesc), HSD_ImageDescAlloc, global_id::hsd_image_desc_alloc)
 SHADOW_GUEST(PTR(HSD_TObj), HSD_TObjAlloc, global_id::hsd_tobj_alloc)
 SHADOW_GUEST(void, HSD_MObjAddShadowTexture, global_id::hsd_mobj_add_shadow_texture)
@@ -111,15 +115,20 @@ template <class F, class E> [[noreturn]] static void __assert(const F& file, s32
 // The single quotient of the CPU (gc_fp.h, in the mode above).
 #define SHADOW_FDIVS(a, b) ::gc::fp::fdivs(GC_FP_MODE, (a), (b))
 
+// Constant of the C library.
+#define SHADOW_FLT_MIN 1.1754943508222875e-38f
+
 #include "shadow.c"
 
 #undef SHADOW_FDIVS
+#undef SHADOW_FLT_MIN
 #undef shadow_alloc_data
 
 } // namespace hsd_shadow
 
 GC_DECOMP_EXPORT(hsd_viewing_rect_add_rect, hsd_shadow::HSD_ViewingRectAddRect, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_viewing_rect_check, hsd_shadow::HSD_ViewingRectCheck, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_viewing_rect_init, hsd_shadow::HSD_ViewingRectInit, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_shadow_delete_object, hsd_shadow::HSD_ShadowDeleteObject, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_shadow_set_active, hsd_shadow::HSD_ShadowSetActive, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_shadow_set_size, hsd_shadow::HSD_ShadowSetSize, gc::abi::flag_path_marked);

@@ -1,17 +1,18 @@
-/* HSD joint drawing (sysdolphin/baselib/displayfunc.c): so far, the matrix of the joints that face the viewer
- * around their vertical axis, and the lists of the translucent joints: their pool, their sort by depth, their end and
- * their settings.
+/* HSD joint drawing (sysdolphin/baselib/displayfunc.c): so far, the matrix of the joints that face the viewer around
+ * their vertical axis, the matrix that places any joint in the space of the view, and the lists of the translucent
+ * joints: their pool, their sort by depth, their end and their settings.
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
  * displayfunc_exports.cpp, which binds the data to guest memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. The names of HSD_ZListInitAllocData,
- * mkHBillBoardMtx, zlist_sort, _HSD_ZListSort and _HSD_ZListClear are from the project's symbol supplement
- * (games/chibi-robo/symbols/supplement.tsv) [hypothesis]. HSD_ZListSetSortModes is named by its effect
- * [hypothesis]; HSD_JObjSetSPtclCallback is from TeamOrre/xd-decomp's symbols (CC0 1.0) and doldecomp/melee's
- * sysdolphin (names only, project rules) [hypothesis]. The code was written from the disassembly of both versions
- * (identical in US and PAL, the addresses aside). */
+ * mkHBillBoardMtx, HSD_JObjMakePositionMtx, zlist_sort, _HSD_ZListSort and _HSD_ZListClear are from the project's
+ * symbol supplement (games/chibi-robo/symbols/supplement.tsv) [hypothesis]. HSD_ZListSetSortModes is named by its
+ * effect and the two mkBillBoardMtxType functions by their type [hypothesis]; mkBillBoardMtx is from the supplement
+ * too; HSD_JObjSetSPtclCallback is from TeamOrre/xd-decomp's symbols (CC0 1.0) and doldecomp/melee's sysdolphin (names
+ * only, project rules) [hypothesis]. The code was written from the disassembly of both versions (identical in US and
+ * PAL, the addresses aside). */
 
 #ifdef __MWERKS__
 /* As the other HSD C units (see dobj.c). clang never sees it. */
@@ -43,12 +44,20 @@ static const Vec3 billboard_view_axis = { 0.0f, 0.0f, 1.0f };
 
 /* Functions of other units and libraries this unit calls. */
 void PSMTXCopy(Mtx34* source, Mtx34* result);
+void PSMTXConcat(Mtx34* a, Mtx34* b, Mtx34* result);
 void PSVECScale(Vec3* source, Vec3* result, f32 scale);
 f32 PSVECMag(Vec3* v);
 void PSVECCrossProduct(Vec3* a, Vec3* b, Vec3* result);
 void HSD_MtxFree(Mtx34* mtx);
 void HSD_ObjFree(HSD_ObjAllocData* data, void* object);
 void HSD_ObjAllocInit(HSD_ObjAllocData* data, u32 size, u32 alignment);
+void HSD_Panic(const char* file, s32 line, const char* message);
+
+/* The matrices of the other types of billboard, with the parameters of mkHBillBoardMtx (this unit, not decompiled
+ * yet). */
+void mkBillBoardMtxType1(HSD_JObj* jobj, Mtx34* mtx, Mtx34* result);
+void mkBillBoardMtx(HSD_JObj* jobj, Mtx34* mtx, Mtx34* result);
+void mkBillBoardMtxType4(HSD_JObj* jobj, Mtx34* mtx, Mtx34* result);
 
 /* The place in an entry of the link `field` of one of the lists. */
 #define ZLIST_LINK_OFFSET(field) ((s32) & ((HSD_ZList*)0)->field)
@@ -152,6 +161,37 @@ void mkHBillBoardMtx(PTR(HSD_JObj) jobj, PTR(Mtx34) mtx, PTR(Mtx34) result)
         result->rows[2][3] = position.z;
     } else {
         PSMTXCopy(mtx, result);
+    }
+}
+
+/* The matrix `*pmtx` that places a joint in the space of the view (the joint class's `make_pmtx`): the view's `*vmtx`
+ * times the joint's own, turned to the viewer if the joint is a billboard. */
+void HSD_JObjMakePositionMtx(PTR(HSD_JObj) jobj, PTR(Mtx34) vmtx, PTR(Mtx34) pmtx)
+{
+    if (GC_FALLS_THROUGH((jobj->flags & JOBJ_BILLBOARD_MASK) != 0)) {
+        GC_GUEST_LOCAL(Mtx34, mtx);
+
+        PSMTXConcat(vmtx, GC_ADDRESS_OF(jobj->mtx), GC_ADDRESS_OF(mtx));
+        switch (GC_PATH_SWITCH(jobj->flags & JOBJ_BILLBOARD_MASK, billboard_type_path)) {
+        case JOBJ_BILLBOARD_TYPE1:
+            mkBillBoardMtxType1(jobj, GC_ADDRESS_OF(mtx), pmtx);
+            break;
+        case JOBJ_BILLBOARD_VERTICAL_AXIS:
+            GC_CALL(mkHBillBoardMtx)(jobj, GC_ADDRESS_OF(mtx), pmtx);
+            break;
+        case JOBJ_BILLBOARD_TYPE3:
+            mkBillBoardMtx(jobj, GC_ADDRESS_OF(mtx), pmtx);
+            break;
+        case JOBJ_BILLBOARD_TYPE4:
+            mkBillBoardMtxType4(jobj, GC_ADDRESS_OF(mtx), pmtx);
+            break;
+        default:
+            HSD_Panic(GC_TEXT(displayfunc_file_displayfunc_c, "displayfunc.c"), 368,
+                      GC_TEXT(displayfunc_unkown_type_of_billboard, "unkown type of billboard.\n"));
+            break;
+        }
+    } else {
+        PSMTXConcat(vmtx, GC_ADDRESS_OF(jobj->mtx), pmtx);
     }
 }
 

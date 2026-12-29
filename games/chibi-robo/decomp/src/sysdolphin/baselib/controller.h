@@ -38,15 +38,15 @@ typedef struct HSD_PadRumbleNode {
     BE(u8) fields_not_used_here[0x1C];
 } HSD_PadRumbleNode;
 
-/* The state of the controller library (0x34 bytes). The function after the read of the controllers sets
+/* The state of the controller library (0x34 bytes). HSD_PadRenewRawStatus sets
  * reset_switch_held while the console's reset switch is pressed and, once it is released, sets reset_requested and
- * clears reset_switch_held [verified by reading the US disassembly only]. */
+ * clears reset_switch_held (disassembly of both versions). */
 typedef struct HSD_PadLibraryData {
     BE(u8) queue_size;               /* entries of the queue */
     BE(u8) queue_read_index;
-    BE(u8) queue_write_index;        /* [hypothesis: not used by the functions written so far] */
+    BE(u8) queue_write_index;        /* where the next read goes */
     BE(u8) queue_count;              /* reads waiting in the queue */
-    BE(u8) queue_type;               /* [hypothesis: what the queue of controller states does when it is full] */
+    BE(u8) queue_type;               /* PAD_QUEUE_...: what is lost when the queue is full */
     BE(u8) fields_not_used_after_queue_type[3];
     PTR(HSD_PadQueueEntry) queue;
     BE(u32) repeat_start;            /* reads before a held button repeats */
@@ -118,8 +118,13 @@ typedef struct HSD_PadStatus {
     BE(u8) padding;
 } HSD_PadStatus;
 
-/* Error of the console's controller library: the read did not end in time, the last state stands. */
-enum { PAD_ERROR_NOT_READY = -3 };
+/* Errors of the console's controller library: no controller in the port; the read did not end in time, the last state
+ * stands. */
+enum { PAD_ERROR_NO_CONTROLLER = -1, PAD_ERROR_NOT_READY = -3 };
+
+/* HSD_PadLibraryData.queue_type: when the queue is full, the oldest read is dropped, its buttons kept in the next one;
+ * it is dropped; the new read is. */
+enum { PAD_QUEUE_MERGE_OLDEST = 0, PAD_QUEUE_DROP_OLDEST = 1, PAD_QUEUE_DROP_NEW = 2 };
 
 /* Buttons: the direction buttons of the controller (console's values), then those the sticks give. */
 enum {

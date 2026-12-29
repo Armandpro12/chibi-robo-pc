@@ -36,9 +36,13 @@ typedef struct HSD_ViewingRect {
 #if GC_ORIGINAL_COMPILER
 #define VIEWING_RECT_PERSPECTIVE(rect) ((rect)->perspective)
 #define VIEWING_RECT_REJECTED(rect) ((rect)->rejected)
+#define VIEWING_RECT_SET_PERSPECTIVE(rect, value) ((rect)->perspective = (value))
+#define VIEWING_RECT_SET_REJECTED(rect, value) ((rect)->rejected = (value))
 #else
 #define VIEWING_RECT_PERSPECTIVE(rect) ((rect)->flags.get(gc::bits<u8, 0, 1>{}))
 #define VIEWING_RECT_REJECTED(rect) ((rect)->flags.get(gc::bits<u8, 1, 1>{}))
+#define VIEWING_RECT_SET_PERSPECTIVE(rect, value) ((rect)->flags.set(gc::bits<u8, 0, 1>{}, (value)))
+#define VIEWING_RECT_SET_REJECTED(rect, value) ((rect)->flags.set(gc::bits<u8, 1, 1>{}, (value)))
 #endif
 
 /* A shadow (HSD_Shadow, 0x28 bytes): the objects that cast it, the camera that draws them and the texture it is drawn

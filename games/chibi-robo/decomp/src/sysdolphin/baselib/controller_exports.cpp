@@ -27,6 +27,11 @@ static_assert(offsetof(HSD_PadLibraryData, queue) == 8 && offsetof(HSD_PadLibrar
                   offsetof(HSD_PadLibraryData, cross_mode) == 0x29 &&
                   offsetof(HSD_PadLibraryData, rumble_list_count) == 0x2C,
               "offsets of the settings read in the original code");
+static_assert(offsetof(HSD_PadLibraryData, queue_size) == 0 && offsetof(HSD_PadLibraryData, queue_read_index) == 1 &&
+                  offsetof(HSD_PadLibraryData, queue_write_index) == 2 &&
+                  offsetof(HSD_PadLibraryData, queue_count) == 3 &&
+                  offsetof(HSD_PadLibraryData, reset_switch_held) == 0x2A,
+              "offsets of the queue and of the reset switch read in the original code");
 static_assert(sizeof(HSD_PadStatus) == 0x44 && offsetof(HSD_PadStatus, trigger) == 8 &&
                   offsetof(HSD_PadStatus, repeat) == 0xC && offsetof(HSD_PadStatus, release) == 0x10 &&
                   offsetof(HSD_PadStatus, repeat_count) == 0x14 && offsetof(HSD_PadStatus, stick_x) == 0x18 &&
@@ -68,6 +73,10 @@ CONTROLLER_GUEST(s32, OSRestoreInterrupts, global_id::os_restore_interrupts)
 CONTROLLER_GUEST(s32, PADInit, global_id::pad_init)
 CONTROLLER_GUEST(f64, atan2, global_id::msl_atan2)
 CONTROLLER_GUEST(void, HSD_PadRumbleInit, global_id::hsd_pad_rumble_init)
+CONTROLLER_GUEST(void, HSD_PadRumbleInterpret, global_id::hsd_pad_rumble_interpret)
+CONTROLLER_GUEST(u32, PADRead, global_id::pad_read)
+CONTROLLER_GUEST(s32, PADReset, global_id::pad_reset)
+CONTROLLER_GUEST(s32, OSGetResetSwitchState, global_id::os_get_reset_switch_state)
 #undef CONTROLLER_GUEST
 
 // --- the original's branches the source does not show ---------------------------------------------------------------
@@ -83,6 +92,18 @@ static void status_copy_path() {
 static s32 zero_path(s32 value) {
     GC_TAKEN(value == 0);
     return value;
+}
+// The switch on queue_type: PAD_QUEUE_DROP_OLDEST, then above it past the last type, then below it
+// PAD_QUEUE_MERGE_OLDEST.
+static s32 queue_type_path(s32 type) {
+    if (GC_TAKEN(type == PAD_QUEUE_DROP_OLDEST))
+        return type;
+    if (GC_TAKEN(type >= PAD_QUEUE_DROP_OLDEST)) {
+        GC_TAKEN(type >= PAD_QUEUE_DROP_NEW + 1);
+        return type;
+    }
+    GC_TAKEN(type >= PAD_QUEUE_MERGE_OLDEST);
+    return type;
 }
 // The switch on cross_mode: PAD_CROSS_HORIZONTAL_FIRST, then above it past the last mode, then below it PAD_CROSS_ALL,
 // then PAD_CROSS_VERTICAL_FIRST.
@@ -114,6 +135,7 @@ static s32 cross_mode_path(s32 mode) {
 
 GC_DECOMP_EXPORT(hsd_pad_set_queue_type, hsd_controller::HSD_PadSetQueueType, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_vi_is_reset_requested, hsd_controller::HSD_VIIsResetRequested, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hsd_pad_renew_raw_status, hsd_controller::HSD_PadRenewRawStatus, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_pad_clamp_sticks, hsd_controller::HSD_PadClampSticks, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_pad_stick_to_buttons, hsd_controller::HSD_PadStickToButtons, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_pad_renew_master_status, hsd_controller::HSD_PadRenewMasterStatus, gc::abi::flag_path_marked);

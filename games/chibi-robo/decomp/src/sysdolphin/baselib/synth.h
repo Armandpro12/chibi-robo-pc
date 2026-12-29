@@ -16,10 +16,18 @@ typedef struct AXVPB {
     BE(u32) sync;         /* parameters to send to the sound processor */
     BE(u8) fields_not_used_here_b[0x126];
     BE(u16) state; /* 0: stopped */
+    BE(u8) fields_not_used_here_c[0x26];
+    BE(u16) delays_sides; /* 1: one side of the voice can be delayed from the other [hypothesis on the four] */
+    BE(u16) fields_not_used_here_d[2];
+    BE(u16) left_delay; /* the delay of each side now; AXSetVoiceItdTarget sets those they move toward */
+    BE(u16) right_delay;
 } AXVPB;
 
 /* `sync` of a voice [hypothesis on the meaning]: all its sampling-rate parameters are to be sent; its rate only. */
 enum { AX_SYNC_ALL_RATE_PARAMETERS = 0x40000, AX_SYNC_RATE = 0x80000 };
+
+/* The same for the delays of the sides: all the parameters; the delays to move toward only [hypothesis]. */
+enum { AX_SYNC_ALL_DELAY_PARAMETERS = 0x20, AX_SYNC_DELAY_TARGET = 0x40 };
 
 /* State of a voice that plays (AXSetVoiceState). */
 enum { AX_VOICE_RUN = 1 };
@@ -97,7 +105,8 @@ typedef struct HSD_SynthNode {
     BE(u8) second_byte_not_used_here;
     PTR(AXVPB) voices[2];
     BE(s16) rear_index; /* index of its rear entry, SYNTH_NO_REAR without one */
-    BE(u16) half_not_used_here;
+    BE(s8) delays_sides; /* not 0: the side away from the sound is delayed (SYNTH_OUTPUT_DELAY) [hypothesis] */
+    BE(u8) third_byte_not_used_here;
     BE(f32) pitch;          /* frequency ratio of the sound itself */
     BE(f32) pitch_ratio[2]; /* the two ratios the game sets, multiplied with it */
     PTR(struct HSD_SynthNode) next_volume_change;
@@ -119,7 +128,15 @@ typedef struct HSD_SynthNode {
             BE(f32) pitch; /* the frequency ratio computed for the entry it belongs to */
         } rear;
     } u;
-    BE(u32) fields_not_described_here[4];
+    /* Where the sound is: the sum of its own place and of an offset, from one side to the other (SYNTH_PAN_*), and from
+     * the back to the front (SYNTH_DEPTH_FRONT) [hypothesis on which of the two is the offset]. */
+    BE(u8) pan;
+    BE(u8) pan_offset; /* SYNTH_PAN_CENTER for none */
+    BE(u8) depth;
+    BE(u8) depth_offset;
+    BE(f32) direct_level; /* its volume in the direct outputs, and in each of the effect buses */
+    BE(f32) aux_a_level;
+    BE(f32) aux_b_level;
     HSD_SynthMix mix; /* the mix given to the voice, then the one it moves toward */
     HSD_SynthMix target_mix;
 } HSD_SynthNode;
@@ -129,6 +146,25 @@ typedef struct HSD_SynthNode {
 #define SYNTH_NODE_INDEX(id) ((id) & (SYNTH_NODE_COUNT - 1))
 
 enum { SYNTH_REAR_ID = -2, SYNTH_NO_REAR = -1 };
+
+/* `id` of the entry that holds the mix of the second voice of a rear entry. */
+enum { SYNTH_SECOND_REAR_ID = -3 };
+
+/* The places of a sound: between the two sides, and in front. */
+enum { SYNTH_PAN_CENTER = 0x7F, SYNTH_PAN_MAX = 0xFE, SYNTH_DEPTH_FRONT = 0xFF };
+
+/* How a sound is shared between the outputs [hypothesis on the names, from what each mode does]. */
+enum {
+    SYNTH_OUTPUT_MONO = 0,          /* as if in the center */
+    SYNTH_OUTPUT_DELAY = 1,         /* two sides, one of them delayed */
+    SYNTH_OUTPUT_SURROUND = 2,      /* two sides and the surround output */
+    SYNTH_OUTPUT_FOUR_SPEAKERS = 3, /* two sides in front, two at the back, on the outputs of the effect bus B */
+    SYNTH_OUTPUT_REAR_ENTRY = 4     /* two sides, the surround output and the voices of the rear entry */
+};
+
+/* The levels and delays by place are tables of the unit's data. Those of the sides cover 0 to SYNTH_PAN_MAX. */
+#define SYNTH_LEVEL_COUNT 256
+#define SYNTH_DELAY_COUNT 128
 
 /* `flags` of an entry [hypothesis on the names]: its sound ended, or never started; it is paused, its frequency ratio
  * is 0; it waits for its data, and has no voice to set yet. */

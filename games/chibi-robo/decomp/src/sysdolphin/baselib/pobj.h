@@ -104,8 +104,14 @@ typedef struct HSD_ShapeSet {
     } blend;
 } HSD_ShapeSet;
 
-/* Flag of a shape set: one blend weight for each shape instead of one for all. */
-enum { SHAPESET_ADDITIVE = 1 << 1 };
+/* A normal of a shape with its binormal and tangent, three components each. */
+typedef struct ShapeVectors {
+    BE(f32) v[9];
+} ShapeVectors;
+
+/* Flags of a shape set: its only blend weight is a place between two shapes [hypothesis on the name]; one blend weight
+ * for each shape instead of one for all. */
+enum { SHAPESET_AVERAGE = 1 << 0, SHAPESET_ADDITIVE = 1 << 1 };
 
 /* An influence of a joint on the vertices of a skinned polygon object (HSD_Envelope, 0xC bytes), one link of a list. */
 typedef struct HSD_Envelope {

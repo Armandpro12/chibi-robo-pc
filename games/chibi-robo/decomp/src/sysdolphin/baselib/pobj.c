@@ -1,5 +1,5 @@
 /* HSD polygon objects (sysdolphin/baselib/pobj.c): display lists and the description of their vertices, for a rigid, a
- * skinned or a shape-animated part of a model: release, references to joints, drawing of a blended shape, shape
+ * skinned or a shape-animated part of a model: release, references to joints, blending and drawing of the shapes, shape
  * weights, count of the vertices, and the polygon object class.
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
@@ -26,6 +26,10 @@ HSD_PObjInfo hsdPObj = { { { PObjInfoInit } } };
 /* Zero-initialised data of the unit, and the parent class (class.c). */
 extern HSD_ClassInfo hsdClass;
 extern HSD_MtxMark mtx_mark[2];
+extern Vec3* vertex_buffer; /* the blended positions, then the blended normals, and how many vectors each one holds */
+extern Vec3* normal_buffer;
+extern u32 vertex_buffer_size;
+extern u32 normal_buffer_size;
 extern HSD_VtxDescList* previous_vertex_desc;
 extern HSD_VtxDescList* previous_vertex_desc_array;
 
@@ -36,6 +40,10 @@ void PObjDisp(HSD_PObj* pobj, MtxPtr vmtx, MtxPtr pmtx, u32 rendermode);
 void PObjSetupMtx(HSD_PObj* pobj, MtxPtr vmtx, MtxPtr pmtx, u32 rendermode);
 s32 PObjLoad(HSD_PObj* pobj, HSD_PObjDesc* desc);
 void PObjUpdateFunc(void* object, s32 type, HSD_ObjData* value);
+/* Functions of the unit not written yet, called here: the normal number `normal` of a shape, as floats, with its
+ * binormal and tangent (nine floats) or alone. */
+void get_shape_nbt_xyz(HSD_ShapeSet* shape_set, s32 shape_id, s32 normal, ShapeVectors* vectors);
+void get_shape_normal_xyz(HSD_ShapeSet* shape_set, s32 shape_id, s32 normal, Vec3* vector);
 
 /* Functions of other units and libraries this unit calls. */
 void* memcpy(void* destination, const void* source, u32 size);
@@ -48,6 +56,7 @@ void HSD_JObjUnrefThis(HSD_JObj* jobj);
 void* HSD_IDGetDataFromTable(HSD_IDTable* table, HSD_Joint* id, u8* success);
 HSD_SList* HSD_SListRemove(HSD_SList* list);
 void HSD_Free(void* block);
+void* HSD_Alloc(u32 size);
 void hsdInitClassInfo(HSD_ClassInfo* info, HSD_ClassInfo* parent, const char* library_name, const char* class_name,
                       s32 info_size, s32 obj_size);
 void hsdFreeMemPiece(void* piece, s32 size);
@@ -65,9 +74,18 @@ typedef union GXCommandQueue {
 #define GX_WRITE_U16(value) (GX_COMMAND_QUEUE.halfword = (value))
 #define GX_WRITE_F32(value) (GX_COMMAND_QUEUE.real = (value))
 
-/* Single-precision quotient (fdivs). */
+/* Single-precision quotient (fdivs), and a * c + b with one rounding (fmadds). */
 #define POBJ_FDIVS(a, b) ((a) / (b))
+#define POBJ_FMADDS(a, c, b) ((a) * (c) + (b))
+/* A local the original leaves without a value for a shape set without normals. */
+#define UNSET(type, name) type name
+/* Path mark of the companion: the end of turn `i` of a loop of `count` turns that the original unrolled by 3. */
+#define UNROLLED_BY_3_PATH(i, count) ((void)0)
 #endif
+
+/* Function of the unit, called before its definition. */
+void get_shape_vertex_xyz(PTR(HSD_ShapeSet) shape_set, s32 shape_id, s32 vertex, PTR(Vec3) position);
+void interpretShapeAnimDisplayList(PTR(HSD_PObj) pobj, PTR(Vec3) vertices, PTR(Vec3) normals);
 
 #define POBJ_FILE GC_TEXT(pobj_file_pobj_c, "pobj.c")
 
@@ -228,10 +246,169 @@ static const char assert_shape_set_text[] = "pobj->u.shape_set";
 static const char assert_envelope_text[] = "envelope";
 static const char assert_envelope_jobj_text[] = "envelope->jobj";
 static const char assert_envelopemtx_text[] = "jp->envelopemtx";
-static const char assert_vertex_buffer_text[] = "vertex_buffer_size >= shape_set->nb_vertex_index";
-static const char assert_normal_buffer_text[] = "normal_buffer_size >= shape_set->nb_normal_index";
-static const char assert_nbt_buffer_text[] = "normal_buffer_size >= shape_set->nb_normal_index * 3";
 #endif
+
+/* The buffer of normals, when each comes with its binormal and tangent. */
+#define tangent_buffer (GC_PTR_CAST(ShapeVectors, normal_buffer))
+
+/* The number of positions, and of normals, that the buffers of blended vectors hold. */
+#define SHAPE_BUFFER_COUNT 2000
+
+/* `value`, or 0 below it (no branch in the original), and the smaller of two integers. */
+#define NOT_NEGATIVE(value) ((value) < 0 ? 0 : (value))
+#define SMALLER(a, b) (GC_FALLS_THROUGH((a) < (b)) ? (a) : (b))
+/* The same for floats, in double precision. */
+#define FLOAT_NOT_NEGATIVE(value) (GC_FALLS_THROUGH(0.0 > (value)) ? 0.0 : (value))
+#define FLOAT_AT_MOST_ONE(value) (GC_FALLS_THROUGH((value) < 1.0) ? (value) : 1.0)
+
+/* The component between `from` and `to` at `place` (0 to 1). */
+#define BLENDED(from, to, place) POBJ_FMADDS(place, GC_FSUBS(to, from), from)
+
+/* The shape a weight that is a shape number with a fraction starts from, and the place of the weight between this shape
+ * and the next (0 to 1). Only inlined in the original [hypothesis on the functions]. */
+static inline s32 first_shape_of_weight(PTR(HSD_ShapeSet) shape_set, f32 weight)
+{
+    s32 whole = GC_FCTIWZ(weight);
+    s32 last = shape_set->nb_shape - 1;
+
+    return SMALLER(NOT_NEGATIVE(whole), last);
+}
+
+static inline f32 place_in_unit(f32 place)
+{
+    return GC_FRSP(FLOAT_AT_MOST_ONE(FLOAT_NOT_NEGATIVE(place)));
+}
+
+/* NonMatching (CodeWarrior): the same instructions, with the arguments and the counters in other registers. */
+/* Draws a shape-animated polygon object: blends the positions and normals of its shapes into the buffers of the unit,
+ * allocated at their first use (the normals' only for a shape set that has normals), then draws its display lists with
+ * them. */
+void drawShapeAnim(PTR(HSD_PObj) pobj)
+{
+    PTR(HSD_ShapeSet) shape_set = pobj->u.shape_set;
+    UNSET(s32, with_tangents); /* the normals come with their binormals and tangents */
+    s32 i;
+    s32 c; /* component; the original compiler unrolled the loops on it */
+
+    if (GC_FALLS_THROUGH(vertex_buffer_size == 0)) {
+        vertex_buffer_size = SHAPE_BUFFER_COUNT;
+        vertex_buffer = GC_PTR_CAST(Vec3, HSD_Alloc(SHAPE_BUFFER_COUNT * sizeof(Vec3)));
+    }
+    if (GC_FALLS_THROUGH(vertex_buffer_size < (u32)shape_set->nb_vertex_index))
+        __assert(POBJ_FILE, 1410,
+                 GC_TEXT(pobj_vertex_buffer_size_shape_set_nb, "vertex_buffer_size >= shape_set->nb_vertex_index"));
+    if (GC_FALLS_THROUGH(shape_set->normal_desc != NULL) && GC_FALLS_THROUGH(normal_buffer_size == 0)) {
+        normal_buffer_size = SHAPE_BUFFER_COUNT;
+        normal_buffer = GC_PTR_CAST(Vec3, HSD_Alloc(SHAPE_BUFFER_COUNT * sizeof(Vec3)));
+    }
+    if (GC_FALLS_THROUGH(shape_set->normal_desc != NULL)) {
+        if (GC_FALLS_THROUGH(shape_set->normal_desc->attr == GX_VA_NRM)) {
+            if (GC_FALLS_THROUGH(normal_buffer_size < (u32)shape_set->nb_normal_index))
+                __assert(POBJ_FILE, 1419,
+                         GC_TEXT(pobj_normal_buffer_size_shape_set_nb,
+                                 "normal_buffer_size >= shape_set->nb_normal_index"));
+            with_tangents = 0;
+        } else {
+            if (GC_FALLS_THROUGH(normal_buffer_size < (u32)(shape_set->nb_normal_index * 3)))
+                __assert(POBJ_FILE, 1422,
+                         GC_TEXT(pobj_normal_buffer_size_shape_set_nb_2,
+                                 "normal_buffer_size >= shape_set->nb_normal_index * 3"));
+            with_tangents = 1;
+        }
+    }
+
+    if (GC_FALLS_THROUGH((shape_set->flags & SHAPESET_AVERAGE) != 0)) {
+        f32 weight = shape_set->blend.weight;
+        s32 shape = first_shape_of_weight(shape_set, weight);
+        f32 place = place_in_unit(GC_FSUBS(weight, (f32)shape));
+
+        for (i = 0; GC_TAKEN(i < shape_set->nb_vertex_index); i++) { /* tested at the bottom only */
+            GC_GUEST_LOCAL(Vec3, from);
+            GC_GUEST_LOCAL(Vec3, to);
+
+            GC_CALL(get_shape_vertex_xyz)(shape_set, shape, i, GC_ADDRESS_OF(from));
+            GC_CALL(get_shape_vertex_xyz)(shape_set, SMALLER(shape + 1, shape_set->nb_shape - 1), i,
+                                          GC_ADDRESS_OF(to));
+            vertex_buffer[i].x = BLENDED(from.x, to.x, place);
+            vertex_buffer[i].y = BLENDED(from.y, to.y, place);
+            vertex_buffer[i].z = BLENDED(from.z, to.z, place);
+        }
+        if (GC_FALLS_THROUGH(shape_set->nb_normal_index != 0)) {
+            if (GC_FALLS_THROUGH(with_tangents != 0)) {
+                for (i = 0; GC_TAKEN(i < shape_set->nb_normal_index); i++) { /* tested at the bottom only */
+                    GC_GUEST_LOCAL(ShapeVectors, from);
+                    GC_GUEST_LOCAL(ShapeVectors, to);
+
+                    get_shape_nbt_xyz(shape_set, shape, i, GC_ADDRESS_OF(from));
+                    get_shape_nbt_xyz(shape_set, SMALLER(shape + 1, shape_set->nb_shape - 1), i, GC_ADDRESS_OF(to));
+                    for (c = 0; c < 9; c++) {
+                        tangent_buffer[i].v[c] = BLENDED(from.v[c], to.v[c], place);
+                        UNROLLED_BY_3_PATH(c, 9);
+                    }
+                }
+            } else {
+                for (i = 0; GC_TAKEN(i < shape_set->nb_normal_index); i++) { /* tested at the bottom only */
+                    GC_GUEST_LOCAL(Vec3, from);
+                    GC_GUEST_LOCAL(Vec3, to);
+
+                    get_shape_normal_xyz(shape_set, shape, i, GC_ADDRESS_OF(from));
+                    get_shape_normal_xyz(shape_set, SMALLER(shape + 1, shape_set->nb_shape - 1), i,
+                                         GC_ADDRESS_OF(to));
+                    normal_buffer[i].x = BLENDED(from.x, to.x, place);
+                    normal_buffer[i].y = BLENDED(from.y, to.y, place);
+                    normal_buffer[i].z = BLENDED(from.z, to.z, place);
+                }
+            }
+        }
+    } else {
+        /* Each shape after the first is a difference from it, added in proportion to its own weight (0 if below). */
+        PTR(BE(f32)) weights = shape_set->blend.weights;
+        s32 shape;
+
+        for (i = 0; GC_TAKEN(i < shape_set->nb_vertex_index); i++) { /* tested at the bottom only */
+            GC_CALL(get_shape_vertex_xyz)(shape_set, 0, i, vertex_buffer + i);
+            for (shape = 0; GC_TAKEN(shape < shape_set->nb_shape); shape++) { /* tested at the bottom only */
+                f32 weight = GC_FRSP(FLOAT_NOT_NEGATIVE((f32)weights[shape]));
+                GC_GUEST_LOCAL(Vec3, difference);
+
+                GC_CALL(get_shape_vertex_xyz)(shape_set, shape + 1, i, GC_ADDRESS_OF(difference));
+                vertex_buffer[i].x = POBJ_FMADDS(difference.x, weight, vertex_buffer[i].x);
+                vertex_buffer[i].y = POBJ_FMADDS(difference.y, weight, vertex_buffer[i].y);
+                vertex_buffer[i].z = POBJ_FMADDS(difference.z, weight, vertex_buffer[i].z);
+            }
+        }
+        if (GC_FALLS_THROUGH(shape_set->nb_normal_index != 0)) {
+            if (GC_FALLS_THROUGH(with_tangents != 0)) {
+                for (i = 0; GC_TAKEN(i < shape_set->nb_normal_index); i++) { /* tested at the bottom only */
+                    get_shape_nbt_xyz(shape_set, 0, i, tangent_buffer + i);
+                    for (shape = 0; GC_TAKEN(shape < shape_set->nb_shape); shape++) { /* tested at the bottom only */
+                        f32 weight = GC_FRSP(FLOAT_NOT_NEGATIVE((f32)weights[shape]));
+                        GC_GUEST_LOCAL(ShapeVectors, difference);
+
+                        get_shape_nbt_xyz(shape_set, shape + 1, i, GC_ADDRESS_OF(difference));
+                        for (c = 0; c < 9; c++)
+                            tangent_buffer[i].v[c] = POBJ_FMADDS(weight, difference.v[c], tangent_buffer[i].v[c]);
+                    }
+                }
+            } else {
+                for (i = 0; GC_TAKEN(i < shape_set->nb_normal_index); i++) { /* tested at the bottom only */
+                    get_shape_normal_xyz(shape_set, 0, i, normal_buffer + i);
+                    for (shape = 0; GC_TAKEN(shape < shape_set->nb_shape); shape++) { /* tested at the bottom only */
+                        f32 weight = GC_FRSP(FLOAT_NOT_NEGATIVE((f32)weights[shape]));
+                        GC_GUEST_LOCAL(Vec3, difference);
+
+                        get_shape_normal_xyz(shape_set, shape + 1, i, GC_ADDRESS_OF(difference));
+                        normal_buffer[i].x = POBJ_FMADDS(difference.x, weight, normal_buffer[i].x);
+                        normal_buffer[i].y = POBJ_FMADDS(difference.y, weight, normal_buffer[i].y);
+                        normal_buffer[i].z = POBJ_FMADDS(difference.z, weight, normal_buffer[i].z);
+                    }
+                }
+            }
+        }
+    }
+    GC_GUEST_FUNCTION(interpret_shape_anim_display_list, interpretShapeAnimDisplayList)
+    (pobj, vertex_buffer, normal_buffer);
+}
 
 /* Draws the display lists of a shape-animated polygon object with the blended positions and normals: the indices of the
  * lists refer to `vertices` and `normals` (three vectors for each index when the normals come with their binormals and

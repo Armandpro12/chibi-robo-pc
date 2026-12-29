@@ -37,6 +37,9 @@ static_assert(offsetof(HSD_AObj, fobj) == 0x14 && offsetof(HSD_FObj, next) == 0 
 static_assert(offsetof(HSD_RObjNumber, flags) == offsetof(HSD_RObj, flags) && offsetof(HSD_RObj, flags) == 4 &&
                   offsetof(HSD_RObjNumber, number) == 8,
               "offsets of the reference object fields read in the original code (resolveIKJoint2)");
+static_assert(offsetof(HSD_Joint, child) == 8 && offsetof(HSD_Joint, next) == 0xC && offsetof(HSD_Joint, u) == 0x10 &&
+                  offsetof(HSD_Joint, robjdesc) == 0x3C,
+              "offsets of the joint description fields read in the original code (HSD_JObjResolveRefs)");
 static_assert(sizeof(Vec3) == 0xC && sizeof(Mtx34) == 0x30, "guest layout of the locals given to the matrix library");
 
 // --- the unit's data (the game's, in its memory) --------------------------------------------------------------------
@@ -75,6 +78,9 @@ constexpr text<0x5, global_id::hsd_jobj_jobj> jobj_jobj{};
 constexpr text<0x7, global_id::hsd_jobj_file_jobj_c> jobj_file_jobj_c{};
 constexpr text<0x4, global_id::hsd_jobj_eff> jobj_eff{};
 constexpr text<0x5, global_id::hsd_jobj_robj> jobj_robj{};
+constexpr text<0xc, global_id::hsd_jobj_jobj_child> jobj_jobj_child{};
+constexpr text<0x5, global_id::hsd_jobj_prev> jobj_prev{};
+constexpr text<0x39, global_id::hsd_jobj_can_not_find_specified_jobj_maybe> jobj_can_not_find_specified_jobj_maybe{};
 
 // The joint class's functions, stored in hsdJObj by JObjInfoInit (their guest addresses).
 constexpr gc::guest_function<global_id::jobj_init_function> jobj_init_function{};
@@ -112,6 +118,10 @@ JOBJ_GUEST(void, HSD_DObjRemoveAnimAllByFlags, global_id::hsd_dobj_remove_anim_a
 JOBJ_GUEST(void, HSD_DObjReqAnimAllByFlags, global_id::hsd_dobj_req_anim_all_by_flags)
 JOBJ_GUEST(void, HSD_RObjRemoveAnimAllByFlags, global_id::hsd_robj_remove_anim_all_by_flags)
 JOBJ_GUEST(void, HSD_RObjReqAnimAllByFlags, global_id::hsd_robj_req_anim_all_by_flags)
+JOBJ_GUEST(void, HSD_DObjResolveRefsAll, global_id::hsd_dobj_resolve_refs_all)
+JOBJ_GUEST(void, HSD_DObjRemoveAll, global_id::hsd_dobj_remove_all)
+JOBJ_GUEST(void, HSD_RObjResolveRefsAll, global_id::hsd_robj_resolve_refs_all)
+JOBJ_GUEST(void, HSD_RObjRemoveAll, global_id::hsd_robj_remove_all)
 JOBJ_GUEST(void, HSD_VecFree, global_id::hsd_vec_free)
 JOBJ_GUEST(void, HSD_MtxFree, global_id::hsd_mtx_free)
 #undef JOBJ_GUEST
@@ -134,6 +144,12 @@ static void hsdInitClassInfo(PTR(HSD_ClassInfo) info, PTR(HSD_ClassInfo) parent,
                              const C& class_name, s32 info_size, s32 object_size) {
     gcsrc::call_guest<void>(hsd_init_class_info.address(), info, parent, library_name, class_name, info_size,
                             object_size);
+}
+
+// Panics stop the game [hypothesis: HSD_Panic ends in the SDK's OSPanic, which halts].
+constexpr gc::guest_function<global_id::hsd_panic> hsd_panic{};
+template <class F, class M> [[noreturn]] static void HSD_Panic(const F& file, s32 line, const M& message) {
+    gcsrc::call_guest_no_return(hsd_panic.address(), file, line, message);
 }
 
 // Assertions stop the game.
@@ -196,7 +212,105 @@ template <auto Function, class... A> static void on_child(A... args) {
 #define JOBJ_REQ_ANIM(jobj, frame, flags) on_joint<&HSD_JObjReqAnimByFlags>(jobj, frame, flags)
 #define JOBJ_REQ_CHILD_ANIM(child, frame, flags) on_child<&HSD_JObjReqAnimAllByFlags>(child, frame, flags)
 
+// HSD_JObjSetFlagsAll and HSD_JObjClearFlagsAll (jobj.c): the same five inlined levels, with anim_depth. The copies at
+// depth 0 to 2 hold the whole function on the joint itself. At depth 3 the test of the matrix and its marking are
+// called; at depth 4 the inline function that does both is (its out-of-line copy, not decompiled apart); at depth 5 the
+// function on the joint itself is called.
+constexpr gc::guest_function<global_id::hsd_jobj_set_mtx_dirty> set_mtx_dirty_out_of_line{};
+template <bool Set> static void change_flags(PTR(HSD_JObj) jobj, u32 flags) {
+    if (!GC_FALLS_THROUGH(jobj != NULL))
+        return;
+    if (GC_FALLS_THROUGH((jobj->flags ^ flags) & JOBJ_CLASSICAL_SCALING)) {
+        if (anim_depth == 4)
+            gcsrc::call_guest<void>(set_mtx_dirty_out_of_line.address(), jobj);
+        else if (GC_FALLS_THROUGH(jobj != NULL) && GC_FALLS_THROUGH(!GC_CALL(HSD_JObjMtxIsDirty)(jobj)))
+            GC_CALL(HSD_JObjSetMtxDirtySub)(jobj);
+    }
+    jobj->flags = Set ? jobj->flags | flags : jobj->flags & ~flags;
+}
+void HSD_JObjSetFlags(PTR(HSD_JObj) jobj, u32 flags);
+void HSD_JObjClearFlags(PTR(HSD_JObj) jobj, u32 flags);
+void HSD_JObjSetFlagsAll(PTR(HSD_JObj) jobj, u32 flags);
+void HSD_JObjClearFlagsAll(PTR(HSD_JObj) jobj, u32 flags);
+static bool marks_by_call() { return anim_depth == 3 || anim_depth == 4; }
+#define JOBJ_SET_FLAGS(jobj, flags) \
+    (marks_by_call() ? change_flags<true>(jobj, flags) : on_joint<&HSD_JObjSetFlags>(jobj, flags))
+#define JOBJ_SET_CHILD_FLAGS(child, flags) on_child<&HSD_JObjSetFlagsAll>(child, flags)
+#define JOBJ_CLEAR_FLAGS(jobj, flags) \
+    (marks_by_call() ? change_flags<false>(jobj, flags) : on_joint<&HSD_JObjClearFlags>(jobj, flags))
+#define JOBJ_CLEAR_CHILD_FLAGS(child, flags) on_child<&HSD_JObjClearFlagsAll>(child, flags)
+
+// HSD_JObjResolveRefsAll (jobj.c): the original inlines three levels of its own recursion. resolve_depth is the depth
+// of the copy that runs in the current call from the gateway. The copy at depth 0 holds HSD_JObjResolveRefs whole; at
+// depth 1 the count of the references of an object is called; at depth 2 the search by identifier and the reference to
+// a joint are (the out-of-line copies of these three inline functions, not decompiled apart); the copy at depth 3 calls
+// HSD_JObjResolveRefs, then HSD_JObjResolveRefsAll itself (through the gateway, which starts a new walk at depth 0).
+static thread_local s32 resolve_depth = 0;
+static thread_local bool resolve_inlined = false;
+constexpr s32 resolve_inlined_depth = 3;
+constexpr gc::guest_function<global_id::hsd_obj_ref> obj_ref_out_of_line{};
+constexpr gc::guest_function<global_id::hsd_jobj_ref> jobj_ref_out_of_line{};
+constexpr gc::guest_function<global_id::hsd_id_get_data> id_get_data_out_of_line{};
+static inline PTR(void) HSD_IDGetData(u32 id, PTR(BE(s32)) success);
+static inline void HSD_JObjRef(PTR(HSD_JObj) jobj);
+void HSD_JObjResolveRefs(PTR(HSD_JObj) jobj, PTR(HSD_Joint) joint);
+void HSD_JObjResolveRefsAll(PTR(HSD_JObj) jobj, PTR(HSD_Joint) joint);
+static bool no_joint(PTR(HSD_Joint) joint) {
+    return resolve_inlined ? GC_TAKEN(joint == NULL) : GC_FALLS_THROUGH(joint == NULL);
+}
+static PTR(void) find_by_id(u32 id) {
+    const PTR(BE(s32)) success = NULL;
+    if (resolve_inlined && resolve_depth == 2)
+        return gcsrc::call_guest<PTR(void)>(id_get_data_out_of_line.address(), id, success);
+    return HSD_IDGetData(id, success);
+}
+static void add_reference(PTR(HSD_JObj) jobj) {
+    if (resolve_inlined && resolve_depth == 2) {
+        gcsrc::call_guest<void>(jobj_ref_out_of_line.address(), jobj);
+    } else if (resolve_inlined && resolve_depth == 1) {
+        if (GC_FALLS_THROUGH(jobj != NULL))
+            gcsrc::call_guest<void>(obj_ref_out_of_line.address(), GC_ADDRESS_OF(jobj->object));
+    } else {
+        HSD_JObjRef(jobj);
+    }
+}
+static void resolve_refs(PTR(HSD_JObj) jobj, PTR(HSD_Joint) joint) {
+    if (resolve_depth == resolve_inlined_depth) {
+        GC_CALL(HSD_JObjResolveRefs)(jobj, joint);
+        return;
+    }
+    resolve_inlined = true;
+    HSD_JObjResolveRefs(jobj, joint);
+    resolve_inlined = false;
+}
+static void resolve_child_refs(PTR(HSD_JObj) child, PTR(HSD_Joint) joint) {
+    const s32 depth = resolve_depth;
+    if (depth == resolve_inlined_depth) {
+        resolve_depth = 0;
+        GC_CALL(HSD_JObjResolveRefsAll)(child, joint);
+    } else {
+        resolve_depth = depth + 1;
+        HSD_JObjResolveRefsAll(child, joint);
+    }
+    resolve_depth = depth;
+}
+#define JOBJ_NO_JOINT(joint) no_joint(joint)
+#define JOBJ_FIND_BY_ID(id) find_by_id(id)
+#define JOBJ_ADD_REFERENCE(jobj) add_reference(jobj)
+#define JOBJ_RESOLVE_REFS(jobj, joint) resolve_refs(jobj, joint)
+#define JOBJ_RESOLVE_CHILD_REFS(child, joint) resolve_child_refs(child, joint)
+
 #include "jobj.c"
+
+#undef JOBJ_SET_FLAGS
+#undef JOBJ_SET_CHILD_FLAGS
+#undef JOBJ_CLEAR_FLAGS
+#undef JOBJ_CLEAR_CHILD_FLAGS
+#undef JOBJ_NO_JOINT
+#undef JOBJ_FIND_BY_ID
+#undef JOBJ_ADD_REFERENCE
+#undef JOBJ_RESOLVE_REFS
+#undef JOBJ_RESOLVE_CHILD_REFS
 
 #undef JOBJ_REMOVE_ANIM
 #undef JOBJ_REMOVE_CHILD_ANIM
@@ -225,13 +339,17 @@ GC_DECOMP_EXPORT(hsd_jobj_req_anim_by_flags, hsd_jobj::HSD_JObjReqAnimByFlags, g
 GC_DECOMP_EXPORT(hsd_jobj_req_anim_all_by_flags, hsd_jobj::HSD_JObjReqAnimAllByFlags, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_req_anim, hsd_jobj::HSD_JObjReqAnim, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_sort_anim, hsd_jobj::JObjSortAnim, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_jobj_resolve_refs, hsd_jobj::HSD_JObjResolveRefs, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_jobj_resolve_refs_all, hsd_jobj::HSD_JObjResolveRefsAll, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_unref, hsd_jobj::HSD_JObjUnref, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_unref_this, hsd_jobj::HSD_JObjUnrefThis, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_add_child, hsd_jobj::HSD_JObjAddChild, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_get_dobj, hsd_jobj::HSD_JObjGetDObj, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_get_flags, hsd_jobj::HSD_JObjGetFlags, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_set_flags, hsd_jobj::HSD_JObjSetFlags, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_jobj_set_flags_all, hsd_jobj::HSD_JObjSetFlagsAll, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_clear_flags, hsd_jobj::HSD_JObjClearFlags, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_jobj_clear_flags_all, hsd_jobj::HSD_JObjClearFlagsAll, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_modify_flags, hsd_jobj::HSD_JObjModifyFlags, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_alloc, hsd_jobj::HSD_JObjAlloc, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_jobj_set_current, hsd_jobj::HSD_JObjSetCurrent, gc::abi::flag_path_marked);
@@ -242,5 +360,6 @@ GC_DECOMP_EXPORT(hsd_jobj_set_dptcl_callback, hsd_jobj::HSD_JObjSetDPtclCallback
 GC_DECOMP_EXPORT(hsd_jobj_set_jsound_callback, hsd_jobj::HSD_JObjSetJSoundCallback, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_jobj_set_ptcl_target_callback, hsd_jobj::HSD_JObjSetPtclTargetCallback, gc::abi::flag_none);
 GC_DECOMP_EXPORT(jobj_init, hsd_jobj::JObjInit, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(jobj_release_child, hsd_jobj::JObjReleaseChild, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(jobj_release, hsd_jobj::JObjRelease, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(jobj_info_init, hsd_jobj::JObjInfoInit, gc::abi::flag_none);

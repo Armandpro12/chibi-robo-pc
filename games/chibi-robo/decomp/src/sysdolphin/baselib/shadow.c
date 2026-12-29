@@ -23,6 +23,10 @@ void* memset(void* destination, s32 value, u32 size);
 void PSVECSubtract(Vec3* a, Vec3* b, Vec3* result);
 void PSVECScale(Vec3* source, Vec3* result, f32 scale);
 f32 PSVECDotProduct(Vec3* a, Vec3* b);
+void PSVECNormalize(Vec3* source, Vec3* result);
+void PSVECCrossProduct(Vec3* a, Vec3* b, Vec3* result);
+f32 PSVECMag(Vec3* vector);
+void HSD_VecGetOrthogonal(Vec3* vector, Vec3* result);
 u32 GXGetTexBufferSize(u16 width, u16 height, u32 format, u8 mipmap, u8 max_lod);
 void GXSetTexCopySrc(u16 left, u16 top, u16 width, u16 height);
 void GXSetTexCopyDst(u16 width, u16 height, s32 format, u8 mipmap);
@@ -43,7 +47,14 @@ void __assert(char* file, s32 line, char* expression);
 
 /* The single quotient (fdivs). */
 #define SHADOW_FDIVS(a, b) ((a) / (b))
+
+/* The C library's smallest normal float, read in its data. */
+extern int __float_min[];
+#define SHADOW_FLT_MIN (*(f32*)__float_min)
 #endif
+
+/* The C library's largest float. */
+#define SHADOW_FLT_MAX 3.4028234663852886e+38F
 
 /* An assertion of this unit at `line` (the original's line), with the text of its condition. */
 #define SHADOW_ASSERT(line, condition, text)                                                                           \
@@ -106,6 +117,46 @@ s32 HSD_ViewingRectCheck(PTR(HSD_ViewingRect) rect)
     SHADOW_ASSERT(987, rect != NULL, GC_TEXT(shadow_rect, "rect"));
     return GC_FALLS_THROUGH(VIEWING_RECT_REJECTED(rect) == 0) && GC_FALLS_THROUGH(rect->top > rect->bottom) &&
            GC_FALLS_THROUGH(rect->right > rect->left);
+}
+
+/* The vector `source` made one unit long in `result`; -1 without touching `result` if it has no length to speak of or
+ * a pointer is null, else 0. Only inlined in the original [hypothesis on the function]. */
+static inline s32 normalize_if_not_null(PTR(Vec3) source, PTR(Vec3) result)
+{
+    if (GC_TAKEN(source == NULL) || GC_FALLS_THROUGH(result == NULL))
+        return -1;
+    if (GC_FALLS_THROUGH(GC_FABS(source->x) <= SHADOW_FLT_MIN) &&
+        GC_FALLS_THROUGH(GC_FABS(source->y) <= SHADOW_FLT_MIN) &&
+        GC_FALLS_THROUGH(GC_FABS(source->z) <= SHADOW_FLT_MIN))
+        return -1;
+    PSVECNormalize(source, result);
+    return 0;
+}
+
+/* Prepares an empty rectangle seen from `eye` towards `target`, with the axes of its plane chosen so that `up` points
+ * to its top; any direction across the view does if `up` is along it. Rejected if the eye is on the target. */
+void HSD_ViewingRectInit(PTR(HSD_ViewingRect) rect, PTR(Vec3) eye, PTR(Vec3) target, PTR(Vec3) up, s32 perspective)
+{
+    SHADOW_ASSERT(957, rect != NULL, GC_TEXT(shadow_rect, "rect"));
+    VIEWING_RECT_SET_REJECTED(rect, 0);
+    rect->eye = *eye;
+    PSVECSubtract(target, eye, GC_ADDRESS_OF(rect->plane_origin));
+    if (GC_FALLS_THROUGH(normalize_if_not_null(GC_ADDRESS_OF(rect->plane_origin),
+                                               GC_ADDRESS_OF(rect->view_direction)) < 0)) {
+        VIEWING_RECT_SET_REJECTED(rect, 1);
+        return;
+    }
+    PSVECCrossProduct(GC_ADDRESS_OF(rect->view_direction), up, GC_ADDRESS_OF(rect->right_axis));
+    if (GC_FALLS_THROUGH(normalize_if_not_null(GC_ADDRESS_OF(rect->right_axis),
+                                               GC_ADDRESS_OF(rect->right_axis)) < 0)) {
+        HSD_VecGetOrthogonal(GC_ADDRESS_OF(rect->view_direction), GC_ADDRESS_OF(rect->right_axis));
+        PSVECNormalize(GC_ADDRESS_OF(rect->right_axis), GC_ADDRESS_OF(rect->right_axis));
+    }
+    PSVECCrossProduct(GC_ADDRESS_OF(rect->right_axis), GC_ADDRESS_OF(rect->view_direction), GC_ADDRESS_OF(rect->up));
+    rect->distance = PSVECMag(GC_ADDRESS_OF(rect->plane_origin));
+    rect->top = rect->right = -SHADOW_FLT_MAX;
+    rect->bottom = rect->left = SHADOW_FLT_MAX;
+    VIEWING_RECT_SET_PERSPECTIVE(rect, perspective != 0);
 }
 
 #if GC_ORIGINAL_COMPILER

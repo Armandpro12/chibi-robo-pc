@@ -15,7 +15,6 @@
 
 /* Objects of other units, reached only through their functions or by address. */
 typedef struct HSD_AObj HSD_AObj;
-typedef struct HSD_ObjData HSD_ObjData;
 typedef struct HSD_TExp HSD_TExp;
 typedef struct HSD_TObjDesc HSD_TObjDesc;
 
@@ -46,12 +45,36 @@ typedef struct HSD_ImageDesc {
     BE(u32) fields_not_used_here[3]; /* mipmap settings [hypothesis] */
 } HSD_ImageDesc;
 
-/* A palette and the TEV settings of a texture: only their sizes are used here. */
+/* Value given by an animation to an object's update function (HSD_ObjData: a float here). */
+typedef struct HSD_ObjData {
+    BE(f32) fv;
+} HSD_ObjData;
+
+/* A palette of a texture: only its size is used here. */
 typedef struct HSD_Tlut {
     BE(u32) fields_not_used_here[4];
 } HSD_Tlut;
+
+/* The level-of-detail settings of a texture: the start only [hypothesis on the name of the record]. */
+typedef struct HSD_TObjLod {
+    BE(u32) field_not_used_here; /* minification filter [hypothesis] */
+    BE(f32) bias;
+} HSD_TObjLod;
+
+/* The TEV settings of a texture (0x20 bytes): the colours its animations change, a constant and two registers
+ * [hypothesis on the roles]. */
+typedef struct HSD_TObjTevColor {
+    BE(u8) r;
+    BE(u8) g;
+    BE(u8) b;
+    BE(u8) a;
+} HSD_TObjTevColor;
 typedef struct HSD_TObjTev {
-    BE(u32) fields_not_used_here[8];
+    BE(u32) fields_not_used_here[4];
+    HSD_TObjTevColor konst;
+    HSD_TObjTevColor reg0;
+    HSD_TObjTevColor reg1;
+    BE(u32) field_not_used_here;
 } HSD_TObjTev;
 
 /* A texture of a material (HSD_TObj, 0xAC bytes), one link of the material's list. */
@@ -78,7 +101,8 @@ typedef struct HSD_TObj {
     PTR(HSD_AObj) aobj;
     PTR(void) imagetbl;        /* images of its animation [hypothesis] */
     PTR(PTR(HSD_Tlut)) tluttbl; /* palettes of its animation, up to a null pointer */
-    BE(u32) field_not_used_here; /* current palette [hypothesis] */
+    BE(u8) tlut_index;           /* the palette to use among them */
+    BE(u8) bytes_not_used_here[3];
     Mtx34 mtx;                 /* texture matrix (MakeTextureMtx) */
     BE(u32) coord;             /* GX texture coordinate */
     PTR(HSD_TObjTev) tev;
@@ -87,6 +111,7 @@ typedef struct HSD_TObj {
 /* Texture coordinate sources (flags & TOBJ_COORD_MASK), and flags. */
 enum {
     TOBJ_COORD_MASK = 0xF,
+    TEX_COORD_UV = 0, /* the texture's own source */
     TEX_COORD_REFLECTION = 1,
     TEX_COORD_HILIGHT = 2,
     TEX_COORD_SHADOW = 3,
@@ -94,10 +119,40 @@ enum {
     TEX_LIGHTMAP_SHADOW = 0x100, /* first texture of the material's shadows [hypothesis on the name] */
     TEX_BUMP = 0x1000000
 };
+#define TEX_MTX_DIRTY 0x80000000 /* the texture matrix has to be computed again [hypothesis on the name] */
 enum { TOBJ_TEXMAP_NULL = 0xFF, TOBJ_NO_ANIM_ID = 0xFFFF };
 
 /* Which animations the ...ByFlags functions act on: the textures' (mobj.h). */
 enum { TOBJ_ANIM = 0x10 };
+
+/* The animated properties of a texture (`type` of the update function), named after the fields they change [hypothesis
+ * on the names]. */
+enum {
+    HSD_A_T_IMAGE = 1,
+    HSD_A_T_TRANSLATE_S = 2,
+    HSD_A_T_TRANSLATE_T = 3,
+    HSD_A_T_SCALE_S = 4,
+    HSD_A_T_SCALE_T = 5,
+    HSD_A_T_ROTATE_X = 6,
+    HSD_A_T_ROTATE_Y = 7,
+    HSD_A_T_ROTATE_Z = 8,
+    HSD_A_T_BLENDING = 9,
+    HSD_A_T_PALETTE = 10,
+    HSD_A_T_LOD_BIAS = 11,
+    HSD_A_T_KONST_R = 12,
+    HSD_A_T_KONST_G = 13,
+    HSD_A_T_KONST_B = 14,
+    HSD_A_T_KONST_A = 15,
+    HSD_A_T_REG0_R = 16,
+    HSD_A_T_REG0_G = 17,
+    HSD_A_T_REG0_B = 18,
+    HSD_A_T_REG0_A = 19,
+    HSD_A_T_REG1_R = 20,
+    HSD_A_T_REG1_G = 21,
+    HSD_A_T_REG1_B = 22,
+    HSD_A_T_REG1_A = 23,
+    HSD_A_T_BLENDING_AGAIN = 24 /* the same field as HSD_A_T_BLENDING */
+};
 
 /* Class of the textures (HSD_TObjInfo, 0x4C bytes): the object class, then the texture's functions; `update` (the
  * animation update function) is this game's addition, as in HSD_LObjInfo and HSD_MObjInfo. */
@@ -196,7 +251,28 @@ enum {
     GX_TG_TEXCOORD5 = 17,
     GX_TG_TEXCOORD6 = 18
 };
-enum { GX_PNMTX0 = 0, GX_TEXMTX0 = 30, GX_IDENTITY = 60, GX_PTIDENTITY = 125 };
+enum { GX_PNMTX0 = 0, GX_TEXMTX0 = 30, GX_TEXMTX9 = 57, GX_IDENTITY = 60, GX_PTIDENTITY = 125 };
+enum {
+    GX_PTTEXMTX0 = 64,
+    GX_PTTEXMTX1 = 67,
+    GX_PTTEXMTX2 = 70,
+    GX_PTTEXMTX3 = 73,
+    GX_PTTEXMTX4 = 76,
+    GX_PTTEXMTX5 = 79,
+    GX_PTTEXMTX6 = 82,
+    GX_PTTEXMTX7 = 85
+};
+enum {
+    GX_TEXMAP0 = 0,
+    GX_TEXMAP1 = 1,
+    GX_TEXMAP2 = 2,
+    GX_TEXMAP3 = 3,
+    GX_TEXMAP4 = 4,
+    GX_TEXMAP5 = 5,
+    GX_TEXMAP6 = 6,
+    GX_TEXMAP7 = 7,
+    GX_MAX_TEXMAP = 8
+};
 
 /* The GX lights a bump texture can follow (the ambient light is not one). */
 enum { BUMP_LIGHT_COUNT = 8 };

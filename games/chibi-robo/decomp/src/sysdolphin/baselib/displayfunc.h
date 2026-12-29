@@ -22,6 +22,14 @@ typedef struct HSD_ZList {
  * name, from mkHBillBoardMtx]. */
 #define JOBJ_BILLBOARD_FACES_EYE 0x00002000u
 
+/* The type of billboard in a joint's flags, 0 for none [hypothesis on the names: only the type mkHBillBoardMtx makes is
+ * decompiled]. */
+#define JOBJ_BILLBOARD_MASK 0x00000E00u
+#define JOBJ_BILLBOARD_TYPE1 0x00000200u
+#define JOBJ_BILLBOARD_VERTICAL_AXIS 0x00000400u
+#define JOBJ_BILLBOARD_TYPE3 0x00000600u
+#define JOBJ_BILLBOARD_TYPE4 0x00000800u
+
 void mkHBillBoardMtx(PTR(HSD_JObj) jobj, PTR(Mtx34) mtx, PTR(Mtx34) result);
 PTR(HSD_ZList) zlist_sort(PTR(HSD_ZList) list, s32 count, s32 link_offset);
 void HSD_ZListSetSortModes(s32 listing, s32 sorting);

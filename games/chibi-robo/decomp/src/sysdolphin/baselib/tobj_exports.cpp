@@ -28,6 +28,12 @@ static_assert(offsetof(HSD_TObj, rotate) == 0x18 && offsetof(HSD_TObj, scale) ==
                   offsetof(HSD_TObj, repeat_s) == 0x48 && offsetof(HSD_TObj, repeat_t) == 0x49 &&
                   offsetof(HSD_TObj, mtx) == 0x74 && sizeof(Mtx34) == 0x30 && sizeof(HSD_TObjRotation) == 0x10,
               "field offsets of HSD_TObj read by MakeTextureMtx");
+static_assert(offsetof(HSD_TObj, blending) == 0x50 && offsetof(HSD_TObj, imagedesc) == 0x58 &&
+                  offsetof(HSD_TObj, lod) == 0x60 && offsetof(HSD_TObj, imagetbl) == 0x68 &&
+                  offsetof(HSD_TObj, tlut_index) == 0x70 && offsetof(HSD_TObjLod, bias) == 4 &&
+                  offsetof(HSD_TObjTev, konst) == 0x10 && offsetof(HSD_TObjTev, reg0) == 0x14 &&
+                  offsetof(HSD_TObjTev, reg1) == 0x18 && offsetof(HSD_TObjTevColor, a) == 3,
+              "field offsets of a texture and of its settings read by TObjUpdateFunc");
 static_assert(offsetof(HSD_TObjInfo, make_mtx) == 0x3C && offsetof(HSD_TObjInfo, load) == 0x40 &&
                   offsetof(HSD_TObjInfo, make_texp) == 0x44 && offsetof(HSD_TObjInfo, update) == 0x48,
               "offsets of the texture class's functions (TObjInfoInit)");
@@ -65,6 +71,8 @@ constexpr text<0x7, global_id::hsd_tobj_file_tobj_c> tobj_file_tobj_c{};
 constexpr text<0x6, global_id::hsd_tobj_idesc> tobj_idesc{};
 constexpr text<0x4, global_id::hsd_tobj_new> tobj_new{};
 constexpr text<0x2, global_id::hsd_tobj_0> tobj_0{};
+constexpr text<0x17, global_id::hsd_tobj_unexpected_texmap_id> tobj_unexpected_texmap_id{};
+constexpr text<0xf, global_id::hsd_tobj_tobj_imagetbl> tobj_tobj_imagetbl{};
 constexpr text<0x21, global_id::hsd_tobj_tobj_repeat_s_tobj_repeat_t> tobj_assert_repeat{};
 
 // The texture class's functions, stored in hsdTObj by TObjInfoInit (their guest addresses).
@@ -132,10 +140,28 @@ template <class D> static void memset(D destination, s32 value, u32 size) {
     gcsrc::call_guest<void>(msl_memset.address(), destination, value, size);
 }
 
-// Assertions stop the game.
+// Assertions and panics stop the game [hypothesis for HSD_Panic: it ends in the SDK's OSPanic, which halts].
 constexpr gc::guest_function<global_id::msl_assert> msl_assert{};
 template <class F, class E> [[noreturn]] static void __assert(const F& file, s32 line, const E& expression) {
     gcsrc::call_guest_no_return(msl_assert.address(), file, line, expression);
+}
+
+constexpr gc::guest_function<global_id::hsd_panic> hsd_panic{};
+template <class F, class M> [[noreturn]] static void HSD_Panic(const F& file, s32 line, const M& message) {
+    gcsrc::call_guest_no_return(hsd_panic.address(), file, line, message);
+}
+
+// The original's branches of HSD_TObjAssignResources's switches on the coordinate source, in its order: textures whose
+// coordinates come from the geometry, then those that have their own.
+static u32 generated_coord_path(u32 source) {
+    if (GC_TAKEN(source >= TEX_COORD_TOON))
+        return source;
+    GC_TAKEN(source >= TEX_COORD_REFLECTION);
+    return source;
+}
+static u32 own_coord_path(u32 source) {
+    GC_TAKEN(source == TEX_COORD_UV);
+    return source;
 }
 
 // The original's branches of setup_coord_gen's switch on the coordinate source (GC_PATH_SWITCH), in its order.
@@ -170,9 +196,11 @@ GC_DECOMP_EXPORT(tobj_init, hsd_tobj::TObjInit, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_image_desc_alloc, hsd_tobj::HSD_ImageDescAlloc, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_alloc, hsd_tobj::HSD_TObjAlloc, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_remove_all, hsd_tobj::HSD_TObjRemoveAll, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_tobj_assign_resources, hsd_tobj::HSD_TObjAssignResources, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_setup_volatile_tev, hsd_tobj::HSD_TObjSetupVolatileTev, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_setup_texture_coord_gen, hsd_tobj::HSD_TObjSetupTextureCoordGen, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(make_texture_mtx, hsd_tobj::MakeTextureMtx, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_get_current_by_type, hsd_tobj::_HSD_TObjGetCurrentByType, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(tobj_update_func, hsd_tobj::TObjUpdateFunc, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_req_anim_all_by_flags, hsd_tobj::HSD_TObjReqAnimAllByFlags, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_remove_anim_all, hsd_tobj::HSD_TObjRemoveAnimAll, gc::abi::flag_path_marked);

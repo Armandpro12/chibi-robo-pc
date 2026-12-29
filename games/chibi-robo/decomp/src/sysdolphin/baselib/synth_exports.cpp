@@ -9,6 +9,7 @@
 
 namespace hsd_synth {
 
+#include "mtx.h"
 #include "synth.h"
 
 static_assert(sizeof(HSD_SynthNode) == 0x98 && sizeof(HSD_SynthFader) == 0x18 && sizeof(HSD_SynthMix) == 0x12 &&
@@ -24,6 +25,14 @@ static_assert(offsetof(HSD_SynthNode, flags) == 9 && offsetof(HSD_SynthNode, voi
                   offsetof(HSD_SynthNode, u.rear.next_mix) == 0x38 && offsetof(HSD_SynthNode, u.rear.pitch) == 0x50 &&
                   offsetof(HSD_SynthNode, mix) == 0x74 && offsetof(HSD_SynthNode, target_mix) == 0x86,
               "field offsets of HSD_SynthNode read in the original code");
+static_assert(offsetof(HSD_SynthNode, delays_sides) == 0x16 && offsetof(HSD_SynthNode, pan) == 0x64 &&
+                  offsetof(HSD_SynthNode, pan_offset) == 0x65 && offsetof(HSD_SynthNode, depth) == 0x66 &&
+                  offsetof(HSD_SynthNode, depth_offset) == 0x67 && offsetof(HSD_SynthNode, direct_level) == 0x68 &&
+                  offsetof(HSD_SynthNode, aux_a_level) == 0x6C && offsetof(HSD_SynthNode, aux_b_level) == 0x70 &&
+                  offsetof(HSD_SynthMix, aux_b_surround) == 0xC && offsetof(HSD_SynthMix, surround) == 0xE &&
+                  offsetof(HSD_SynthMix, aux_a_surround) == 0x10 && offsetof(AXVPB, delays_sides) == 0x16E &&
+                  offsetof(AXVPB, left_delay) == 0x174 && offsetof(AXVPB, right_delay) == 0x176,
+              "field offsets read in HSD_SynthSFXComputeMix");
 static_assert(offsetof(HSD_SynthFader, curve) == 4 && offsetof(HSD_SynthFader, u) == 8 &&
                   offsetof(HSD_SynthFader, target_attenuation) == 0xC && offsetof(HSD_SynthFader, frames) == 0x10,
               "field offsets of HSD_SynthFader read in the original code");
@@ -70,12 +79,33 @@ constexpr gc::global<BE(u32), global_id::hsd_synth_synth_aram_limit> synth_aram_
 #define synth_aram_limit (*synth_aram_limit_global)
 constexpr gc::global<PTR(HSD_SynthStream), global_id::hsd_synth_stream_list> synth_stream_list_global{};
 #define synth_stream_list (*synth_stream_list_global)
+constexpr gc::global<BE(s32), global_id::hsd_synth_synth_output_mode> synth_output_mode_global{};
+#define synth_output_mode (*synth_output_mode_global)
+constexpr gc::global<gc::array<BE(f32), SYNTH_LEVEL_COUNT>, global_id::hsd_synth_synth_pan_levels>
+    synth_pan_levels_global{};
+#define synth_pan_levels (*synth_pan_levels_global)
+// Two tables have no row of their own in globals.tsv: the original reaches them from the start of the unit's
+// initialised data, whose first text has one. Their places in that data are the same in both versions.
+struct HSD_SynthInitialisedData {
+    gc::array<BE(u8), 0x1A8> texts_and_data_not_used_here;
+    gc::array<BE(f32), SYNTH_LEVEL_COUNT> depth_levels;
+    gc::array<BE(u8), 0x158> texts_and_data_not_used_here_b;
+    gc::array<BE(u8), SYNTH_DELAY_COUNT> pan_delays;
+};
+static_assert(offsetof(HSD_SynthInitialisedData, depth_levels) == 0x1A8 &&
+                  offsetof(HSD_SynthInitialisedData, pan_delays) == 0x700,
+              "distances read in HSD_SynthSFXComputeMix");
+constexpr gc::global<HSD_SynthInitialisedData, global_id::hsd_synth_audio_heap_overflow_size_u>
+    synth_initialised_data_global{};
+#define synth_depth_levels (synth_initialised_data_global->depth_levels)
+#define synth_pan_delays (synth_initialised_data_global->pan_delays)
 
 // Texts of the unit (GC_TEXT names).
 template <std::size_t N, auto Id> using text = gc::global<gc::array<BE(u8), N>, Id>;
 constexpr text<0x20, global_id::hsd_synth_audio_heap_overflow_size_u> synth_audio_heap_overflow_size_u{};
 constexpr text<0x20, global_id::hsd_synth_flag_0_flag_uservol_num> synth_flag_0_flag_uservol_num{};
 constexpr text<0x17, global_id::hsd_synth_rearentry_sfxid_2> synth_rearentry_sfxid_2{};
+constexpr text<0x17, global_id::hsd_synth_rearentry_sfxid_3> synth_rearentry_sfxid_3{};
 constexpr text<0x17, global_id::hsd_synth_flag_0_flag_1> synth_flag_0_flag_1{};
 constexpr text<0x8, global_id::hsd_synth_file_synth_c> synth_file_synth_c{};
 constexpr text<0x2, global_id::hsd_synth_p> synth_p{};
@@ -95,6 +125,7 @@ SYNTH_GUEST(s32, OSRestoreInterrupts, global_id::os_restore_interrupts)
 SYNTH_GUEST(void, AXSetVoiceState, global_id::ax_set_voice_state)
 SYNTH_GUEST(void, AXSetVoiceMix, global_id::ax_set_voice_mix)
 SYNTH_GUEST(void, AXSetVoiceSrcRatio, global_id::ax_set_voice_src_ratio)
+SYNTH_GUEST(void, AXSetVoiceItdTarget, global_id::ax_set_voice_itd_target)
 #undef SYNTH_GUEST
 
 // Assertions stop the game.
@@ -144,6 +175,10 @@ static bool entered_loop(s32 index, s32 count) {
 #undef synth_active_list
 #undef synth_pitch_dirty_list
 #undef synth_aram_limit
+#undef synth_output_mode
+#undef synth_pan_levels
+#undef synth_depth_levels
+#undef synth_pan_delays
 
 } // namespace hsd_synth
 
@@ -161,6 +196,7 @@ GC_DECOMP_EXPORT(hsd_synth_sfx_update_volume, hsd_synth::HSD_SynthSFXUpdateVolum
 GC_DECOMP_EXPORT(hsd_synth_sfx_update_all_mix, hsd_synth::HSD_SynthSFXUpdateAllMix, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_synth_sfx_update_mix, hsd_synth::HSD_SynthSFXUpdateMix, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_synth_sfx_clear_mixes, hsd_synth::HSD_SynthSFXClearMixes, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hsd_synth_sfx_compute_mix, hsd_synth::HSD_SynthSFXComputeMix, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_synth_sfx_set_driver_inactivated_callback, hsd_synth::HSD_SynthSFXSetDriverInactivatedCallback,
                  gc::abi::flag_none);
 GC_DECOMP_EXPORT(hsd_synth_sfx_set_driver_master_clock_callback, hsd_synth::HSD_SynthSFXSetDriverMasterClockCallback,

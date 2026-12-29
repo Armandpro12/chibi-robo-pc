@@ -22,6 +22,37 @@ constexpr gc::global<gc::array<HSD_RumbleChannel, PAD_CHANNELS>, global_id::hsd_
     rumble_lib_data_global{};
 #define rumble_lib_data (*rumble_lib_data_global)
 
+static_assert(offsetof(HSD_RumbleChannel, next_command) == 1 && offsetof(HSD_RumbleChannel, default_command) == 2 &&
+                  offsetof(HSD_RumbleChannel, list_count) == 4 && offsetof(HSD_RumbleChannel, list) == 8,
+              "field offsets of the rumble of a port read in the original code");
+
+// --- functions of other units and libraries (guest code) ---------------------------------------------------------
+// A guest function called with the source's arguments (gcsrc::guest_argument converts each one).
+#define RUMBLE_GUEST(result, name, id)                                                                                \
+    constexpr gc::guest_function<id> name##_function{};                                                               \
+    template <class... A> static result name(A... args) {                                                             \
+        return gcsrc::call_guest<result>(name##_function.address(), args...);                                         \
+    }
+RUMBLE_GUEST(void, PADControlMotor, global_id::pad_control_motor)
+RUMBLE_GUEST(s32, HSD_PadRumbleInterpret1, global_id::hsd_pad_rumble_interpret1)
+#undef RUMBLE_GUEST
+
+// --- the original's branches the source does not show ---------------------------------------------------------------
+// A loop of a known number of turns: no test before the first one, taken at the end of each one but the last.
+#define KNOWN_TURNS(first_turn, condition) ((first_turn) || GC_TAKEN(condition))
+// The switch on the command of a port: RUMBLE_STOP, then above it past the last command, then below it
+// RUMBLE_STOP_HARD.
+static s32 command_path(s32 command) {
+    if (GC_TAKEN(command == RUMBLE_STOP))
+        return command;
+    if (GC_TAKEN(command >= RUMBLE_STOP)) {
+        GC_TAKEN(command >= RUMBLE_ON + 1);
+        return command;
+    }
+    GC_TAKEN(command >= RUMBLE_STOP_HARD);
+    return command;
+}
+
 // The branches of the loop that chains the nodes, unrolled by 8 in the original: no link to write, at most 8, then
 // (more than 8) the turns of 8 (all but the last 1 to 8 links), then the remaining links one by one.
 static void chain_nodes_path(s32 links) {
@@ -42,10 +73,12 @@ static void chain_nodes_path(s32 links) {
 #include "rumble.c"
 
 #undef CHAIN_NODES_PATH
+#undef KNOWN_TURNS
 #undef rumble_lib_data_init
 #undef pad_library_data
 #undef rumble_lib_data
 
 } // namespace hsd_rumble
 
+GC_DECOMP_EXPORT(hsd_pad_rumble_interpret, hsd_rumble::HSD_PadRumbleInterpret, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_pad_rumble_init, hsd_rumble::HSD_PadRumbleInit, gc::abi::flag_path_marked);
