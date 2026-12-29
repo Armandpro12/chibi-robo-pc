@@ -1556,10 +1556,38 @@ def replay_sources(game: str, game_cfg: dict, out: Path, negative: Path | None,
 REPLAY_GATEWAY = tc.ROOT / "tools" / "oracle_replay_gateway.cpp"
 
 
-def replay_flags(out: Path, negative: Path | None) -> list[str]:
-    """Compiler flags of the replay (the same for the plain replay and for every mutant)."""
+def version_dependent(source: Path) -> bool:
+    """Whether a decompiled source, or a header it includes from its own folder, reads the VERSION macro."""
+    seen: set[Path] = set()
+    todo = [source]
+    while todo:
+        path = todo.pop()
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        text = path.read_text("utf-8", errors="replace")
+        if re.search(r"^\s*#\s*(?:if|ifdef|ifndef|elif)\b.*\bVERSION\b", text, re.MULTILINE):
+            return True
+        todo += [path.parent / m.group(1) for m in re.finditer(r'^\s*#\s*include\s+"([^"]+)"', text, re.MULTILINE)]
+    return False
+
+
+def version_dependent_functions(sources: list[Path]) -> set[str]:
+    """Exported functions of the sources that read VERSION: the replay is one executable for the cases of every
+    version, compiled as the reference version, so it cannot judge them. The in-game oracle, built per version, does."""
+    return {m.group(1) for p in sources if version_dependent(p)
+            for m in re.finditer(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,", p.read_text("utf-8", errors="replace"))}
+
+
+def replay_flags(game: str, game_cfg: dict, out: Path, negative: Path | None) -> list[str]:
+    """Compiler flags of the replay (the same for the plain replay and for every mutant). VERSION: the number of the
+    reference version (see version_dependent_functions); not defined when the game gives none, as in the game's build."""
+    import build as b  # tools/build.py
     core = tc.ROOT / "runtime" / "core"
+    reference = game_cfg.get("decomp", {}).get("reference") or game_cfg.get("symbols", {}).get("reference")
+    number = b.decomp_version_number(game, reference) if reference else ""
     return ["/std:c++20", "/EHsc", "/O2", "/W4", "/clang:-ffp-contract=off", "/DGC_MEM_OBSERVER",
+            *([f"/DVERSION={number}"] if number else []),
             *(["/DGC_DECOMP_ORACLE_NEGATIVE"] if negative else []), f"/I{core}", f"/I{out}"]
 
 
@@ -1574,7 +1602,7 @@ def build_replay(game: str, game_cfg: dict, out: Path, negative: Path | None, ex
     clang = find_clang()
     src, table = replay_sources(game, game_cfg, out, negative, extra)
     exe = out / f"oracle_replay{tc.EXE}"
-    cmd = [clang, "/nologo", *replay_flags(out, negative),
+    cmd = [clang, "/nologo", *replay_flags(game, game_cfg, out, negative),
            str(tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp"), str(REPLAY_GATEWAY), str(table),
            *[str(s) for s in src], f"/Fo{out}\\", f"/Fe{exe}"]
     r = subprocess.run(cmd, capture_output=True, text=True, env=tc.msvc_env())
@@ -1589,7 +1617,7 @@ def build_replay_objects(game: str, game_cfg: dict, out: Path, extra: list[Path]
     from concurrent.futures import ThreadPoolExecutor
     clang = find_clang()
     src, table = replay_sources(game, game_cfg, out, None, extra)
-    flags, env = replay_flags(out, None), tc.msvc_env()
+    flags, env = replay_flags(game, game_cfg, out, None), tc.msvc_env()
     others = [tc.ROOT / "runtime" / "core" / "decomp" / "oracle_replay.cpp", REPLAY_GATEWAY, table]
 
     def compile_one(source: Path) -> Path:
@@ -1635,8 +1663,9 @@ def cmd_replay(args) -> int:
     exe = build_replay(game, game_cfg, out, negative, [Path(p).resolve() for p in args.extra_source])
     records = build_negative_records(negative)
     users = globals_users(game_cfg)
+    per_version = version_dependent_functions(dc.compiled_sources(tc.ROOT / "games" / game / "decomp" / "src"))
     text: list[str] = []
-    count = skipped_calls = skipped_globals = 0
+    count = skipped_calls = skipped_globals = skipped_versions = 0
     for path in files:
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
@@ -1654,6 +1683,10 @@ def cmd_replay(args) -> int:
                 # Its global has no address offline (no version address table installed): skipped, counted.
                 skipped_globals += 1
                 continue
+            if rec.get("function") in per_version:
+                # Its source depends on the game version, the replay executable does not: skipped, counted.
+                skipped_versions += 1
+                continue
             if negative and rec["function"] in records:
                 rec = dict(rec, function=records[rec["function"]])
             text += case_lines(rec)
@@ -1662,7 +1695,8 @@ def cmd_replay(args) -> int:
     cases.write_text("\n".join(text) + "\n", encoding="utf-8")
     print(f"== Replay of {count} cases from {len(files)} files ({exe.name}); {skipped_calls} cases with calls "
           f"skipped (not replayable offline yet), {skipped_globals} cases of functions that use a game global "
-          f"skipped (no version address table offline)")
+          f"skipped (no version address table offline), {skipped_versions} cases of functions whose source depends on "
+          f"the game version skipped (one executable for every version)")
     r = subprocess.run([str(exe), str(cases)], capture_output=True, text=True)
     lines = r.stdout.splitlines()
     for line in lines:
