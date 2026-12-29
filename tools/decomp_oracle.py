@@ -1833,7 +1833,7 @@ def record_observed(game_cfg: dict, versions: list[str], results: dict, waited: 
         raise SystemExit("--record-observed: no [decomp] observed_calls in game.toml")
     rows = {(r["version"], r["site"], r["target"]): r for r in df.read_observed_calls(game_cfg)}
     table = {f.name: f for f in df.read_table(game_cfg)}
-    before = len(rows)
+    before = dict(rows)
     out = []
     for v in versions:
         manifest = tc.ROOT / "generated" / game_cfg["_dir"].name / v / "manifest.json"
@@ -1872,14 +1872,18 @@ def record_observed(game_cfg: dict, versions: list[str], results: dict, waited: 
                    + (f"; {len(dropped)} rows removed, a callee waits" if dropped else "")
                    + (f"; left out, a callee waits: {', '.join(f'{n} ({waited[v, n]})' for n in left_out)}"
                       if left_out else ""))
+    # Counted against the file as it was, so that a reviewer can check them against its diff.
+    counts = (f"{len(rows.keys() - before.keys())} added, "
+              f"{sum(r != rows[key] for key, r in before.items() if key in rows)} changed, "
+              f"{len(before.keys() - rows.keys())} removed")
     if dry_run:
-        return out + ["--record-observed --dry-run: nothing written"]
+        return out + [f"--record-observed --dry-run: nothing written ({counts})"]
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     head = [line for line in text.splitlines() if line.startswith("#")]
     body = ["\t".join(f"{r[c]:08X}" if c in ("site", "target") else r[c] for c in df.OBSERVED_COLUMNS)
             for _, r in sorted(rows.items())]
     path.write_text("\n".join([*head, "\t".join(df.OBSERVED_COLUMNS), *body]) + "\n", encoding="utf-8", newline="\n")
-    return out + [f"--record-observed: {path.name} holds {len(rows)} rows ({len(rows) - before} added)"]
+    return out + [f"--record-observed: {path.name} holds {len(rows)} rows ({counts})"]
 
 
 def temporary_disables(game_cfg: dict) -> list[str]:
