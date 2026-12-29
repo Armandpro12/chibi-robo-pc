@@ -2431,13 +2431,32 @@ def frontier(results: dict, words: list[int], start: int) -> list[tuple[int, int
     return out
 
 
+# runtime/core/decomp/gc_oracle.cpp synthetic_dead_stack: what a synthetic case leaves out of the comparison under its r1.
+SYNTHETIC_DEAD_STACK = 0x300
+
+
+def frame_too_large(words: list[int]) -> bool:
+    """Whether the function's own stack frame goes past the stack a synthetic case leaves out: its locals, placed
+    otherwise by the decompiled version, would be reported as differences. A frame of a computed size counts as one."""
+    for w in words:
+        if w >> 16 == 0x9421 and 0x10000 - (w & 0xFFFF) > SYNTHETIC_DEAD_STACK:  # stwu r1, -size(r1)
+            return True
+        if w >> 26 == 31 and (w >> 1) & 0x3FF == 183 and (w >> 16) & 31 == 1:  # stwux rS, r1, rB
+            return True
+    return False
+
+
 def gate_cases_of(name: str, words: list[int], start: int, results: dict, no_return: set[int], word_at) \
         -> tuple[list[Gate], list[str]]:
     model = GateModel(words, start, no_return, helpers_of(words, start, word_at))
     gates, text = [], []
+    deep = frame_too_large(words)
     for branch, target in frontier(results, words, start):
         g = Gate(name, start, branch, target)
         gates.append(g)
+        if deep:
+            g.kind, g.assumed, g.status = "none", 0, "frame larger than the stack a synthetic case leaves out"
+            continue
         assign, tests, why, tr = gate_search(model, target)
         last = next((e for e in reversed(tr.events) if e.steer), None) if tr else None
         g.kind = input_kind(last.steer[0]) if last else "none"
@@ -2450,8 +2469,14 @@ def gate_cases_of(name: str, words: list[int], start: int, results: dict, no_ret
             g.status = f"unsafe: {why}"
             continue
         g.paths = safe.paths
-        if not model.run(safe.assign, target).reached:
+        final = model.run(safe.assign, target)
+        if not final.reached:
             g.status = "unsafe: the pointers the walk made change the path"
+            continue
+        if final.end not in ("return", "no_return"):
+            # The walk gives up a path after SAFETY_VISITS passes: it does not prove that the loop ends (a count of
+            # 2^31 - 1 turns kept the executable busy and its journal growing until the memory ran out).
+            g.status = f"unsafe: the run of the case does not end ({final.end})"
             continue
         lines = gate_case(name, g.label(), safe)
         if lines is None:

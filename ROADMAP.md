@@ -203,6 +203,15 @@ third batch (`lobj.c`).
   defaults are refused, as are accidental copies of a run (forged evidence is out of scope: results are not signed).
   `tools/decomp_oracle.py run --jobs N` (and `tools/ab.py check --jobs N`) runs the versions and scenarios at the same
   time, with the same results and one log per launch; the default `--jobs 1` is unchanged.
+- **Carried results** (`tools/decomp_carry.py`, `report --carry-from`; never in a build): oracle results are tied to a hash
+  of the source text, so a changed comment used to ask for a full run again. They are now read against the current
+  sources when only comments and spacing changed and when a twin of each oracle executable, built from the current
+  sources with the two texts of the old one (hash and commit name), equals it byte for byte, linker time stamps apart.
+  Any doubt refuses, with its reason. Red controls, built for real in US and PAL: a branch mark reversed, a constant, a
+  string only the original compiler sees, a compiled string, an assertion line shifted by one (one byte differs) and a
+  changed synthetic case are all refused. Measured on the results of the last full run (12 executables by version, a
+  comment changed in one unit): 24 twins of 24 identical, the same verdict on every line of the report, in 13 minutes
+  instead of 56.
 - **Mutants** (`tools/decomp_oracle.py mutate`, `tools/decomp_mutants.py`; experimental, blocks nothing, never in
   a build): small deliberate errors in the decompiled sources (a branch, a bound, a constant, a store, a type, a
   store moved above a load) are replayed offline on the captured cases, under `build/`, to measure whether the
@@ -250,6 +259,11 @@ third batch (`lobj.c`).
   their block, with no difference from the originals; a fault planted in a separate executable showed up only in the
   grid. The prediction written before the measure was refuted on one figure: at least 50 of the 80 targeted gates were
   expected, 38 got a case.
+  On the 169 enabled functions (US = PAL): 288 gates in 45 functions, 125 cases, 102 of them reaching their block without
+  a difference (over four executables); 162 of the 1,454 blocks never compared were reached, and 15 of the 45 functions had every block compared,
+  which leaves them unverified all the same. These counts leave out two kinds of cases a first run showed to be wrong,
+  now refused: a function whose frame is larger than the stack a synthetic case leaves out (11 false differences), and a
+  case whose run does not end.
 - **Results** (at D1): over the five reference scenarios, the twelve verified functions were compared 7,402,837 times in US
   and 7,774,037 in PAL (every call compared), without a difference, together with their synthetic cases; all their
   blocks were covered (some branches only by the synthetic cases). The oracle also checks that every byte stored by

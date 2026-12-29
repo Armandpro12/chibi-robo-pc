@@ -19,6 +19,8 @@ Commands (run from any checkout; scenarios through tools/ab.py of the main check
         --label L [--versions GGTE01,GGTP01] [--scenarios title-boot,new-game,...] [--no-synthetic]
   py -3 tools/decomp_oracle.py report --label L[,L2...] [--min-cases 10] [--saturation 1000] [--max-not-compared 0]
         [--promote [--dry-run]]
+  py -3 tools/decomp_oracle.py report --label L --carry-from COMMIT --carry-exe L=EXE [...]
+        (comments changed, executables identical: tools/decomp_carry.py)
   py -3 tools/decomp_oracle.py replay --label L [--versions ...] [--negative DIR] [--extra-source FILE]
   py -3 tools/decomp_oracle.py replay --cases FILE.jsonl [...]      (replay of any case file)
   py -3 tools/decomp_oracle.py mutate --label L [--versions ...] [--functions a,b] [--operators ...]
@@ -402,6 +404,7 @@ def cmd_run(args) -> int:
         raise SystemExit(f"run refused: environment variables {', '.join(env_restricted)} (inherited or --env) can "
                          f"change what the oracle compares or the starting states; unset them, or pass --allow-env "
                          f"for an experiment (its results never promote)")
+    import decomp_carry
     game = game_name(args.game)
     game_cfg = tc.load_game(game)
     bench = Path(args.bench_root).resolve() if args.bench_root else main_checkout()
@@ -413,6 +416,9 @@ def cmd_run(args) -> int:
         exe = Path(args.exe.replace("{version}", version)).resolve()
         if not exe.exists():
             raise SystemExit(f"{exe}: not found (tools/build.py --oracle --tag ...)")
+        if (exe.parent / decomp_carry.RECORD).exists():
+            raise SystemExit(f"run refused: {exe.parent} holds a twin (tools/decomp_carry.py): the hash it embeds is not "
+                             f"that of the sources it was built from")
         out = oracle_dir(bench, game, args.label, version)
         if out.exists() and any(out.iterdir()):
             raise SystemExit(f"{out} already holds results: one label per run (results of several builds or runs "
@@ -1153,6 +1159,34 @@ def cmd_labels(args) -> int:
 EXIT_GRID_OPEN = 3  # `report --grid-label`: a grid difference is open, or the grid was not read in full
 
 
+def carry_results(args, game: str, game_cfg: dict, bench: Path, labels: list[str], versions: list[str],
+                  current: str) -> dict | None:
+    """--carry-from: the evidence of tools/decomp_carry.py carry, printed and written beside the results; None without
+    the option. Any doubt ends the report with every reason."""
+    if not args.carry_from:
+        if args.carry_exe:
+            raise SystemExit("--carry-exe needs --carry-from")
+        return None
+    if args.grid_label:
+        raise SystemExit("--carry-from: not with --grid-label (a grid run is read against the current sources)")
+    if set(versions) != set(versions_of(game_cfg, None)):
+        raise SystemExit("--carry-from: every version is carried, or none (--versions)")
+    import hashlib
+    import decomp_carry
+    try:
+        found = decomp_carry.carry(game_cfg, args.carry_from, args.carry_exe, labels, versions,
+                                   lambda label, version: oracle_dir(bench, game, label, version), current)
+    except decomp_carry.Refused as e:
+        raise SystemExit("--carry-from refused, a full oracle run is needed:\n" + "\n".join(f"  {r}" for r in e.reasons))
+    # One file per set of labels: a report on some of them does not replace the evidence of the others.
+    of_labels = hashlib.sha1(",".join(sorted(labels)).encode("utf-8")).hexdigest()[:8]
+    out = oracle_dir(bench, game, f"carry-{current[:12]}-{of_labels}.json", "x").parent
+    out.write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8")
+    print(f"Results of sources {found['old_sources']} carried to {current}: {len(found['compared'])} executables "
+          f"identical ({', '.join(versions)}), changed files: {', '.join(found['changed'])}; written to {out.name}")
+    return found
+
+
 def cmd_report(args) -> int:
     game = game_name(args.game)
     game_cfg = tc.load_game(game)
@@ -1173,6 +1207,10 @@ def cmd_report(args) -> int:
     functions = df.read_table(game_cfg)
     current = {"sources": df.oracle_sources_hash(game_cfg), "synthetic": synthetic_hash(game_cfg),
                "synthetic_content": synthetic_content_hash(game_cfg)}
+    # Results of sources whose executables are the ones the current sources give (tools/decomp_carry.py): read against
+    # the hash they carry, everything else as always. Refused otherwise, before anything is read.
+    carried = carry_results(args, game, game_cfg, bench, labels, versions, current["sources"])
+    expected = {**current, "sources": carried["old_sources"]} if carried else current
     results = {}
     problems: list[str] = []
     seen = new_seen()  # shared by every version: a copy into another version's folder is refused too
@@ -1183,7 +1221,7 @@ def cmd_report(args) -> int:
         addresses = {f.name: f.addresses[v] for f in functions if f.module == "dol" and f.addresses.get(v) is not None}
         skipped[v] = {}
         registered[v] = {}
-        results[v], p = read_results(bench, game, labels, v, current, seen, addresses, kinds, skipped[v],
+        results[v], p = read_results(bench, game, labels, v, expected, seen, addresses, kinds, skipped[v],
                                      registered[v], allow_absent=True)
         problems += p
         if all(registered[v].get(label) is None for label in labels) and not p:
@@ -1370,7 +1408,8 @@ def cmd_report(args) -> int:
     import decomp_proof
     digests = decomp_proof.proof_path(game_cfg, bench)
     # Computed before the table is written: a failure here leaves it as it was.
-    lines, missing = (decomp_proof.pending_proofs(game_cfg, digests, promote, versions, current["sources"], labels)
+    lines, missing = (decomp_proof.pending_proofs(game_cfg, digests, promote, versions, current["sources"],
+                                                  [f"carried:{carried['old_sources']}", *labels] if carried else labels)
                       if digests else ([], []))
     write_status(game_cfg, promote, versions)
     print(f"--promote: {', '.join(promote)} -> verified in {df.config(game_cfg)[0].name} ({rule})")
@@ -2044,6 +2083,11 @@ def main() -> int:
     k.add_argument("--grid-triage", metavar="FILE",
                    help="sorted differences of the grid (default games/<game>/decomp/grid_triage.tsv): "
                         "<function> <label regular expression> <class> <registers> <writes> <reason>")
+    k.add_argument("--carry-from", metavar="COMMIT",
+                   help="read results produced from the sources of COMMIT, if twins of their executables made from "
+                        "the current sources are identical (tools/decomp_carry.py; any doubt refuses)")
+    k.add_argument("--carry-exe", action="append", default=[], metavar="LABEL=EXE",
+                   help='with --carry-from: the twin made for each label (decomp_carry.py twin); "{version}" replaced by the ID')
     k.add_argument("--no-kinds", action="store_true", help="skip the required-kinds warnings (they read the disc)")
     g = sub.add_parser("cases", help="generate value grids for the leaves of the table (tools/decomp_grid.py)")
     g.add_argument("--grid", action="store_true", help="required: edge values by function shape")
