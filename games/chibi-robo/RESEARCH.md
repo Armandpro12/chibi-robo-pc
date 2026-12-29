@@ -1846,3 +1846,37 @@ Six functions of the units `class.c`, `texp.c` and `texpdag.c`, written as C++ s
 | `0x801DCC70` | `0x801DF56C` | `0x2B4` | computes the ranges of a stage's colour and alpha results (two helpers, one per channel kind) | `texpdag_simplify_extra` |
 
 Byte matching with the original compiler (local check, every relocation compared by target and addend): of the six units, `texp.c` 19 of 22, `texpdag.c` 1 of 11, `debug.c` 3 of 3, `class.c` 11 of 13, `hash.c` 1 of 1, `bytecode.c` 0 of 1 functions give the original machine code in both versions. A stage's colour range and alpha range are not computed from all their inputs by any scenario: the mutation trial leaves 107 mutants of the range helpers alive, so those two helpers are covered by the reached blocks, not by distinct inputs [not an equivalence proof].
+
+## Appendix M. sysdolphin (HSD) functions of the base library checked by the decompilation oracle on 2026-12-29
+
+Twenty-three functions of twelve units, from `memory.c` to `jobj.c`, written from the disassembly as C source that the original compiler and the port's compiler both build, and checked by the same oracle in both versions. **Method:** as in appendix L, on the five reference scenarios per version for the main executable and `load-game` for 15 others, in which some callers are left recompiled so that the calls of their callees are compared: every basic block of each original reached, and enough distinct cases. Result: 0 differences in US and PAL. Names are labels (names only, from the sources each unit cites, or given from the function's effect), not verified facts.
+
+| US | PAL | size | behaviour | code name |
+|---|---|---|---|---|
+| `0x801AE0D0` | `0x801B09CC` | `0x2C` | clears the vertex description of GX and forgets the one given last, so that the next polygon object gives its own | `HSD_ClearVtxDesc` |
+| `0x801AE554` | `0x801B0E50` | `0x74` | removes each polygon object of a list | `HSD_PObjRemoveAll` |
+| `0x801AE9F8` | `0x801B12F4` | `0x74` | starts the animations the flags select at a frame, for each polygon object of a list | `HSD_PObjReqAnimAllByFlags` |
+| `0x801AEAFC` | `0x801B13F8` | `0x74` | removes the animations the flags select, for each polygon object of a list | `HSD_PObjRemoveAnimAllByFlags` |
+| `0x801AED60` | `0x801B165C` | `0x58` | texture class `init`: the parent class's part, then no animation number; negative if the parent class fails | `TObjInit` |
+| `0x801AEEDC` | `0x801B17D8` | `0x74` | removes each texture object of a list | `HSD_TObjRemoveAll` |
+| `0x801B1A24` | `0x801B4320` | `0x74` | starts the animations the flags select at a frame, for each texture object of a list | `HSD_TObjReqAnimAllByFlags` |
+| `0x801B1C3C` | `0x801B4538` | `0x60` | removes the animation of each texture object of a list | `HSD_TObjRemoveAnimAll` |
+| `0x801C1708` | `0x801C4004` | `0x24` | makes a camera orthographic, with the four sides of its viewing volume | `HSD_CObjSetOrtho` |
+| `0x801C1E00` | `0x801C46FC` | `0x28` | removes an animation curve, nothing for a null pointer | `HSD_FObjRemove` |
+| `0x801C3B20` | `0x801C641C` | `0x2C` | gives an animation curve back to its pool | `HSD_FObjFree` |
+| `0x801C8CF4` | `0x801CB5F0` | `0x64` | joint class `init`: the parent class's part, then the matrix marked out of date and a scale of 1; negative if the parent class fails | `JObjInit` |
+| `0x801CAE24` | `0x801CD720` | `0x24` | default `get_remain` callback: what `OSCheckHeap` returns for the library's heap | `_HSD_MemGetRemainDefaultCB` |
+| `0x801CB894` | `0x801CE190` | `0x10` | whether the library waits for the end of a drawing | `HSD_VIGetDrawDoneWaitingFlag` |
+| `0x801CFBF4` | `0x801D24F0` | `0x13C` | matrix of a rotation by x, then y, then z radians | `HSD_MkRotationMtx` |
+| `0x801D03A4` | `0x801D2CA0` | `0x34` | gives a vector back to its pool, nothing for a null pointer | `HSD_VecFree` |
+| `0x801D0424` | `0x801D2D20` | `0x34` | gives a matrix back to its pool, nothing for a null pointer | `HSD_MtxFree` |
+| `0x801D0D60` | `0x801D365C` | `0x68` | advances the animation of each reference object of a list | `HSD_RObjAnimAll` |
+| `0x801D3E04` | `0x801D6700` | `0x148` | quaternion of a rotation by x, then y, then z radians; always returns 1 | `EulerToQuat` |
+| `0x801D426C` | `0x801D6B68` | `0x2C` | a block of the size, alignment and heap asked for, through the `alloc` callback of the memory functions | `_HSD_MemAlloc` |
+| `0x801D4298` | `0x801D6B94` | `0x30` | bytes left in the heap, through the `get_remain` callback | `_HSD_MemGetRemain` |
+| `0x801D4328` | `0x801D6C24` | `0x38` | a block aligned on 32 bytes, through the same `alloc` callback | `HSD_Alloc` |
+| `0x801D45D8` | `0x801D6ED4` | `0x58` | random number from 0 included to 1 excluded, in steps of 1/65536 (the upper half of the seed) | `HSD_Randf` |
+
+Byte matching with the original compiler (local check, every relocation compared by target and addend): all twenty-three give the original machine code in both versions, as 127 of the 135 functions of the batch do.
+
+**`PSMTXConcat` does not keep the second half of three preserved registers** (`0x8016B8C0` in US, `0x8016E170` in PAL; read in both executables). It writes f14, f15 and f31 as pairs, but saves and restores them as single doubles (`stfd`, `lfd`): the first half comes back, the second one is lost. A caller that goes on with paired-single instructions in these registers after a call would see it. A tool that replays the effects of a recorded call has to give these halves back too: a replay limited to the volatile registers showed a false difference on `HSD_MtxSRTQuat` in both versions.

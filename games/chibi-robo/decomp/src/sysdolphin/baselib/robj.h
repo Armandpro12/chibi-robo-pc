@@ -1,37 +1,40 @@
-// HSD reference objects (sysdolphin): HSD_RObj, a constraint or reference attached to a joint or world object.
-//
-// Names and layout from cbr_decomp's robj.h (https://github.com/eavpsp/cbr_decomp, folder
-// decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0); doldecomp/melee's sysdolphin uses the same names (names only,
-// see the project rules). Only the two fields decompiled code uses are described; their offsets are checked against
-// this game's code (static assert, oracle).
-#ifndef CHIBI_DECOMP_SYSDOLPHIN_BASELIB_ROBJ_H
-#define CHIBI_DECOMP_SYSDOLPHIN_BASELIB_ROBJ_H
+/* HSD reference objects (sysdolphin, robj.c): types of the unit, shared by robj.c and its clang companion
+ * robj_exports.cpp.
+ *
+ * Names from cbr_decomp's robj.h (https://github.com/eavpsp/cbr_decomp, folder
+ * decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0) and doldecomp/melee's sysdolphin (names only, project rules).
+ * Layouts read in this game's code (both versions): offsets checked by static asserts in robj_exports.cpp. */
+#ifndef HSD_ROBJ_H
+#define HSD_ROBJ_H
 
-#include "decomp/gc_mem.h"
+#include "decomp/gcsrc.h"
+#include "objalloc.h"
 
-#include <cstddef>
+/* Objects of other units, reached only through their functions. */
+typedef struct HSD_AObj HSD_AObj;
+typedef struct HSD_ObjData HSD_ObjData;
 
-namespace hsd {
+/* A constraint or reference attached to a joint or a world position (HSD_RObj, 0x1C bytes), one link of a list. */
+typedef struct HSD_RObj {
+    PTR(struct HSD_RObj) next;
+    BE(u32) flags;                    /* the ROBJ_* fields below */
+    BE(u32) reference_not_used_here[4]; /* what the type refers to */
+    PTR(HSD_AObj) aobj;
+} HSD_RObj;
 
-using gc::be;
-using gc::ptr;
-using gc::u32;
+/* Fields of a reference object's flags (names of robj.h) [hypothesis on the meaning of the top bit: has a type]. */
+#define ROBJ_HAS_TYPE(flags) ((flags) >> 31)
+#define ROBJ_TYPE_MASK 0x70000000
+#define ROBJ_SUBTYPE_MASK 0x0FFFFFFF
 
-struct HSD_RObj {
-    ptr<HSD_RObj> next;
-    be<u32> flags; // bit 31: has a type; bits 28-30: type; bits 0-27: subtype
-};
+/* Which animations the ...ByFlags functions act on: the reference objects' (beside MOBJ_ANIM and TOBJ_ANIM of mobj.h)
+ * [hypothesis on the name]. */
+enum { ROBJ_ANIM = 0x80 };
 
-// Fields of a reference object's flags (the mask TYPE_MASK and the type values REFTYPE_* are in cbr_decomp's robj.h;
-// the names of the other two masks are this project's [hypothesis on the meaning of bit 31]).
-inline constexpr u32 robj_has_type = 0x80000000u;
-inline constexpr u32 robj_type_mask = 0x70000000u;
-inline constexpr u32 robj_subtype_mask = 0x0FFFFFFFu;
+/* A value a reference object reads in another object (0xC bytes, the size given to its pool) [hypothesis on the role,
+ * from the name of its pool]: its fields are not read by the functions of this file. */
+typedef struct HSD_Rvalue {
+    BE(u32) fields_not_used_here[3];
+} HSD_Rvalue;
 
-#if !defined(GC_NATIVE_MEMORY)
-static_assert(offsetof(HSD_RObj, flags) == 4);
-#endif
-
-} // namespace hsd
-
-#endif // CHIBI_DECOMP_SYSDOLPHIN_BASELIB_ROBJ_H
+#endif /* HSD_ROBJ_H */

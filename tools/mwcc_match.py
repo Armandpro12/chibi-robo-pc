@@ -529,6 +529,8 @@ def split_dol(cfg: dict, vid: str, dus: list[dict]) -> int:
         col = list(cfg["versions"]).index(vid)
         for fname, addrs in u["functions"].items():
             by_addr[addrs[col]] = fname
+        for addrs in u.get("undecompiled", []):  # bounds only: named as dtk names an unknown function, never compared
+            by_addr[addrs[col]] = f"fn_{addrs[col]:08X}"
     # Symbols: the version's dtk symbols (if any) with the unit functions renamed, else only the unit functions.
     lines, seen = [], set()
     if ver.get("symbols"):
@@ -541,7 +543,7 @@ def split_dol(cfg: dict, vid: str, dus: list[dict]) -> int:
             lines.append(line)
     for u in dus:
         col = list(cfg["versions"]).index(vid)
-        starts = sorted(a[col] for a in u["functions"].values()) + [u["text"][vid][1]]
+        starts = sorted(a[col] for a in [*u["functions"].values(), *u.get("undecompiled", [])]) + [u["text"][vid][1]]
         for a, nxt in zip(starts, starts[1:]):
             if a not in seen:
                 lines.append(f"{by_addr[a]} = .text:0x{a:08X}; // type:function size:0x{nxt - a:X} scope:global")
@@ -915,6 +917,10 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
             (key, hits), best = ambiguous[0], None
             idx, n = key[0], next(sym["size"] for i, sym in objects if (i, sym["value"]) == key)
             base = places[ours.sections[idx]["name"]]
+            # A double is 8-aligned: found at two places, it is not across the end of a float and the padding after it
+            # (when nothing else decides).
+            if n == 8:
+                hits = sorted(hits, key=lambda a: a % 8 != 0)
             for where in hits:
                 trial = (dict(placed), {k: list(v) for k, v in used.items()}, dict(status))
                 trial[0][key] = where

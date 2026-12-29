@@ -1,0 +1,425 @@
+/* HSD texture objects (sysdolphin/baselib/tobj.c): the textures of a material, in a list. So far: allocation and
+ * release, requests and removal of their animations, the generation of their coordinates, the TEV stages of the bump
+ * and shadow textures, and the texture class.
+ *
+ * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
+ * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
+ * tobj_exports.cpp, which binds the data and the calls below to guest memory and guest code. The unit's own data
+ * (class record, TEV descriptions, table, strings) are program data, defined for the original compiler only; clang
+ * reads the game's, in its memory.
+ *
+ * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names from cbr_decomp's tobj.c
+ * (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src, CC0 1.0), TeamOrre/xd-decomp's symbols (CC0 1.0)
+ * and doldecomp/melee's sysdolphin (names only, project rules) [hypothesis, HSD_ImageDescAlloc aside]; the names of
+ * the TEV descriptions and of the table are this project's. The code was written from the disassembly of both versions
+ * (identical in US and PAL, the addresses aside). Assertion lines are the original's, read in its code. */
+
+#include "decomp/gcsrc.h"
+#include "tobj.h"
+
+#if GC_ORIGINAL_COMPILER
+/* The texture class: its info_init, every other field zero until TObjInfoInit fills them. */
+void TObjInfoInit(void);
+HSD_TObjInfo hsdTObj = { { { TObjInfoInit } } };
+
+/* The bump function of GXSetTexCoordGen2 for each light. */
+u32 bump_tex_gen_types[BUMP_LIGHT_COUNT] = { GX_TG_BUMP0, GX_TG_BUMP1, GX_TG_BUMP2, GX_TG_BUMP3,
+                                            GX_TG_BUMP4, GX_TG_BUMP5, GX_TG_BUMP6, GX_TG_BUMP7 };
+
+/* The TEV stage of a shadow texture (its stage, coordinate and map are set at each use): the colour so far, multiplied
+ * by the texture's; the alpha so far. */
+HSD_TevDesc shadow_tev_desc = {
+    NULL,             /* next */
+    1,                /* flags: the full settings below */
+    0xFFFFFFFF,       /* stage */
+    GX_TEXCOORD_NULL, /* coord */
+    GX_TEXMAP_NULL,   /* map */
+    GX_COLOR_NULL,    /* color */
+    {
+        GX_TEV_ADD,     /* clr_op */
+        GX_CC_ZERO,     /* clr_a */
+        GX_CC_CPREV,    /* clr_b */
+        GX_CC_TEXC,     /* clr_c */
+        GX_CC_ZERO,     /* clr_d */
+        GX_CS_SCALE_1,  /* clr_scale */
+        GX_TB_ZERO,     /* clr_bias */
+        GX_TRUE,        /* clr_clamp */
+        GX_TEVPREV,     /* clr_out_reg */
+        GX_TEV_ADD,     /* alpha_op */
+        GX_CA_ZERO,     /* alpha_a */
+        GX_CA_ZERO,     /* alpha_b */
+        GX_CA_ZERO,     /* alpha_c */
+        GX_CA_APREV,    /* alpha_d */
+        GX_CS_SCALE_1,  /* alpha_scale */
+        GX_TB_ZERO,     /* alpha_bias */
+        GX_TRUE,        /* alpha_clamp */
+        GX_TEVPREV,     /* alpha_out_reg */
+        GX_TC_LINEAR,   /* mode */
+        GX_TEV_SWAP0,   /* ras_swap */
+        GX_TEV_SWAP0,   /* tex_swap */
+        GX_TEV_KCSEL_1, /* kcsel */
+        GX_TEV_KASEL_1  /* kasel */
+    }
+};
+
+/* A TEV stage of a bump texture (its stage, coordinate, map, operations and clamps are set at each use): the texture's
+ * colour multiplied by the lit colour, added to the colour so far or subtracted from it; the alpha so far. */
+HSD_TevDesc bump_tev_desc = {
+    NULL,             /* next */
+    1,                /* flags: the full settings below */
+    0xFFFFFFFF,       /* stage */
+    GX_TEXCOORD_NULL, /* coord */
+    GX_TEXMAP_NULL,   /* map */
+    GX_COLOR0A0,      /* color */
+    {
+        GX_TEV_SUB,     /* clr_op */
+        GX_CC_ZERO,     /* clr_a */
+        GX_CC_TEXC,     /* clr_b */
+        GX_CC_RASC,     /* clr_c */
+        GX_CC_CPREV,    /* clr_d */
+        GX_CS_SCALE_1,  /* clr_scale */
+        GX_TB_ZERO,     /* clr_bias */
+        GX_TRUE,        /* clr_clamp */
+        GX_TEVPREV,     /* clr_out_reg */
+        GX_TEV_SUB,     /* alpha_op */
+        GX_CA_ZERO,     /* alpha_a */
+        GX_CA_ZERO,     /* alpha_b */
+        GX_CA_ZERO,     /* alpha_c */
+        GX_CA_APREV,    /* alpha_d */
+        GX_CS_SCALE_1,  /* alpha_scale */
+        GX_TB_ZERO,     /* alpha_bias */
+        GX_TRUE,        /* alpha_clamp */
+        GX_TEVPREV,     /* alpha_out_reg */
+        GX_TC_LINEAR,   /* mode */
+        GX_TEV_SWAP0,   /* ras_swap */
+        GX_TEV_SWAP0,   /* tex_swap */
+        GX_TEV_KCSEL_1, /* kcsel */
+        GX_TEV_KASEL_1  /* kasel */
+    }
+};
+
+/* Zero-initialised data of the unit, and the parent class (object.c). */
+extern HSD_ClassInfo hsdObj;
+extern HSD_ClassInfo* default_tobj_class;
+extern HSD_TObj* tobj_head;
+
+/* The class functions of the unit that are not written yet: only their addresses are used here. */
+void TObjAmnesia(HSD_ClassInfo* info);
+void MakeTextureMtx(HSD_TObj* tobj);
+s32 TObjLoad(HSD_TObj* tobj, HSD_TObjDesc* desc);
+void TObjMakeTExp(HSD_TObj* tobj, u32 lightmap, u32 done, HSD_TExp** colour, HSD_TExp** alpha, HSD_TExp** list);
+void TObjUpdateFunc(void* object, s32 type, HSD_ObjData* value);
+
+/* Functions of other units and libraries this unit calls. */
+void HSD_AObjReqAnim(HSD_AObj* aobj, f32 frame);
+void HSD_AObjRemove(HSD_AObj* aobj);
+s32 HSD_LObjGetLightMaskDiffuse(void);
+u32 HSD_StateAssignTev(void);
+void HSD_SetupTevStage(HSD_TevDesc* desc);
+void HSD_Free(void* block);
+void* hsdAllocMemPiece(s32 size);
+void hsdFreeMemPiece(void* piece, s32 size);
+HSD_Class* hsdNew(HSD_ClassInfo* info);
+void hsdInitClassInfo(HSD_ClassInfo* info, HSD_ClassInfo* parent, char* library_name, char* class_name, s32 info_size,
+                      s32 obj_size);
+void GXSetTexCoordGen2(u32 coord, u32 function, u32 source, u32 matrix, u8 normalize, u32 post_matrix);
+void* memset(void* destination, int value, u32 size);
+void __assert(char* file, s32 line, char* expression);
+#endif
+
+#define TOBJ_ASSERT_FAILED(line, expression) __assert(GC_TEXT(tobj_file_tobj_c, "tobj.c"), line, expression)
+
+/* Where the coordinates of a texture come from (a TEX_COORD_* value). */
+#define TOBJ_COORD_SOURCE(tobj) ((tobj)->flags & TOBJ_COORD_MASK)
+
+/* Functions of the unit, stored in the class before their definition. */
+void TObjRelease(PTR(HSD_Class) object);
+s32 TObjInit(PTR(HSD_Class) object);
+
+/* Sets up the texture class: a child of the class of reference-counted objects, and its functions. */
+void TObjInfoInit(void)
+{
+    hsdInitClassInfo(GC_ADDRESS_OF(hsdTObj.parent), GC_ADDRESS_OF(hsdObj),
+                     GC_TEXT(tobj_library_name, "sysdolphin_base_library"), GC_TEXT(tobj_class_name, "hsd_tobj"),
+                     sizeof(HSD_TObjInfo), sizeof(HSD_TObj));
+    hsdTObj.parent.init = GC_GUEST_FUNCTION(tobj_init_function, TObjInit);
+    hsdTObj.parent.release = GC_GUEST_FUNCTION(tobj_release_function, TObjRelease);
+    hsdTObj.parent.amnesia = GC_GUEST_FUNCTION(tobj_amnesia_function, TObjAmnesia);
+    hsdTObj.load = GC_GUEST_FUNCTION(tobj_load_function, TObjLoad);
+    hsdTObj.make_texp = GC_GUEST_FUNCTION(tobj_make_texp_function, TObjMakeTExp);
+    hsdTObj.make_mtx = GC_GUEST_FUNCTION(make_texture_mtx_function, MakeTextureMtx);
+    hsdTObj.update = GC_GUEST_FUNCTION(tobj_update_func_function, TObjUpdateFunc);
+}
+
+/* Gives back the memory of a palette (nothing if the pointer is null). Only inlined in the functions written so far. */
+static inline void HSD_TlutRemove(PTR(HSD_Tlut) tlut)
+{
+    if (GC_FALLS_THROUGH(tlut != NULL))
+        hsdFreeMemPiece(tlut, sizeof(HSD_Tlut));
+}
+
+/* Gives back the memory of a texture's TEV settings (nothing if the pointer is null). Only inlined in the functions
+ * written so far. */
+static inline void HSD_TObjTevRemove(PTR(HSD_TObjTev) tev)
+{
+    if (GC_FALLS_THROUGH(tev != NULL))
+        hsdFreeMemPiece(tev, sizeof(HSD_TObjTev));
+}
+
+/* Releases a texture (the texture class's `release`): its animation, its palettes and TEV settings, then what the
+ * parent class releases. */
+void TObjRelease(PTR(HSD_Class) object)
+{
+    PTR(HSD_TObj) tobj = GC_PTR_CAST(HSD_TObj, object);
+    s32 i;
+
+    HSD_AObjRemove(tobj->aobj);
+    HSD_TlutRemove(tobj->tlut);
+    HSD_TObjTevRemove(tobj->tev);
+    if (GC_FALLS_THROUGH(tobj->tluttbl != NULL)) {
+        for (i = 0; GC_TAKEN(tobj->tluttbl[i] != NULL); i++) /* tested at the bottom only */
+            HSD_TlutRemove(tobj->tluttbl[i]);
+        HSD_Free(tobj->tluttbl);
+    }
+    hsdTObj.parent.head.parent->release(object);
+}
+
+/* Sets up a new texture (the texture class's `init`): what the parent class sets up, then no animation
+ * number. Negative if the parent class fails. */
+s32 TObjInit(PTR(HSD_Class) object)
+{
+    s32 status = hsdTObj.parent.head.parent->init(object);
+
+    if (GC_FALLS_THROUGH(status >= 0)) {
+        GC_PTR_CAST(HSD_TObj, object)->anim_id = TOBJ_NO_ANIM_ID;
+        status = 0;
+    }
+    return status;
+}
+
+/* A new image description, all zero. */
+PTR(HSD_ImageDesc) HSD_ImageDescAlloc(void)
+{
+    PTR(HSD_ImageDesc) idesc = GC_PTR_CAST(HSD_ImageDesc, hsdAllocMemPiece(sizeof(HSD_ImageDesc)));
+
+    if (GC_FALLS_THROUGH(idesc == NULL))
+        TOBJ_ASSERT_FAILED(2482, GC_TEXT(tobj_idesc, "idesc"));
+    memset(idesc, 0, sizeof(HSD_ImageDesc));
+    return idesc;
+}
+
+/* A new texture of the default class (the texture class if none is set). */
+PTR(HSD_TObj) HSD_TObjAlloc(void)
+{
+    PTR(HSD_TObj) tobj = GC_PTR_CAST(
+        HSD_TObj,
+        hsdNew(GC_FALLS_THROUGH(default_tobj_class != NULL) ? default_tobj_class : GC_ADDRESS_OF(hsdTObj.parent)));
+
+    if (GC_FALLS_THROUGH(tobj == NULL))
+        TOBJ_ASSERT_FAILED(2367, GC_TEXT(tobj_new, "new"));
+    return tobj;
+}
+
+/* Releases a texture and gives its memory back, through its class. Only inlined in the functions written so far. */
+static inline void HSD_TObjRemove(PTR(HSD_TObj) tobj)
+{
+    if (GC_FALLS_THROUGH(tobj != NULL)) {
+        tobj->parent.parent.class_info->release(GC_PTR_CAST(HSD_Class, tobj));
+        tobj->parent.parent.class_info->destroy(GC_PTR_CAST(HSD_Class, tobj));
+    }
+}
+
+/* HSD_TObjRemove on each texture of the list. */
+void HSD_TObjRemoveAll(PTR(HSD_TObj) tobj)
+{
+    PTR(HSD_TObj) next;
+
+    for (; GC_TAKEN(tobj != NULL); tobj = next) { /* tested at the bottom only */
+        next = tobj->next;
+        HSD_TObjRemove(tobj);
+    }
+}
+
+/* Sets up the TEV stages that depend on the frame. Each bump texture before the first shadow texture takes two stages:
+ * the texture at its coordinate is added, then the texture at the next coordinate (moved along the light) is
+ * subtracted. The shadow textures, one after the other at the end of the list, take one stage each. */
+void HSD_TObjSetupVolatileTev(PTR(HSD_TObj) tobj)
+{
+    for (; GC_TAKEN(tobj != NULL); tobj = tobj->next) { /* tested at the bottom only */
+        if (GC_FALLS_THROUGH(tobj->id != TOBJ_TEXMAP_NULL)) {
+            if (GC_FALLS_THROUGH((tobj->flags & TEX_BUMP) != 0)) {
+                bump_tev_desc.stage = HSD_StateAssignTev();
+                bump_tev_desc.coord = tobj->coord;
+                bump_tev_desc.map = tobj->id;
+                bump_tev_desc.tevconf.clr_op = GX_TEV_ADD;
+                bump_tev_desc.tevconf.alpha_op = GX_TEV_ADD;
+                bump_tev_desc.tevconf.clr_clamp = GX_FALSE;
+                HSD_SetupTevStage(GC_ADDRESS_OF(bump_tev_desc));
+
+                bump_tev_desc.stage = HSD_StateAssignTev();
+                bump_tev_desc.coord = tobj->coord + 1;
+                bump_tev_desc.tevconf.clr_op = GX_TEV_SUB;
+                bump_tev_desc.tevconf.alpha_op = GX_TEV_SUB;
+                bump_tev_desc.tevconf.clr_clamp = GX_TRUE;
+                HSD_SetupTevStage(GC_ADDRESS_OF(bump_tev_desc));
+            }
+            if (GC_FALLS_THROUGH((tobj->flags & TEX_LIGHTMAP_SHADOW) != 0)) {
+                PTR(HSD_TObj) shadow = tobj;
+
+                /* both tests at the bottom only */
+                for (; GC_FALLS_THROUGH(shadow != NULL) && GC_TAKEN(TOBJ_COORD_SOURCE(shadow) == TEX_COORD_SHADOW);
+                     shadow = shadow->next) {
+                    shadow_tev_desc.stage = HSD_StateAssignTev();
+                    shadow_tev_desc.coord = shadow->coord;
+                    shadow_tev_desc.map = shadow->id;
+                    HSD_SetupTevStage(GC_ADDRESS_OF(shadow_tev_desc));
+                }
+                return;
+            }
+        }
+    }
+}
+
+/* Sets up the generation of the coordinates of a texture: from the position (shadow), from the normal (reflection,
+ * highlight), or from its own source, the texture's matrix then applied before the bump effect or after the
+ * generation. Only inlined in the original [hypothesis on the function]. */
+static inline void setup_coord_gen(PTR(HSD_TObj) tobj)
+{
+    switch (GC_PATH_SWITCH(TOBJ_COORD_SOURCE(tobj), coord_source_path)) {
+    case TEX_COORD_SHADOW:
+        GXSetTexCoordGen2(tobj->coord, GX_TG_MTX3x4, GX_TG_POS, GX_PNMTX0, GX_FALSE, tobj->mtxid);
+        break;
+    case TEX_COORD_REFLECTION:
+    case TEX_COORD_HILIGHT:
+        GXSetTexCoordGen2(tobj->coord, GX_TG_MTX3x4, GX_TG_NRM, GX_TEXMTX0, GX_TRUE, tobj->mtxid);
+        break;
+    default:
+        if (GC_FALLS_THROUGH((tobj->flags & TEX_BUMP) != 0))
+            GXSetTexCoordGen2(tobj->coord, GX_TG_MTX2x4, tobj->src, tobj->mtxid, GX_FALSE, GX_PTIDENTITY);
+        else
+            GXSetTexCoordGen2(tobj->coord, GX_TG_MTX2x4, tobj->src, GX_IDENTITY, GX_FALSE, tobj->mtxid);
+        break;
+    }
+}
+
+/* The first light of the diffuse lights' mask (0 if there is none). Only inlined in the original [hypothesis on the
+ * function]. */
+static inline s32 first_diffuse_light(void)
+{
+    s32 mask = HSD_LObjGetLightMaskDiffuse();
+    s32 light;
+
+    for (light = 0; light < BUMP_LIGHT_COUNT; light++) { /* unrolled by the original compiler: no branch of its own */
+        if (GC_TAKEN((mask & (1 << light)) != 0))
+            break;
+    }
+    if (GC_FALLS_THROUGH(light >= BUMP_LIGHT_COUNT))
+        light = 0;
+    return light;
+}
+
+/* The generated coordinate `coord` as the source of another one. The last coordinate cannot be a source: its entry of
+ * the original's jump table is the assertion's. Only inlined in the original. */
+static inline u32 HSD_TexCoordID2TexGenSrc(u32 coord)
+{
+    switch (GC_PATH_JUMP_TABLE(coord, GX_MAX_TEXCOORD)) {
+    case GX_TEXCOORD0:
+        return GX_TG_TEXCOORD0;
+    case GX_TEXCOORD1:
+        return GX_TG_TEXCOORD1;
+    case GX_TEXCOORD2:
+        return GX_TG_TEXCOORD2;
+    case GX_TEXCOORD3:
+        return GX_TG_TEXCOORD3;
+    case GX_TEXCOORD4:
+        return GX_TG_TEXCOORD4;
+    case GX_TEXCOORD5:
+        return GX_TG_TEXCOORD5;
+    case GX_TEXCOORD6:
+        return GX_TG_TEXCOORD6;
+    case GX_TEXCOORD7:
+    default:
+        TOBJ_ASSERT_FAILED(2065, GC_TEXT(tobj_0, "0"));
+        return GX_TG_TEXCOORD0;
+    }
+}
+
+/* Sets up the generation of the coordinates of each texture of the list that has a texture map. A bump texture takes
+ * two: its own, then the same moved along the first diffuse light. */
+void HSD_TObjSetupTextureCoordGen(PTR(HSD_TObj) tobj)
+{
+    for (; GC_TAKEN(tobj != NULL); tobj = tobj->next) { /* tested at the bottom only */
+        if (GC_FALLS_THROUGH(tobj->id != TOBJ_TEXMAP_NULL)) {
+            if (GC_FALLS_THROUGH((tobj->flags & TEX_BUMP) != 0)) {
+                s32 light;
+                u32 source;
+
+                setup_coord_gen(tobj);
+                light = first_diffuse_light();
+                source = HSD_TexCoordID2TexGenSrc(tobj->coord);
+                GXSetTexCoordGen2(tobj->coord + 1, bump_tex_gen_types[light], source, GX_IDENTITY, GX_FALSE,
+                                  GX_PTIDENTITY);
+            } else if (GC_FALLS_THROUGH(TOBJ_COORD_SOURCE(tobj) == TEX_COORD_TOON)) {
+                GXSetTexCoordGen2(tobj->coord, GX_TG_SRTG, tobj->src, GX_IDENTITY, GX_FALSE, GX_PTIDENTITY);
+            } else {
+                setup_coord_gen(tobj);
+            }
+        }
+    }
+}
+
+/* The first texture after `from` (from the head of the list being set up when `from` is null) whose coordinate source
+ * is `mapping`; null if none. */
+PTR(HSD_TObj) _HSD_TObjGetCurrentByType(PTR(HSD_TObj) from, u32 mapping)
+{
+    PTR(HSD_TObj) tobj;
+
+    if (GC_FALLS_THROUGH(from == NULL))
+        tobj = tobj_head;
+    else
+        tobj = from->next;
+    for (; GC_TAKEN(tobj != NULL); tobj = tobj->next) { /* tested at the bottom only */
+        if (GC_TAKEN(TOBJ_COORD_SOURCE(tobj) == mapping))
+            return tobj;
+    }
+    return NULL;
+}
+
+/* Starts the animation of a texture at `frame`, if the flags name the textures' animations. Only inlined in the
+ * functions written so far. */
+static inline void HSD_TObjReqAnimByFlags(PTR(HSD_TObj) tobj, f32 frame, u32 flags)
+{
+    if (GC_FALLS_THROUGH(tobj != NULL) && GC_FALLS_THROUGH((flags & TOBJ_ANIM) != 0))
+        HSD_AObjReqAnim(tobj->aobj, frame);
+}
+
+/* HSD_TObjReqAnimByFlags on each texture of the list. */
+void HSD_TObjReqAnimAllByFlags(PTR(HSD_TObj) tobj, f32 frame, u32 flags)
+{
+    PTR(HSD_TObj) tp;
+
+    if (GC_FALLS_THROUGH(tobj != NULL)) {
+        for (tp = tobj; GC_TAKEN(tp != NULL); tp = tp->next) /* tested at the bottom only */
+            HSD_TObjReqAnimByFlags(tp, frame, flags);
+    }
+}
+
+/* Removes the animation of a texture. Only inlined in the functions written so far. */
+static inline void HSD_TObjRemoveAnim(PTR(HSD_TObj) tobj)
+{
+    if (GC_FALLS_THROUGH(tobj != NULL)) {
+        HSD_AObjRemove(tobj->aobj);
+        tobj->aobj = NULL;
+    }
+}
+
+/* HSD_TObjRemoveAnim on each texture of the list. */
+void HSD_TObjRemoveAnimAll(PTR(HSD_TObj) tobj)
+{
+    PTR(HSD_TObj) tp;
+
+    if (GC_FALLS_THROUGH(tobj != NULL)) {
+        for (tp = tobj; GC_TAKEN(tp != NULL); tp = tp->next) /* tested at the bottom only */
+            HSD_TObjRemoveAnim(tp);
+    }
+}

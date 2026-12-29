@@ -7,7 +7,7 @@
 # it makes, charged where they run); a whole number when every call costs the same, otherwise the mean to 4 decimals
 # (the gateway charges it in 1/256 cycle and carries the remainder: a mean is off by at most 1/512 cycle per call).
 # Numbers about the game's code only, like the size column of functions.tsv. Path-dependent originals (least and most
-# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01), l4m3-o1 (mobj_setup_tev: load-game), fibd-o1 (mobj_release: new-game and load-game in GGTE01, new-game in GGTP01, with hsd_mobj_remove left recompiled so that its calls reach the comparison); mobj_info_init: the constant cost of its original's path graph (tools/decomp_path_cost.py, checked by tools/build.py), never called outside another comparison. l5m1-o1 (rows of aobj.c, lot 5 M1: new-game then load-game); hsd_aobj_free: called only by the decompiled HSD_AObjRemove (a direct call, never through the oracle), so never measured: its cell is the cycles of its path graph for a non-null animation (10..14, tools/decomp_path_cost.py), charged only after a path error since the gateway walks its graph. Lot 5 M2 (dobj.c): l5m2-o2 (load-game, which runs new-game first, US and PAL); dobj_release and dobj_info_init: the constant cost of their original's path graph (never called outside another comparison). Lot 6 M1b (texp.c): l6m1b-o1 (load-game, which runs new-game first, US and PAL) for the six rows of texp.c enabled then. Lot 6 M1c/M1e (texpdag.c): l6m1c-o2 and l6m1e-o1 (GGTE01) / l6m1e-o1p (GGTP01), load-game; Lot 6 M1f (texp.c): l6m1f-o2 (GGTE01) and l6m1f-o2p (GGTP01), load-game. Lot 6 M2 (class.c): l6m2b-o1 (GGTE01) and l6m2b-o1p (GGTP01), load-game, which runs new-game first; hsd_class_info_init: never called outside another comparison, its cost (39) is the constant cost of its original's path graph. Lot 6 M2c: get_memory_entry from l6m2c-o1 (GGTE01) and l6m2c-o1p (GGTP01), load-game, measured with its decompiled callers (hsd_alloc_mem_piece, hsd_free_mem_piece, hsd_class_destroy) left recompiled so that its calls reach the comparison; those three from l6m2b-o1 and l6m2b-o1p. Track B (ForeachAnim, aobj.c): hsd_foreach_anim from trbt-o1 (5 scenarios, 979 calls per version, the same cost on every call); cobj/lobj/dobj/jobj_foreach_anim: never called by any scenario, so never measured: their cell is the cycles of the shortest entry-to-return path of their original's graph (tools/decomp_path_cost.py, the path of a null object), charged only after a path error since the gateway walks their graph. Lot 7 (wobj.c): wobj_load, hsd_wobj_init, hsd_wobj_alloc from l7b-o1 (title-boot); wobj_release and wobj_info_init from l7c-o1 (load-game, which runs new-game first, US and PAL), measured with their decompiled callers left recompiled; the same label gives the rows of class.c enabled in lot 7 (hsd_init_class_info, hsd_class_alloc, hsd_is_descendant_of), and those of texp.c and texpdag.c (hsd_texp_free_list, hsd_texp_color_in_sub, hsd_texp_setup_tev, texpdag_assign_reg, texpdag_calc_distance); hsd_texp_make_dag from l7c-o2 (load-game, US and PAL).
+# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01), l4m3-o1 (mobj_setup_tev: load-game), fibd-o1 (mobj_release: new-game and load-game in GGTE01, new-game in GGTP01, with hsd_mobj_remove left recompiled so that its calls reach the comparison); mobj_info_init: the constant cost of its original's path graph (tools/decomp_path_cost.py, checked by tools/build.py), never called outside another comparison. l5m1-o1 (rows of aobj.c, lot 5 M1: new-game then load-game); hsd_aobj_free: called only by the decompiled HSD_AObjRemove (a direct call, never through the oracle), so never measured: its cell is the cycles of its path graph for a non-null animation (10..14, tools/decomp_path_cost.py), charged only after a path error since the gateway walks its graph. Lot 5 M2 (dobj.c): l5m2-o2 (load-game, which runs new-game first, US and PAL); dobj_release and dobj_info_init: the constant cost of their original's path graph (never called outside another comparison). Lot 6 M1b (texp.c): l6m1b-o1 (load-game, which runs new-game first, US and PAL) for the six rows of texp.c enabled then. Lot 6 M1c/M1e (texpdag.c): l6m1c-o2 and l6m1e-o1 (GGTE01) / l6m1e-o1p (GGTP01), load-game; Lot 6 M1f (texp.c): l6m1f-o2 (GGTE01) and l6m1f-o2p (GGTP01), load-game. Lot 6 M2 (class.c): l6m2b-o1 (GGTE01) and l6m2b-o1p (GGTP01), load-game, which runs new-game first; hsd_class_info_init: never called outside another comparison, its cost (39) is the constant cost of its original's path graph. Lot 6 M2c: get_memory_entry from l6m2c-o1 (GGTE01) and l6m2c-o1p (GGTP01), load-game, measured with its decompiled callers (hsd_alloc_mem_piece, hsd_free_mem_piece, hsd_class_destroy) left recompiled so that its calls reach the comparison; those three from l6m2b-o1 and l6m2b-o1p. Track B (ForeachAnim, aobj.c): hsd_foreach_anim from trbt-o1 (5 scenarios, 979 calls per version, the same cost on every call); cobj/lobj/dobj/jobj_foreach_anim: never called by any scenario, so never measured: their cell is the cycles of the shortest entry-to-return path of their original's graph (tools/decomp_path_cost.py, the path of a null object), charged only after a path error since the gateway walks their graph. Lot 7 (wobj.c): wobj_load, hsd_wobj_init, hsd_wobj_alloc from l7b-o1 (title-boot); wobj_release and wobj_info_init from l7c-o1 (load-game, which runs new-game first, US and PAL), measured with their decompiled callers left recompiled; the same label gives the rows of class.c enabled in lot 7 (hsd_init_class_info, hsd_class_alloc, hsd_is_descendant_of), and those of texp.c and texpdag.c (hsd_texp_free_list, hsd_texp_color_in_sub, hsd_texp_setup_tev, texpdag_assign_reg, texpdag_calc_distance); hsd_texp_make_dag from l7c-o2 (load-game, US and PAL). Lot 8 (the other HSD base units, from tobj.c to jobj.c): l8t-o1 (5 scenarios) and l8tx1 to l8tx15 (load-game, their decompiled callers left recompiled), US and PAL; obj_info_init: never called by any scenario, its cost (18) is the constant cost of its original's path graph.
 name	GGTP01	GGTE01
 mode_owner_is_mode_in_effect	9	9
 state_cell_is_state_active	6.0280	6.0318
@@ -199,6 +199,115 @@ hsd_texp_compile	224.5596	224.5132
 texpdag_assign_reg	352.8848	352.8795
 texpdag_calc_distance	203.2591	203.2591
 hsd_texp_make_dag	837.3035	837.2360
+hsd_obj_set_heap	7	7
+hsd_obj_get_heap_remain	13	13
+hsd_obj_alloc_add_free	50	50
+hsd_obj_alloc	33.2281	33.2580
+hsd_obj_alloc_init	87	87
+hsd_slist_prepend_list	17	17
+hsd_slist_remove	20	20
+hsd_mem_set_callbacks	24	24
+hsd_mem_alloc	13	13
+hsd_mem_get_remain	14	14
+hsd_free	14	14
+hsd_alloc	16	16
+hsd_vi_set_user_post_retrace_callback	22	22
+hsd_vi_set_user_gx_draw_done_callback	22	22
+hsd_vi_get_draw_done_waiting_flag	4	4
+hsd_vi_draw_done_xfb	44	44
+hsd_vi_set_configure	34	34
+hsd_vi_set_black	6	6
+hsd_pad_set_queue_type	16	16
+hsd_dvd_init	1	1
+hsd_allocate_xfb	83	83
+hsd_allocate_fifo	15	15
+hsd_mem_alloc_default_cb	18	18
+hsd_mem_free_default_cb	14	14
+hsd_mem_get_remain_default_cb	10	10
+hsd_get_heap	12	12
+hsd_start_render	28.1012	28.1181
+hsd_set_render_pixel_format	18	18
+hsd_set_init_parameter	53	53
+hsd_mtx_get_rotation_mtx	78	78
+hsd_mtx_get_scale	234	234
+hsd_mk_rotation_mtx	80	80
+hsd_mtx_srt	215.0129	214.7593
+hsd_mtx_srt_quat	144	144
+hsd_vec_alloc	16	16
+hsd_vec_free	14	14
+hsd_mtx_alloc	16	16
+hsd_mtx_free	14	14
+hsd_vec_init_alloc_data	13	13
+hsd_mtx_init_alloc_data	13	13
+hsd_get_nb_bits	141	141
+euler_to_quat	83	83
+quat_slerp	107.6340	107.6052
+hsd_robj_init_alloc_data	18	18
+hsd_robj_anim_all	14.0642	14.0684
+hsd_robj_remove_anim_all_by_flags	17.1054	17.1054
+hsd_robj_req_anim_all_by_flags	18.0993	18.1009
+hsd_cobj_set_reference_size	19	19
+hsd_cobj_set_interest	20	20
+hsd_cobj_set_eye_position	20	20
+hsd_cobj_get_fov	7	7
+hsd_cobj_set_fov	7	7
+hsd_cobj_set_near	4	4
+hsd_cobj_set_far	4	4
+hsd_cobj_set_scissorx4	7	7
+hsd_cobj_set_viewport	35	35
+hsd_cobj_set_viewportfx4	7	7
+hsd_cobj_set_projection_type	4	4
+hsd_cobj_set_ortho	9	9
+hsd_cobj_get_flags	2	2
+hsd_cobj_alloc	19	19
+cobj_init	30	30
+cobj_info_init	36	36
+tobj_info_init	42	42
+tobj_release	32	32
+tobj_init	24	24
+hsd_image_desc_alloc	19	19
+hsd_tobj_alloc	19	19
+hsd_tobj_remove_all	23.4071	23.4071
+hsd_tobj_setup_volatile_tev	28.0104	28.0228
+hsd_tobj_setup_texture_coord_gen	38.2259	38.2559
+hsd_tobj_req_anim_all_by_flags	29.0858	29.0219
+hsd_tobj_remove_anim_all	23.8815	23.8815
+hsd_fobj_remove	11	11
+hsd_fobj_free	12	12
+hsd_shadow_init	24	24
+hsd_zlist_set_sort_modes	3	3
+hsd_jobj_set_sptcl_callback	2	2
+obj_info_init	18	18
+hsd_randf	42	42
+hsd_randi	23	23
+hsd_archive_parse	5783	5783
+hsd_archive_get_public_address	39	39
+pobj_info_init	39	39
+pobj_release	37.2788	37.2788
+get_shape_vertex_xyz	49	49
+hsd_clear_vtx_desc	12	12
+hsd_pobj_count_vertices	338.3333	338.3333
+hsd_pobj_resolve_refs_all	61.0242	61.0242
+hsd_pobj_remove_all	34	34
+hsd_pobj_req_anim_all_by_flags	32.0111	32.0113
+hsd_pobj_remove_anim_all_by_flags	32.0108	32.0108
+hsd_jobj_check_depend	34.8792	35.4255
+hsd_jobj_mtx_is_dirty	18.4870	18.4616
+hsd_jobj_unref	44	44
+hsd_jobj_unref_this	12	12
+hsd_jobj_add_child	62.6902	62.6902
+hsd_jobj_set_flags	22.0009	22.0012
+hsd_jobj_clear_flags	27.4054	27.2832
+hsd_jobj_modify_flags	26	26
+hsd_jobj_alloc	19	19
+hsd_jobj_set_current	32	32
+resolve_ik_joint2	55	55
+hsd_jobj_set_mtx_dirty_sub	91.5342	86.4278
+hsd_jobj_set_dptcl_callback	2	2
+hsd_jobj_set_jsound_callback	2	2
+hsd_jobj_set_ptcl_target_callback	2	2
+jobj_init	27	27
+jobj_info_init	48	48
 # Path-dependent originals (charge exact only on average):
 #   hsd_cobj_mtx_is_dirty GGTP01: 7..18 cycles per call, mean 14.2927 over 78046 calls
 #   hsd_cobj_mtx_is_dirty GGTE01: 7..18 cycles per call, mean 14.1122 over 70402 calls
@@ -324,3 +433,53 @@ hsd_texp_make_dag	837.3035	837.2360
 #   texpdag_calc_distance GGTE01: 71..402 cycles per call, mean 203.2591 over 25024 calls
 #   hsd_texp_make_dag GGTP01: 225..2496 cycles per call, mean 837.3035 over 25024 calls
 #   hsd_texp_make_dag GGTE01: 225..2496 cycles per call, mean 837.2360 over 25022 calls
+#   hsd_obj_alloc GGTP01: 33..40 cycles per call, mean 33.2281 over 4045955 calls
+#   hsd_obj_alloc GGTE01: 33..40 cycles per call, mean 33.2580 over 3576869 calls
+#   hsd_obj_alloc_init GGTP01: 54..132 cycles per call, mean 87.0000 over 198 calls
+#   hsd_obj_alloc_init GGTE01: 54..132 cycles per call, mean 87.0000 over 198 calls
+#   hsd_start_render GGTP01: 28..37 cycles per call, mean 28.1012 over 190443 calls
+#   hsd_start_render GGTE01: 28..37 cycles per call, mean 28.1181 over 155609 calls
+#   hsd_mtx_srt GGTP01: 129..219 cycles per call, mean 215.0129 over 21825635 calls
+#   hsd_mtx_srt GGTE01: 129..219 cycles per call, mean 214.7593 over 19122628 calls
+#   quat_slerp GGTP01: 76..120 cycles per call, mean 107.6340 over 52020 calls
+#   quat_slerp GGTE01: 76..120 cycles per call, mean 107.6052 over 52020 calls
+#   hsd_robj_anim_all GGTP01: 14..29 cycles per call, mean 14.0642 over 78776265 calls
+#   hsd_robj_anim_all GGTE01: 14..29 cycles per call, mean 14.0684 over 72796773 calls
+#   hsd_robj_remove_anim_all_by_flags GGTP01: 17..31 cycles per call, mean 17.1054 over 30006 calls
+#   hsd_robj_remove_anim_all_by_flags GGTE01: 17..31 cycles per call, mean 17.1054 over 30006 calls
+#   hsd_robj_req_anim_all_by_flags GGTP01: 18..30 cycles per call, mean 18.0993 over 115336 calls
+#   hsd_robj_req_anim_all_by_flags GGTE01: 18..30 cycles per call, mean 18.1009 over 113428 calls
+#   hsd_tobj_remove_all GGTP01: 16..52 cycles per call, mean 23.4071 over 452 calls
+#   hsd_tobj_remove_all GGTE01: 16..52 cycles per call, mean 23.4071 over 452 calls
+#   hsd_tobj_setup_volatile_tev GGTP01: 18..60 cycles per call, mean 28.0104 over 3456898 calls
+#   hsd_tobj_setup_volatile_tev GGTE01: 18..60 cycles per call, mean 28.0228 over 3281930 calls
+#   hsd_tobj_setup_texture_coord_gen GGTP01: 16..70 cycles per call, mean 38.2259 over 57534940 calls
+#   hsd_tobj_setup_texture_coord_gen GGTE01: 16..70 cycles per call, mean 38.2559 over 54652890 calls
+#   hsd_tobj_req_anim_all_by_flags GGTP01: 17..42 cycles per call, mean 29.0858 over 5408 calls
+#   hsd_tobj_req_anim_all_by_flags GGTE01: 17..42 cycles per call, mean 29.0219 over 5292 calls
+#   hsd_tobj_remove_anim_all GGTP01: 14..35 cycles per call, mean 23.8815 over 5536 calls
+#   hsd_tobj_remove_anim_all GGTE01: 14..35 cycles per call, mean 23.8815 over 5536 calls
+#   pobj_release GGTP01: 37..46 cycles per call, mean 37.2788 over 452 calls
+#   pobj_release GGTE01: 37..46 cycles per call, mean 37.2788 over 452 calls
+#   hsd_pobj_count_vertices GGTP01: 161..592 cycles per call, mean 338.3333 over 12 calls
+#   hsd_pobj_count_vertices GGTE01: 161..592 cycles per call, mean 338.3333 over 12 calls
+#   hsd_pobj_resolve_refs_all GGTP01: 55..85 cycles per call, mean 61.0242 over 4456 calls
+#   hsd_pobj_resolve_refs_all GGTE01: 55..85 cycles per call, mean 61.0242 over 4456 calls
+#   hsd_pobj_req_anim_all_by_flags GGTP01: 32..42 cycles per call, mean 32.0111 over 10816 calls
+#   hsd_pobj_req_anim_all_by_flags GGTE01: 32..42 cycles per call, mean 32.0113 over 10584 calls
+#   hsd_pobj_remove_anim_all_by_flags GGTP01: 32..42 cycles per call, mean 32.0108 over 11072 calls
+#   hsd_pobj_remove_anim_all_by_flags GGTE01: 32..42 cycles per call, mean 32.0108 over 11072 calls
+#   hsd_jobj_check_depend GGTP01: 25..44 cycles per call, mean 34.8792 over 18365431 calls
+#   hsd_jobj_check_depend GGTE01: 25..44 cycles per call, mean 35.4255 over 17082682 calls
+#   hsd_jobj_mtx_is_dirty GGTP01: 18..19 cycles per call, mean 18.4870 over 24506804 calls
+#   hsd_jobj_mtx_is_dirty GGTE01: 18..19 cycles per call, mean 18.4616 over 22765601 calls
+#   hsd_jobj_add_child GGTP01: 46..227 cycles per call, mean 62.6902 over 64857 calls
+#   hsd_jobj_add_child GGTE01: 46..227 cycles per call, mean 62.6902 over 64857 calls
+#   hsd_jobj_set_flags GGTP01: 22..35 cycles per call, mean 22.0009 over 2292174 calls
+#   hsd_jobj_set_flags GGTE01: 22..35 cycles per call, mean 22.0012 over 1729124 calls
+#   hsd_jobj_clear_flags GGTP01: 22..35 cycles per call, mean 27.4054 over 240279 calls
+#   hsd_jobj_clear_flags GGTE01: 22..35 cycles per call, mean 27.2832 over 245833 calls
+#   hsd_jobj_set_current GGTP01: 28..36 cycles per call, mean 32.0000 over 16716584 calls
+#   hsd_jobj_set_current GGTE01: 28..36 cycles per call, mean 32.0000 over 15884484 calls
+#   hsd_jobj_set_mtx_dirty_sub GGTP01: 22..1260 cycles per call, mean 91.5342 over 5071664 calls
+#   hsd_jobj_set_mtx_dirty_sub GGTE01: 22..1260 cycles per call, mean 86.4278 over 4863105 calls

@@ -1,43 +1,21 @@
-// HSD object headers (sysdolphin): the class header and the reference-counted object header that every HSD object
-// starts with.
-//
-// Names and layout from cbr_decomp's class.h and object.h (https://github.com/eavpsp/cbr_decomp, folder
-// decomp_dtk_main/src/sysdolphin/baselib, CC0 1.0); doldecomp/melee's sysdolphin uses the same names (names only,
-// see the project rules). Checked on this game's code only through the offsets that the decompiled functions use
-// (static_asserts of each unit).
-#ifndef CHIBI_DECOMP_SYSDOLPHIN_BASELIB_OBJECT_H
-#define CHIBI_DECOMP_SYSDOLPHIN_BASELIB_OBJECT_H
+/* HSD reference-counted objects (sysdolphin, object.c): types of the unit, shared by object.c, its clang companion
+ * object_exports.cpp and the units whose class derives from this one.
+ *
+ * Names from cbr_decomp's object.h (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src/sysdolphin/
+ * baselib, CC0 1.0) and doldecomp/melee's sysdolphin (names only, project rules); no code or comment copied. The class
+ * record is class.c's (class.h). lobj.h and mobj.h describe the same header for their own units: a unit includes one
+ * of them only. */
+#ifndef HSD_OBJECT_H
+#define HSD_OBJECT_H
 
-#include "decomp/gc_mem.h"
+#include "decomp/gcsrc.h"
+#include "class.h"
 
-#include <cstddef>
-
-namespace hsd {
-
-using gc::be;
-using gc::ptr;
-using gc::u16;
-
-// Run-time class description of an HSD object (its name, allocator, virtual functions); not described here.
-struct HSD_ClassInfo;
-
-// Header of every HSD class object: a pointer to its class description.
-struct HSD_Class {
-    ptr<HSD_ClassInfo> class_info;
-};
-
-// Header of the reference-counted HSD objects (camera, light, joint, world objects...).
-struct HSD_Obj {
+/* Header of the reference-counted HSD objects (8 bytes). */
+typedef struct HSD_Obj {
     HSD_Class parent;
-    be<u16> ref_count;
-    be<u16> ref_count_individual;
-};
+    BE(u16) ref_count;
+    BE(u16) ref_count_individual;
+} HSD_Obj;
 
-#if !defined(GC_NATIVE_MEMORY)
-static_assert(sizeof(HSD_Class) == 4);
-static_assert(sizeof(HSD_Obj) == 8 && offsetof(HSD_Obj, ref_count) == 4);
-#endif
-
-} // namespace hsd
-
-#endif // CHIBI_DECOMP_SYSDOLPHIN_BASELIB_OBJECT_H
+#endif /* HSD_OBJECT_H */

@@ -1097,12 +1097,13 @@ def fpu_instructions(ranges: list[tuple[int, bytes]], address: int, size: int) -
 # code reader symbols.py), the generation of the block hooks and of the registration table (build.py), the
 # DolRecomp patch that compiles those hooks, the chassis that runs the original (runtime/core/cpu), the native OS
 # whose idle detection detaches a write journal during the original (runtime/core/hle/native_os.c), and the CMake
-# files that compile the oracle in (runtime/core/cmake/GcrtDecomp.cmake, the root CMakeLists.txt). The DolRecomp
-# checkout itself (commit and local changes, toolchain.git_head) is hashed too: it generates the code of the original.
+# files that compile the oracle in (runtime/core/cmake/GcrtDecomp.cmake, GcrtRecomp.cmake for the header of the
+# recompiled code, the root CMakeLists.txt). The DolRecomp checkout itself (commit and local changes,
+# toolchain.git_head) is hashed too: it generates the code of the original.
 ORACLE_HASHED_TOOLS = ["tools/decomp_functions.py", "tools/decomp_common.py", "tools/decomp_globals.py",
                        "tools/symbols.py", "tools/build.py",
                        "tools/patches/dolrecomp", "runtime/core/cpu", "runtime/core/hle/native_os.c",
-                       "runtime/core/cmake/GcrtDecomp.cmake", "CMakeLists.txt"]
+                       "runtime/core/cmake/GcrtDecomp.cmake", "runtime/core/cmake/GcrtRecomp.cmake", "CMakeLists.txt"]
 
 
 THREAD_SWITCHING_NATIVES = tc.ROOT / "runtime" / "core" / "hle" / "thread_switching_natives.txt"
@@ -1553,6 +1554,12 @@ class Flow:
     reached: set[int] = field(default_factory=set)      # instructions reached from the entry
     refused: str = ""                                   # why the flow is not complete ("" = complete)
 
+    def call(self, site: int) -> tuple[int, int | None, dict, dict] | None:
+        """The record of the call at `site` with what is known there on EVERY path, or None when the flow does not
+        reach it. `calls` holds one record per visit, in the order of the visits: the first one knows a single path,
+        the last one the merged state (function_flow visits an instruction again each time its state changes)."""
+        return next((c for c in reversed(self.calls) if c[0] == site), None)
+
 
 _FLOW_VOLATILE = (0, *range(3, 13))
 _FLOW_STORE_OTHER = {38, 39, 44, 45, 52, 53, 54, 55}    # stb(u), sth(u), stfs(u), stfd(u)
@@ -1820,7 +1827,7 @@ class ProgramIndex:
         """(function, flow, call record) of the direct call at `site`; record None when the flow does not reach it."""
         f = self.function_of(site)
         fl = self.flow(f)
-        rec = next((c for c in fl.calls if c[0] == site), None)
+        rec = fl.call(site)
         return f, fl, rec
 
 
@@ -1875,7 +1882,7 @@ def _class_tables(index: ProgramIndex, game_cfg: dict, version: str, register: s
         if f is None:
             return f"call to {register} at {site:08X} outside the functions of the DOL"
         fl = index.flow(f)
-        rec = next((c for c in fl.calls if c[0] == site), None)
+        rec = fl.call(site)
         if fl.refused or rec is None:
             return f"call to {register} at {site:08X}: flow of {f:08X} {fl.refused or 'does not reach it'}"
         t, p, s = (rec[2].get(r) for r in (r_table, r_parent, r_size))
@@ -2205,6 +2212,8 @@ def _copied_words(index: ProgramIndex, f: int, r: int, k: int) -> set[int] | str
     argument, _argument_prune)."""
     if index.address_taken(f):
         return f"the address of {f:08X} is taken: its callers are not all known"
+    if not index.calls.get(f):
+        return f"no call of {f:08X}, whose r{r} is stored, is known"
     out: set[int] = set()
     for site in index.calls.get(f, []):
         h = index.function_of(site)
@@ -2216,7 +2225,7 @@ def _copied_words(index: ProgramIndex, f: int, r: int, k: int) -> set[int] | str
         fl = index.flow(h, prune=prune, key="pruned" if prune else None)
         if fl.refused:
             return f"flow of {h:08X}, which calls {f:08X}: {fl.refused}"
-        rec = next((c for c in fl.calls if c[0] == site), None)
+        rec = fl.call(site)
         if rec is None:
             continue                                     # never reached: the switch case is never selected
         p = rec[2].get(r)
@@ -2243,7 +2252,7 @@ def _argument_prune(index: ProgramIndex, h: int) -> Callable | None | str:
     for site in index.calls.get(h, []):
         g = index.function_of(site)
         fl = index.flow(g) if g is not None else None
-        rec = next((c for c in fl.calls if c[0] == site), None) if fl and not fl.refused else None
+        rec = fl.call(site) if fl and not fl.refused else None
         for r in range(3, 11):
             v = rec[2].get(r) if rec else None
             if values[r] is not None and v and v[0] == "c":
@@ -2521,7 +2530,7 @@ class ArgumentTargets:
                 out.append((-1, "unknown", f"call of {h:08X} at {site:08X} outside the functions of the DOL"))
                 continue
             fl = index.flow(g)
-            rec = next((c for c in fl.calls if c[0] == site), None)
+            rec = fl.call(site)
             if fl.refused or rec is None:
                 out.append((g, "unknown", f"flow of {g:08X}: {fl.refused or 'does not reach the call'}"))
                 continue
@@ -2646,13 +2655,15 @@ def _constant_argument_targets(index: ProgramIndex, holder: int, register: int) 
         seen.add((h, r))
         if index.address_taken(h) or index.tail_jumps(h):
             return f"{h:08X} may be called otherwise than by a bl (address taken or entered by a jump)"
+        if not index.calls.get(h):
+            return f"no call of {h:08X}, which receives the function in r{r}, is known"
         for site in index.calls.get(h, []):
             g = index.function_of(site)
             if g is None:
                 v = _straight_value(index, site, r)
             else:
                 fl = index.flow(g)
-                rec = next((c for c in fl.calls if c[0] == site), None)
+                rec = fl.call(site)
                 if fl.refused or rec is None:
                     return f"flow of {g:08X}: {fl.refused or 'does not reach the call'} at {site:08X}"
                 v = rec[2].get(r)
@@ -2745,8 +2756,8 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
         elif row["kind"] == "argument" or row["kind"] == "constant_argument":
             f = index.function_of(site)
             fl = index.flow(f) if f is not None else None
-            rec = next((c for c in fl.calls if c[0] == site and c[1] is None), None) if fl and not fl.refused else None
-            v = rec[2].get(12) if rec else None
+            rec = fl.call(site) if fl and not fl.refused else None
+            v = rec[2].get(12) if rec and rec[1] is None else None
             if not (v and v[0] == "in" and 3 <= v[1] <= 10 and v[2] == 0):
                 errors.append(f"{where}: r12 at the call is {v}, not an argument the function received "
                               f"({fl.refused if fl is not None else 'no function holds the site'})")
@@ -2804,8 +2815,8 @@ def indirect_call_targets(game_cfg: dict, version: str, dol: Path, layout: list[
                 cell = fl.loads.get(load) if fl is not None and not fl.refused and load is not None else None
                 if load is None and fl is not None and not fl.refused:
                     # Lot 4 M2: a load the shape check refuses (a test of r12 between): the value of r12 at the call.
-                    rec = next((c for c in fl.calls if c[0] == site and c[1] is None), None)
-                    held = rec[2].get(12) if rec else None
+                    rec = fl.call(site)
+                    held = rec[2].get(12) if rec and rec[1] is None else None
                     cell = ("c", held[1]) if held and held[0] == "g" else None
                 found = (_stored_targets(index, cell[1]) if cell and cell[0] == "c"
                          else f"the pointer is not read from a constant address ({cell}; "
