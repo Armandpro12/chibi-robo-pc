@@ -308,6 +308,604 @@ hsd_jobj_set_jsound_callback	2	2
 hsd_jobj_set_ptcl_target_callback	2	2
 jobj_init	27	27
 jobj_info_init	48	48
+hsd_id_init_alloc_data	13	13
+ps_link_init	55	55
+hsd_audio_sfx_count_playing	16	16
+hsd_synth_stream_set_params	31	31
+ct_10_menu_cursor_fv	16	16
+ct_14_x_obj_h_box_member_fv	13	13
+ct_14_x_obj_attachment_fv	16	16
+hsd_viewing_rect_add_rect	50	50
+hsd_shadow_alloc	68	68
+hsd_shadow_init_alloc_data	13	13
+hsd_zlist_init_alloc_data	13	13
+mk_h_bill_board_mtx	107	107
+cobj_release	36	36
+jobj_release	36	36
+hsd_pad_stick_to_buttons	23	23
+hsd_fobj_init_alloc_data	13	13
+hsd_fobj_alloc	20	20
+hsd_list_init_alloc_data	18	18
+hsd_robj_alloc	20	20
+hsd_state_invalidate	65.3399	65.3297
+hsd_state_invalidate_render_mode	22	22
+hsd_state_invalidate_vtx_attr	9	9
+hsd_state_invalidate_primitive	7	7
+hsd_state_set_alpha_update	19	19
+hsd_state_set_color_update	16	16
+hsd_state_set_point_size	21.0634	21.0592
+hsd_state_set_z_mode	32.5274	32.3860
+hsd_state_set_cull_mode	14.0517	14.0510
+hsd_state_set_line_width	21.3912	21.4267
+hsd_set_material_shininess	4	4
+hsd_set_material_color	26.9781	26.9838
+hsd_setup_render_mode_with_custom_pe	25	25
+hsd_setup_pe_mode	109.3845	108.8760
+hsd_setup_channel_mode	81.8082	80.3709
+setup_tev_reg	106.9189	106.8493
+setup_chan_reg	11	11
+ps_setup_tev_common	77	77
+hsd_pad_rumble_init	78	78
+hsd_id_setup	13	13
+hsd_id_insert_to_table	68.4766	68.5840
+hsd_id_remove_by_id_from_table	51.1994	51.1994
+ps_init_data_bank_locate	5605	5605
+ps_init_data_bank	65	65
+ps_init_particle	483	483
+ps_delete_pnt_jobjwith_particle	15	15
+ps_read_unaligned_float	14	14
+ps_deflect_particle_velocity	142	142
+ps_init_generator	1427	1427
+ps_init_app_srt	1327	1327
+ps_add_generator_app_srt_begin	38	38
+ps_list_delete	34.0146	34.0146
+ps_list_get_first	22	22
+ps_list_sort_by_kind	136.5610	165.9557
+ax_driver_unlink	43	43
+hsd_audio_sfx_set_volume_ex	91.8750	91.8750
+hsd_audio_setup_sound_tables	6784	6784
+hsd_audio_p_stream_fade_volume_all	42	42
+hsd_audio_p_stream_set_pitch_all	79	79
+hsd_audio_p_stream_is_started	9	9
+hsd_audio_p_stream_set_loop_range_all	40	40
+hsd_dvd_sche_set_slots	18	18
+hsd_dvd_sche_set_slot_callback	36	36
+hsd_synth_set_heap_callbacks	3	3
+hsd_synth_alloc	20	20
+hsd_synth_sfx_get_pending_load_count	4	4
+hsd_synth_sfx_allocate_bank	20	20
+hsd_synth_sfx_check_playing	34.4000	38.8000
+hsd_synth_sfx_fade_volume	76.0668	76.0802
+hsd_synth_sfx_update_pitch	64.1200	64.4091
+hsd_synth_sfx_set_pitch_ratio	57	57
+hsd_synth_sfx_update_volume	23.9592	23.9175
+hsd_synth_sfx_update_all_mix	23	23
+hsd_synth_sfx_update_mix	107.9221	111.1438
+hsd_synth_sfx_clear_mixes	45	45
+hsd_synth_sfx_set_driver_inactivated_callback	2	2
+hsd_synth_sfx_set_driver_master_clock_callback	2	2
+hsd_synth_sfx_set_driver_pause_callback	2	2
+c_camera_action_area_get_global_distance	4	4
+c_camera_action_anim_no_op1	1	1
+c_camera_action_default_no_op5	1	1
+c_camera_action_anim_no_op6	1	1
+c_camera_action_set_vec_a	4	4
+c_camera_action_set_vec_b	4	4
+c_camera_action_set_vec_c	4	4
+c_camera_action_set_float30	2	2
+c_camera_action_set_float34	2	2
+c_camera_action_return_zero18	2	2
+c_camera_action_get_result	2	2
+c_camera_action_get_constant20	2	2
+c_camera_action_return_zero21	2	2
+c_interpolation_ease_out_divide_start	9	9
+c_interpolation_ease_out_divide_update	36	36
+c_interpolation_ease_out_divide_get_value	2	2
+dt_5_c_jobj_fv	33	33
+c_jobj_set_translate	36.2149	36.0928
+c_jobj_set_scale_xyz	56.6323	56.5686
+c_jobj_set_scale	36.1194	36.0005
+c_jobj_set_rotation	36.1723	36.1830
+ct_10_fb_mirror_ex_fv	23	23
+ct_18_c_interpolation_none_fv	7	7
+ct_27_c_interpolation_ease_out_divide_fv	7	7
+ct_21_c_interpolation_ease_out_fv	7	7
+ct_20_c_interpolation_linear_fv	7	7
+ct_23_c_interpolation_ease_in_out_fv	7	7
+ct_7_c_tex_obj_fv	4	4
+ct_7_c_sprite_fv	10	10
+ct_12_cursor_holder_fv	13	13
+ct_6_cursor_fv	16	16
+ct_4_x_obj_fv	65	65
+ct_9_cx_obj_intp_fv	36	36
+ct_5_cx_obj_fv	68	68
+ct_11_cobj_archive_fv	16	16
+ct_4_c_vec_fv	4	4
+ct_10_c_generator_fv	8	8
+ct_5_c_file_fv	12	12
+ct_6_menu_ex_fv	17	17
+ct_6_c_light_fv	27	27
+ct_10_c_stopwatch_fv	4	4
+ct_7_c_camera_fv	11	11
+ct_10_c_gs_channel_fv	4	4
+ct_11_c_gs_tev_stage_fv	4	4
+sinit_game_cpp	10	10
+c_light_set_interest	13	13
+c_camera_set_scale	14	14
+c_camera_set_vec_b4	4	4
+init_dvd	12	12
+init_aram	13	13
+vi_draw_done_xfb	9	9
+ct_8_x_obj_free_fv	16	16
+ct_8_x_obj_h_box_fv	18	18
+ct_8_x_obj_dust_fv	19	19
+ct_9_x_obj_flags_fv	18	18
+ct_14_x_obj_spider_boss_fv	24	24
+ct_15_x_obj_spider_small_fv	30	30
+ct_10_x_obj_spider_fv	34	34
+ct_8_c_vec_pair_fv	5	5
+ct_13_x_obj_actor_deca_fv	23	23
+ct_9_x_obj_actor_fv	24	24
+ct_12_x_obj_actor_tao_fv	21	21
+ct_13_x_obj_actor_papa_fv	21	21
+ct_13_x_obj_actor_mama_fv	21	21
+ct_14_x_obj_actor_jenny_fv	23	23
+ct_12_x_obj_actor_toy_fv	33	33
+ct_12_x_obj_leticker_fv	19	19
+ct_8_x_obj_item_fv	19	19
+ct_8_x_obj_coin_fv	19	19
+ct_9_x_obj_sound_fv	19	19
+ct_10_c_ptcl_dust3_fv	12	12
+ct_10_x_obj_holder_fv	14	14
+ct_6_x_obj_ox_fv	16	16
+ct_9_x_obj_radar_fv	16	16
+ct_10_x_obj_popper_fv	16	16
+ct_10_x_obj_copter_fv	16	16
+ct_11_x_obj_wire_eff_fv	16	16
+ct_29_c_interpolation_ease_in_out_holder_fv	11	11
+ct_10_c_scrn_color_fv	17	17
+ct_10_c_ptcl_dust2_fv	12	12
+ct_7_c_trigon_fv	6	6
+ct_10_x_obj_camera_fv	26	26
+sinit_xobjs_cpp	67	67
+hsd_viewing_rect_check	27	27
+hsd_shadow_delete_object	17	17
+hsd_shadow_set_active	53	53
+hsd_shadow_set_size	82	82
+zlist_sort	35.3201	37.2461
+hsd_zlist_sort	21	21
+hsd_zlist_clear	43.2104	44.7124
+hsd_gx_init	100	100
+hsd_os_init	77	77
+hsd_obj_init	18	18
+hsd_cobj_get_inv_viewing_mtx_ptr_direct	16.9755	16.9640
+hsd_vi_copy_efb2_xfb_ptr	88	88
+hsd_vi_init	413	414
+make_texture_mtx	129.1065	129.1065
+hsd_jobj_remove_anim_by_flags	32	32
+hsd_jobj_remove_anim_all_by_flags	320.9167	320.9167
+hsd_jobj_remove_anim_all	10	10
+hsd_jobj_req_anim_by_flags	35	35
+hsd_jobj_req_anim_all_by_flags	307.3582	307.5600
+hsd_jobj_req_anim	30	30
+hsd_pad_clamp_sticks	141.3738	141.8535
+hsd_pad_renew_master_status	574.0935	574.0754
+hsd_pad_renew_game_status	233.0935	233.0754
+hsd_pad_init	480	480
+hsd_fobj_req_anim_all	172.3895	168.0086
+hsd_fobj_load_desc	97.2350	97.2562
+hsd_slist_alloc_and_prepend	29	29
+x_obj_map_reset	40	40
+c_scrn_roboeyes_update	18.0909	18.1054
+c_scrn_roboeyes_clear	28	28
+c_scrn_wipe_update	19.1110	19.6827
+c_scrn_wipe_clear	26	26
+c_scrn_color_update	19.3581	19.4943
+screen_shake_update	18	18
+c_vec_divide	77	77
+c_vec_subtract	34	34
+screen_shake_clear	13	13
+c_ptcl_one_clear	4	4
+particle_set_clear_all	411.8780	411.8780
+c_vec_multiply	32	32
+x_obj_select_highest_shape	54.8394	54.8477
+x_obj_update_shape_heights	440.2686	454.9394
+x_obj_disable_shapes	49.7090	49.7077
+c_vec_half_angle	28	28
+x_obj_fade_colors	69.2248	69.3652
+jobj_set_dst_alpha	31.6667	34.3333
+x_obj_reset	55	55
+x_obj_camera_reset	3	3
+x_obj_light_reset	12	12
+x_obj_actor_clear_motion	6	6
+x_obj_actor_get_angle_limit	2	2
+x_obj_actor_request_value	8	8
+x_obj_actor_reset_state	119	119
+x_obj_actor_reset	129	129
+x_obj_actor3_swing	54	54
+sinit_xobjactor3_cpp	186	186
+x_obj_actor_toy_clear_state_method	9	9
+c_jobj_set_jobj	49	49
+x_obj_actor_toy_update_part_visibility	179	179
+ct_5_c_jobj_fv	21	21
+x_obj_actor_jenny_clear_state_method	9	9
+x_obj_actor_jenny_state_no_op	1	1
+x_obj_actor_jenny_reset_action	65	65
+x_obj_actor_mama_clear_state_method	9	9
+x_obj_actor_mama_state_no_op	1	1
+x_obj_actor_mama_reset_action	34	34
+x_obj_actor_papa_clear_state_method	9	9
+x_obj_actor_papa_state_no_op	1	1
+x_obj_actor_papa_reset_action	36	36
+x_obj_actor_tao_clear_state_method	9	9
+x_obj_actor_tao_find_joint	66	66
+x_obj_actor_tao_state_no_op	1	1
+x_obj_actor_tao_reset_action	50	50
+x_obj_attachment_reset	9	9
+x_obj_attachment_set_value	2	2
+x_obj_wire_eff_reset	25	25
+wire_get_point	15	15
+x_obj_plug_reset_state	10	10
+wire_set_dst_alpha	7	7
+wire_set_end	8.6983	8.7086
+wire_place_in_circle	1264	1264
+ct_9_wire_point_fv	6	6
+item_list_remove_empty	148307.7073	148306.8642
+item_list_find	1094.9911	1094.9911
+robot_stats_add_rank	11	11
+robot_stats_reset	603	603
+x_obj_sound_reset	22	22
+x_obj_dust_get_flag_number	16.9159	16.9675
+x_obj_coin_get_flag_number	16.8673	16.7855
+x_obj_item_get_flag_number	16.7735	16.7735
+x_obj_flags_clear_shared_flags	142	142
+sinit_xobjitem_cpp	36	36
+x_obj_leticker_reset	39	39
+sinit_xobjleticker_cpp	31	31
+x_obj_army_reset	56	56
+sinit_xobjarmy_cpp	20	20
+x_obj_spider_clear_shared_records	1522	1522
+x_obj_spider_reset	67	67
+sinit_xobjspider_cpp	96	96
+ct_7_c_status_fv	6	6
+spiral_streaks_update	46	46
+keyed_values_set	14	14
+c_jobj_set_child_translate	132.3759	132.4021
+c_jobj_get_grandchild_translate	18	18
+c_jobj_get_child_translate	47	47
+fpclassifyf	14.5399	14.5346
+chr_state_is_a	5	5
+ct_4_c_vec_frc3_vec	10	10
+chr_state_is_b	5	5
+chr_state_is_c	5	5
+as_4_c_vec_frc3_vec	7	7
+chr_state_is_d	5	5
+ct_4_c_vec_frc4_c_vec	10	10
+x_obj_has_status_bit0	13	13
+evt_command_is_sfx_playing	17	17
+chr_input_get_stick_length	28	28
+c_status_clear	3	3
+vec_group_is_vec_b_rising	6	6
+c_game_get_object_count	3	3
+x_obj_get_selected_height	2	2
+vec_group_set_vec_ay	2	2
+c_game_get_group_object_count	7	7
+x_obj_chr_test_flags_a	3	3
+c_game_get_group_short	9	9
+x_obj_get_touched_shape_height	5	5
+x_obj_get_float6_f8	2	2
+vec_distance_xz	32	32
+cx_obj_get_word38	2	2
+c_game_get_group_object	9	9
+c_jobj_find_child	105.4005	105.2915
+shape_table_get_offset	95	95
+shape_table_get_size	95	95
+vec_group_copy_vec_a	7	7
+vec_set	4	4
+chr_state_always_a	2	2
+chr_state_always_b	2	2
+chr_state_is0_or6_or9	7.0062	7.0069
+chr_state_always_c	2	2
+chr_state_always_d	2	2
+chr_state_is0_or10_a	7	7
+chr_state_is0_or11	7	7
+chr_state_is0_or4	7.0007	7.0004
+chr_state_is0	4	4
+chr_state_always_e	2	2
+vec_normalize	14	14
+chr_state_is_e	5	5
+chr_state_is_f	5	5
+chr_state_is0_or9_or10_or11	7	7
+chr_state_is0_or10_or11	7	7
+chr_state_is0_or10_b	7.0015	7.0018
+c_game_get_word8580	3	3
+x_obj_chr_get_word_d3_c	2	2
+c_game_get_entry_d0	10	10
+vec_group_set_vec_by	2	2
+chr_state_is_g	5	5
+c_game_is_blocked	6	6
+chr_state_is_h	5	5
+vec_distance	9	9
+chr_state_no_op	1	1
+c_game_test_flags	5	5
+vec_group_set_y_and_vec_ay	3	3
+vec_group_set_with_vec_a	7	7
+vec_set_z	2	2
+vec_set_x	2	2
+vec_group_set_vec_bz	2	2
+vec_group_set_vec_bx	2	2
+vec_group_get_vec_b	2	2
+vec_length	9	9
+vec_group_get_vec_a	2	2
+vec_group_set_vec_az	2	2
+vec_group_set_vec_ax	2	2
+cosf	10	10
+sinf	10	10
+chr_state_is_i	5	5
+x_obj_get_vec_a	2	2
+cx_obj_get_group1	2	2
+c_game_get_object	5	5
+chr_state_is_j	5	5
+ct_4_c_vec_ffff	7	7
+x_obj_chr_test_flags_b	3	3
+c_game_is_flag1_alone_set	28.0491	28.0499
+x_obj_chr_update_sliding_value	64.1123	64.0659
+x_obj_chr_reset_sliding_value	6	6
+c_jobj_get_child_translate_copy	12	12
+x_obj_spider_boss_reset	15	15
+sinit_xobjspiderboss_cpp	58	58
+dt_4_c_vec_fv	18	18
+c_game_get_mode8	22.0717	22.2553
+get_motion_camera	3	3
+c_game_get_word_before_flags	2	2
+c_game_get_camera	2	2
+c_game_get_member14	2	2
+x_obj_no_op46	1	1
+c_light_set_position	13	13
+c_camera_set_vec_a4	4	4
+c_vec_add	34	34
+c_game_list_active_objects	13140.3956	13140.3956
+c_game_select_lights	114.5349	114.5349
+c_camera_set_scissor	9	9
+c_camera_set_viewport	9	9
+c_scrn_fade_no_op1	1	1
+c_camera_set_fov	10	10
+c_camera_set_float_e4	2	2
+fb_subwin_clear	5	5
+c_camera_set_vec94	4	4
+fb_mirror_no_op1	1	1
+c_msg_queue_create	22	22
+cobj_archive_find_free	415.0114	415.0114
+cursor_set_scale_xyz	79	79
+cursor_set_scale	57	57
+x_obj_no_op35	1	1
+x_obj_return_second_argument62	2	2
+x_obj_get_anm_queue_word	2	2
+cx_obj_set_rotation_y	53.7172	53.5108
+cx_obj_set_rotation_z	28	28
+cx_obj_set_translate_xyz	78.8879	78.8224
+cx_obj_set_translate	74.4865	74.4723
+cx_obj_set_rotation	79.0304	78.9432
+vec_history_clear	7	7
+cx_obj_set_scale_xyz	55.9563	55.9564
+cx_obj_set_scale	58.6539	58.6478
+sound_get_volume_at_distance	30.2050	30.0306
+sound_set_volume	21.0020	21.0020
+sound_is_sfx_playing	36.1808	36.2327
+x_obj_demo_reset	26	26
+card_screen_check_read	70.8000	70.8000
+sinit_xobjdemo_cpp	234	234
+c_interpolation_ease_in_out_get_value	2	2
+c_interpolation_ease_in_out_update	29.0718	29.0693
+c_interpolation_ease_in_out_start	33	33
+cam_info_set_build	83348.5116	83348.5116
+ct_8_cam_point_fv	6	6
+ct_8_cam_group_fv	4	4
+c_camera_action_map_return_eleven19	2	2
+c_camera_action_map_get_word40	2	2
+c_camera_action_map_get_constant20	2	2
+c_camera_action_map_reset_view	78	78
+c_camera_action_map_choose_wall_ends	19	19
+c_camera_action_map_find_nearest_point	25	25
+c_camera_action_map_get_nearest_point	29	29
+c_camera_action_map_set_vec48	16	16
+c_camera_action_map_set_vec_d8	16	16
+c_game_get_entry_bc	10	10
+sinit_ccameraactionmap2_cpp	68	68
+globals_get_text	10	10
+globals_get_section4_c_value	20	20
+globals_get_section38_data	28	28
+globals_get_section2_c_data	28	28
+globals_resolve_offset	28.6805	28.6788
+globals_block_f8_contains	11.3399	11.3335
+globals_get_block_f8_entry	18	18
+globals_get_block_f4_entry	15.4979	14.6687
+c_game_get14_or_zero	14	14
+globals_get_section18_value	27	27
+globals_get_section10_value	27	27
+globals_get_section08_value	27	27
+globals_get_section00_value	27	27
+globals_is_loaded	7	7
+globals_get_record_a	7	7
+globals_get_record_b	7	7
+globals_get_info_of_record	11.0250	11.0250
+globals_get_slot_short	7	7
+stage_get_word1_a8	4	4
+stage_get_word1_a4	4	4
+stage_get_word1_a0	4	4
+stage_get_word19_c	4	4
+stage_get_word188	4	4
+stage_get_word184	4	4
+stage_get_entry180	18.0768	18.0768
+stage_get_file_data	4	4
+stage_get_coord_entry	8	8
+stage_get_env_info	4	4
+stage_is_loaded	7	7
+globals_count_named_entries	68	68
+sinit_globals_cpp	75	75
+object_pairs_add	45.9524	45.9524
+chr_action_no_op	1	1
+chr_action_update_ring	13	13
+chr_action_stop_with_tool3	8	8
+chr_action_set_speed_by_state	13	13
+chr_glow_update	6	6
+chr_action_leave_state5	5	5
+chr_action_choose_ring	7	7
+chr_action_stop	3.0022	3.0012
+cx_obj_read_joint_groups	74	74
+chr_target_is_subtype38	15.0302	15.0462
+chr_target_is_subtype16	15.0920	15.1310
+chr_target_is_subtype15	15.0295	15.0436
+chr_target_is_subtype10	15.0302	15.0461
+c_pad_one_update	147.0381	147.0472
+c_pad_one_reset	22	22
+c_tpl_read_check	390.3529	368.7778
+c_tex_obj_init	33	33
+tpl_alloc_from_file_heap	11	11
+particle_bank_start_generator	124.8444	124.8444
+sorted_record_compare_key	6.7073	6.7073
+hsd_jobj_count_vertices	58	58
+toon_texture_make	25852	25852
+vtx_desc_get_vertex_size	81.4733	83.4733
+ct_4_c_pad_f_uc	12	12
+pad_renew_callback	9	9
+ct_7_c_pad_one_fv	4	4
+primitive_transform_load	84.1043	83.7956
+lines_intersect_xz	66.7943	66.8381
+triangle_get_edge_perpendicular	33	33
+triangle_project_along_y	138	138
+quad_contains_xz	98.9134	98.9574
+triangle_contains_xz	80.1517	80.1080
+triangle_get_normal	27	27
+jobj_blend_tree	804.0311	803.0473
+jobj_blend	220.1307	220.1307
+jobj_copy_tree	39	39
+jobj_copy_transform	118	118
+jobj_reset_tree	324.6552	324.6552
+hsd_jobj_set_mtx_dirty	23	23
+jobj_reset	50	50
+jobj_use_quaternion_tree	183.6377	183.0918
+hsd_jobj_set_rotation	40	40
+hsd_jobj_get_rotation	25	25
+quaternion_copy	9	9
+jobj_use_quaternion	32.0672	32.0672
+jobj_find_pobj_anim	194.6022	194.4619
+hsd_dobj_get_next	4	4
+hsd_dobj_get_pobj	4	4
+jobj_find_mobj_anim	219.2198	219.0559
+hsd_dobj_get_mobj	4	4
+jobj_find_jobj_anim	79.7923	79.8685
+aram_get_free_size	17	17
+heap_set_block_name	695.7018	695.7018
+heap_get_block_name	666.4173	666.4173
+heap_merge_free_blocks	18597.5714	18597.5714
+heap_free_block	464.9137	464.9137
+heap_alloc_named	973.0617	986.7854
+heap_init	5522	5522
+joint_turn_update	22.0510	22.0920
+joint_turn_init	96.4390	96.4390
+cx_obj_intp_reset_joints	117	117
+cx_obj_intp_add_joint_value	26.3768	26.4251
+cx_obj_remove_animation	12	12
+cx_obj_turn_to_y	7.5668	7.5822
+cx_obj_update_scale	64.0006	64.0007
+cx_obj_update_translate	64.1053	64.1055
+cx_obj_update_rotation	68.4008	68.4190
+x_cobj_info_init	23	23
+cobj_vec_update	31.1616	31.1780
+jobj_clear_pobj_flags	35.3064	35.0385
+jobj_set_pobj_flags	35.3064	35.0385
+jobj_clear_mobj_flags	42.3006	42.2880
+jobj_set_mobj_flags	41.4672	41.4672
+cj_archive_find_anim_joint	149	149
+cj_archive_set_scene	274.7049	274.7002
+count_one	4	4
+triangle_ref_get_vertices	35.3447	35.3351
+c_light_detach	163.4536	163.4536
+c_light_init	78.3333	78.3333
+c_shadow_add_rect	10	10
+c_shadow_init	55.8065	55.8065
+c_stack_allocate	24	24
+c_camera_set_vec_c4	4	4
+c_camera_update_distance	15	15
+c_camera_update_angles	86.9735	86.9702
+c_camera_update_eye_from_angles	57	57
+c_camera_set_scissor_from_mode	18	18
+c_camera_set_viewport_from_mode	83.7031	82.7807
+c_camera_detach	119	119
+cgx_channels_apply	13.1258	13.1138
+cgx_tev_apply	46.3790	46.2853
+cgx_tev_set_preset	14.9603	14.7476
+cgx_tev_set_order	29.3999	29.2243
+cgx_tev_init	82.3333	82.3333
+cgx_pixel_apply	45.6958	45.5129
+cgx_pixel_set_line_width	5	5
+cgx_pixel_set_cull_mode	4	4
+cgx_pixel_set_dst_alpha	18.2673	18.2791
+cgx_pixel_set_z_mode	26.7246	26.9540
+cgx_pixel_set_alpha_compare	19.3126	19.6363
+cgx_pixel_set_blend_mode	18.6894	18.5797
+cgx_pixel_set_alpha_update	17.2142	17.2628
+cgx_pixel_set_color_update	24.8829	24.6760
+primitive_transform_draw_cylinder	22	22
+loaded_module_report	22.9302	22.9302
+c_mem_card_get_result_name	14.8173	14.8173
+c_mem_card_set_status	22	22
+c_mem_card_get_status	22	22
+c_mem_card_get_free_blocks	80	80
+c_mem_card_write	29	29
+c_mem_card_read	32	32
+c_mem_card_close	17	17
+c_mem_card_open	22	22
+c_mem_card_create	26	26
+c_mem_card_check	17	17
+c_mem_card_unmount	17	17
+c_mem_card_mount	23	23
+c_mem_card_probe_once	16	16
+c_mem_card_probe	28	28
+c_mem_card_init	14	14
+start_record_init	20	20
+hsd_fog_apply	32	32
+hsd_pad_rumble_interpret	74	74
+hsd_robj_resolve_refs_all	21.1199	21.1199
+hsd_robj_load_desc	15.2062	15.2060
+hsd_robj_remove_all	19	19
+hsd_jobj_make_position_mtx	20.0385	20.0410
+hsd_jobj_resolve_refs	35	35
+hsd_jobj_resolve_refs_all	192.9358	192.9358
+hsd_jobj_set_flags_all	265.7298	220.5853
+hsd_jobj_clear_flags_all	145.1704	152.0454
+jobj_release_child	257	259
+hsd_viewing_rect_init	123	123
+hsd_tobj_assign_resources	136.9580	119.8908
+tobj_update_func	34.6943	35.2290
+ct_13_sprite_and_tile_fv	14	14
+menu_index_of_latest	15	15
+menu_save_reset	13	13
+as_7_c_tex_obj_frc7_c_tex_obj	156	156
+c_menu_reset	11	11
+x_obj_get_start_position	102	102
+ct_11_status_entry_fv	6	6
+hud_gauge_show	10	10
+hud_panel_show	10.2083	10.2083
+info_point_set_third_state2	5	5
+info_point_hide_all	11	11
+sinit_menucursor_cpp	36	36
+evt_command_push_stack_top	9	9
+evt_do_nothing	1	1
+evt_start	116.3308	117.2171
+evt_return_one	2	2
+ct_14_c_camera_memento_fv	9	9
+message_window_reset_place	24	24
+message_window_init	7734	7734
+card_thread_return_one	2	2
+sinit_msg2_cpp	20	20
+hsd_synth_sfx_compute_mix	236.4163	240.6160
+ps_setup_tev	15.2590	15.2567
+ps_create_generator_from_bank	202.6228	202.6246
+# Not measured (batches 9 to 11): the 19 rows from hsd_id_init_alloc_data to hsd_robj_alloc. No scenario calls them
+# (cobj_release: not in GGTE01). Computed by tools/decomp_path_cost.py: the constant cost of the original or, when it
+# depends on the path, its cheapest path (as the *_foreach_anim rows); the gateway then charges the path really taken.
 # Path-dependent originals (charge exact only on average):
 #   hsd_cobj_mtx_is_dirty GGTP01: 7..18 cycles per call, mean 14.2927 over 78046 calls
 #   hsd_cobj_mtx_is_dirty GGTE01: 7..18 cycles per call, mean 14.1122 over 70402 calls
@@ -483,3 +1081,313 @@ jobj_info_init	48	48
 #   hsd_jobj_set_current GGTE01: 28..36 cycles per call, mean 32.0000 over 15884484 calls
 #   hsd_jobj_set_mtx_dirty_sub GGTP01: 22..1260 cycles per call, mean 91.5342 over 5071664 calls
 #   hsd_jobj_set_mtx_dirty_sub GGTE01: 22..1260 cycles per call, mean 86.4278 over 4863105 calls
+#   hsd_state_invalidate GGTP01: 65..89 cycles per call, mean 65.3399 over 49337689 calls
+#   hsd_state_invalidate GGTE01: 65..89 cycles per call, mean 65.3297 over 44383971 calls
+#   hsd_state_set_point_size GGTP01: 21..23 cycles per call, mean 21.0634 over 1629458 calls
+#   hsd_state_set_point_size GGTE01: 21..23 cycles per call, mean 21.0592 over 1406911 calls
+#   hsd_state_set_z_mode GGTP01: 31..37 cycles per call, mean 32.5274 over 6853 calls
+#   hsd_state_set_z_mode GGTE01: 31..37 cycles per call, mean 32.3860 over 7866 calls
+#   hsd_state_set_cull_mode GGTP01: 14..16 cycles per call, mean 14.0517 over 81440143 calls
+#   hsd_state_set_cull_mode GGTE01: 14..16 cycles per call, mean 14.0510 over 78931737 calls
+#   hsd_state_set_line_width GGTP01: 21..23 cycles per call, mean 21.3912 over 2110922 calls
+#   hsd_state_set_line_width GGTE01: 21..23 cycles per call, mean 21.4267 over 1888583 calls
+#   hsd_set_material_color GGTP01: 23..27 cycles per call, mean 26.9781 over 79629405 calls
+#   hsd_set_material_color GGTE01: 23..27 cycles per call, mean 26.9838 over 77343243 calls
+#   hsd_setup_pe_mode GGTP01: 101..135 cycles per call, mean 109.3845 over 12060784 calls
+#   hsd_setup_pe_mode GGTE01: 101..135 cycles per call, mean 108.8760 over 11313378 calls
+#   hsd_setup_channel_mode GGTP01: 59..138 cycles per call, mean 81.8082 over 6913628 calls
+#   hsd_setup_channel_mode GGTE01: 59..138 cycles per call, mean 80.3709 over 6563586 calls
+#   setup_tev_reg GGTP01: 31..248 cycles per call, mean 106.9189 over 7972951 calls
+#   setup_tev_reg GGTE01: 31..248 cycles per call, mean 106.8493 over 8032427 calls
+#   hsd_id_insert_to_table GGTP01: 47..151 cycles per call, mean 68.4766 over 74985 calls
+#   hsd_id_insert_to_table GGTE01: 47..151 cycles per call, mean 68.5840 over 74998 calls
+#   hsd_id_remove_by_id_from_table GGTP01: 45..60 cycles per call, mean 51.1994 over 5476 calls
+#   hsd_id_remove_by_id_from_table GGTE01: 45..60 cycles per call, mean 51.1994 over 5476 calls
+#   ps_list_delete GGTP01: 34..43 cycles per call, mean 34.0146 over 257608 calls
+#   ps_list_delete GGTE01: 34..43 cycles per call, mean 34.0146 over 258777 calls
+#   ps_list_sort_by_kind GGTP01: 30..5773 cycles per call, mean 136.5610 over 728352 calls
+#   ps_list_sort_by_kind GGTE01: 30..5656 cycles per call, mean 165.9557 over 575164 calls
+#   hsd_audio_sfx_set_volume_ex GGTP01: 81..108 cycles per call, mean 91.8750 over 8 calls
+#   hsd_audio_sfx_set_volume_ex GGTE01: 81..117 cycles per call, mean 91.8750 over 8 calls
+#   hsd_synth_sfx_check_playing GGTP01: 30..52 cycles per call, mean 34.4000 over 5 calls
+#   hsd_synth_sfx_check_playing GGTE01: 30..52 cycles per call, mean 38.8000 over 5 calls
+#   hsd_synth_sfx_fade_volume GGTP01: 76..82 cycles per call, mean 76.0668 over 539 calls
+#   hsd_synth_sfx_fade_volume GGTE01: 76..82 cycles per call, mean 76.0802 over 511 calls
+#   hsd_synth_sfx_update_pitch GGTP01: 42..76 cycles per call, mean 64.1200 over 25 calls
+#   hsd_synth_sfx_update_pitch GGTE01: 42..76 cycles per call, mean 64.4091 over 22 calls
+#   hsd_synth_sfx_update_volume GGTP01: 16..24 cycles per call, mean 23.9592 over 637 calls
+#   hsd_synth_sfx_update_volume GGTE01: 16..24 cycles per call, mean 23.9175 over 606 calls
+#   hsd_synth_sfx_update_mix GGTP01: 103..159 cycles per call, mean 107.9221 over 603 calls
+#   hsd_synth_sfx_update_mix GGTE01: 103..159 cycles per call, mean 111.1438 over 612 calls
+#   c_jobj_set_translate GGTP01: 36..69 cycles per call, mean 36.2149 over 423125 calls
+#   c_jobj_set_translate GGTE01: 36..69 cycles per call, mean 36.0928 over 418893 calls
+#   c_jobj_set_scale_xyz GGTP01: 44..70 cycles per call, mean 56.6323 over 126621 calls
+#   c_jobj_set_scale_xyz GGTE01: 44..70 cycles per call, mean 56.5686 over 126498 calls
+#   c_jobj_set_scale GGTP01: 36..61 cycles per call, mean 36.1194 over 423125 calls
+#   c_jobj_set_scale GGTE01: 36..61 cycles per call, mean 36.0005 over 418912 calls
+#   c_jobj_set_rotation GGTP01: 36..72 cycles per call, mean 36.1723 over 400728 calls
+#   c_jobj_set_rotation GGTE01: 36..72 cycles per call, mean 36.1830 over 401362 calls
+#   zlist_sort GGTP01: 22..741 cycles per call, mean 35.3201 over 158310 calls
+#   zlist_sort GGTE01: 22..741 cycles per call, mean 37.2461 over 128286 calls
+#   hsd_zlist_clear GGTP01: 32..1242 cycles per call, mean 43.2104 over 3090758 calls
+#   hsd_zlist_clear GGTE01: 32..1242 cycles per call, mean 44.7124 over 2587288 calls
+#   hsd_cobj_get_inv_viewing_mtx_ptr_direct GGTP01: 15..26 cycles per call, mean 16.9755 over 231371 calls
+#   hsd_cobj_get_inv_viewing_mtx_ptr_direct GGTE01: 15..26 cycles per call, mean 16.9640 over 232601 calls
+#   make_texture_mtx GGTP01: 129..172 cycles per call, mean 129.1065 over 46041 calls
+#   make_texture_mtx GGTE01: 129..172 cycles per call, mean 129.1065 over 46039 calls
+#   hsd_jobj_remove_anim_all_by_flags GGTP01: 71..3509 cycles per call, mean 320.9167 over 360 calls
+#   hsd_jobj_remove_anim_all_by_flags GGTE01: 71..3509 cycles per call, mean 320.9167 over 360 calls
+#   hsd_jobj_req_anim_all_by_flags GGTP01: 44..3640 cycles per call, mean 307.3582 over 6624 calls
+#   hsd_jobj_req_anim_all_by_flags GGTE01: 44..3640 cycles per call, mean 307.5600 over 6627 calls
+#   hsd_pad_renew_master_status GGTP01: 572..575 cycles per call, mean 574.0935 over 182088 calls
+#   hsd_pad_renew_master_status GGTE01: 572..575 cycles per call, mean 574.0754 over 143791 calls
+#   hsd_pad_renew_game_status GGTP01: 231..234 cycles per call, mean 233.0935 over 182088 calls
+#   hsd_pad_renew_game_status GGTE01: 231..234 cycles per call, mean 233.0754 over 143791 calls
+#   hsd_fobj_req_anim_all GGTP01: 43..358 cycles per call, mean 172.3895 over 2778034 calls
+#   hsd_fobj_req_anim_all GGTE01: 43..358 cycles per call, mean 168.0086 over 2400326 calls
+#   hsd_fobj_load_desc GGTP01: 40..134 cycles per call, mean 97.2350 over 88450 calls
+#   hsd_fobj_load_desc GGTE01: 40..134 cycles per call, mean 97.2562 over 88486 calls
+#   c_scrn_roboeyes_update GGTP01: 18..36 cycles per call, mean 18.0909 over 57814 calls
+#   c_scrn_roboeyes_update GGTE01: 18..36 cycles per call, mean 18.1054 over 57881 calls
+#   c_scrn_wipe_update GGTP01: 17..133 cycles per call, mean 19.1110 over 971988 calls
+#   c_scrn_wipe_update GGTE01: 17..133 cycles per call, mean 19.6827 over 780406 calls
+#   c_scrn_color_update GGTP01: 19..115 cycles per call, mean 19.3581 over 544986 calls
+#   c_scrn_color_update GGTE01: 19..115 cycles per call, mean 19.4943 over 468457 calls
+#   particle_set_clear_all GGTP01: 7..607 cycles per call, mean 411.8780 over 1230 calls
+#   particle_set_clear_all GGTE01: 7..607 cycles per call, mean 411.8780 over 1230 calls
+#   x_obj_select_highest_shape GGTP01: 41..149 cycles per call, mean 54.8394 over 63600 calls
+#   x_obj_select_highest_shape GGTE01: 41..149 cycles per call, mean 54.8477 over 63551 calls
+#   x_obj_update_shape_heights GGTP01: 138..9905 cycles per call, mean 440.2686 over 720070 calls
+#   x_obj_update_shape_heights GGTE01: 138..9905 cycles per call, mean 454.9394 over 686073 calls
+#   x_obj_disable_shapes GGTP01: 10..310 cycles per call, mean 49.7090 over 9810845 calls
+#   x_obj_disable_shapes GGTE01: 10..310 cycles per call, mean 49.7077 over 9845083 calls
+#   x_obj_fade_colors GGTP01: 16..215 cycles per call, mean 69.2248 over 12648119 calls
+#   x_obj_fade_colors GGTE01: 16..215 cycles per call, mean 69.3652 over 12615749 calls
+#   jobj_set_dst_alpha GGTP01: 19..95 cycles per call, mean 31.6667 over 2680653 calls
+#   jobj_set_dst_alpha GGTE01: 19..111 cycles per call, mean 34.3333 over 2827617 calls
+#   wire_set_end GGTP01: 5..16 cycles per call, mean 8.6983 over 696 calls
+#   wire_set_end GGTE01: 5..16 cycles per call, mean 8.7086 over 700 calls
+#   item_list_remove_empty GGTP01: 147256..148376 cycles per call, mean 148307.7073 over 82 calls
+#   item_list_remove_empty GGTE01: 147256..148376 cycles per call, mean 148306.8642 over 81 calls
+#   item_list_find GGTP01: 13..1095 cycles per call, mean 1094.9911 over 121555 calls
+#   item_list_find GGTE01: 13..1095 cycles per call, mean 1094.9911 over 121611 calls
+#   x_obj_dust_get_flag_number GGTP01: 14..17 cycles per call, mean 16.9159 over 240820 calls
+#   x_obj_dust_get_flag_number GGTE01: 14..17 cycles per call, mean 16.9675 over 323466 calls
+#   x_obj_coin_get_flag_number GGTP01: 14..17 cycles per call, mean 16.8673 over 129260 calls
+#   x_obj_coin_get_flag_number GGTE01: 14..17 cycles per call, mean 16.7855 over 101574 calls
+#   x_obj_item_get_flag_number GGTP01: 14..17 cycles per call, mean 16.7735 over 1179 calls
+#   x_obj_item_get_flag_number GGTE01: 14..17 cycles per call, mean 16.7735 over 1179 calls
+#   keyed_values_set GGTP01: 11..17 cycles per call, mean 14.0000 over 120 calls
+#   keyed_values_set GGTE01: 11..17 cycles per call, mean 14.0000 over 120 calls
+#   c_jobj_set_child_translate GGTP01: 132..133 cycles per call, mean 132.3759 over 274 calls
+#   c_jobj_set_child_translate GGTE01: 132..133 cycles per call, mean 132.4021 over 286 calls
+#   c_jobj_get_child_translate GGTP01: 43..55 cycles per call, mean 47.0000 over 12 calls
+#   c_jobj_get_child_translate GGTE01: 43..55 cycles per call, mean 47.0000 over 12 calls
+#   fpclassifyf GGTP01: 14..15 cycles per call, mean 14.5399 over 344240 calls
+#   fpclassifyf GGTE01: 14..15 cycles per call, mean 14.5346 over 347637 calls
+#   c_jobj_find_child GGTP01: 20..170 cycles per call, mean 105.4005 over 119028 calls
+#   c_jobj_find_child GGTE01: 20..170 cycles per call, mean 105.2915 over 119278 calls
+#   chr_state_is0_or6_or9 GGTP01: 7..10 cycles per call, mean 7.0062 over 60206 calls
+#   chr_state_is0_or6_or9 GGTE01: 7..10 cycles per call, mean 7.0069 over 60237 calls
+#   chr_state_is0_or4 GGTP01: 7..8 cycles per call, mean 7.0007 over 60251 calls
+#   chr_state_is0_or4 GGTE01: 7..8 cycles per call, mean 7.0004 over 60261 calls
+#   chr_state_is0_or10_b GGTP01: 7..8 cycles per call, mean 7.0015 over 58942 calls
+#   chr_state_is0_or10_b GGTE01: 7..8 cycles per call, mean 7.0018 over 58701 calls
+#   c_game_is_flag1_alone_set GGTP01: 28..31 cycles per call, mean 28.0491 over 60366 calls
+#   c_game_is_flag1_alone_set GGTE01: 28..31 cycles per call, mean 28.0499 over 60394 calls
+#   x_obj_chr_update_sliding_value GGTP01: 45..66 cycles per call, mean 64.1123 over 60366 calls
+#   x_obj_chr_update_sliding_value GGTE01: 45..66 cycles per call, mean 64.0659 over 60394 calls
+#   c_game_get_mode8 GGTP01: 17..25 cycles per call, mean 22.0717 over 182088 calls
+#   c_game_get_mode8 GGTE01: 17..25 cycles per call, mean 22.2553 over 143791 calls
+#   c_game_list_active_objects GGTP01: 5667..31036 cycles per call, mean 13140.3956 over 91 calls
+#   c_game_list_active_objects GGTE01: 5667..31036 cycles per call, mean 13140.3956 over 91 calls
+#   c_game_select_lights GGTP01: 110..115 cycles per call, mean 114.5349 over 43 calls
+#   c_game_select_lights GGTE01: 110..115 cycles per call, mean 114.5349 over 43 calls
+#   cobj_archive_find_free GGTP01: 13..1045 cycles per call, mean 415.0114 over 5811 calls
+#   cobj_archive_find_free GGTE01: 13..1045 cycles per call, mean 415.0114 over 5811 calls
+#   cx_obj_set_rotation_y GGTP01: 23..55 cycles per call, mean 53.7172 over 91468 calls
+#   cx_obj_set_rotation_y GGTE01: 23..55 cycles per call, mean 53.5108 over 58160 calls
+#   cx_obj_set_translate_xyz GGTP01: 22..87 cycles per call, mean 78.8879 over 95666 calls
+#   cx_obj_set_translate_xyz GGTE01: 22..87 cycles per call, mean 78.8224 over 60374 calls
+#   cx_obj_set_translate GGTP01: 25..78 cycles per call, mean 74.4865 over 129126 calls
+#   cx_obj_set_translate GGTE01: 25..78 cycles per call, mean 74.4723 over 129385 calls
+#   cx_obj_set_rotation GGTP01: 25..82 cycles per call, mean 79.0304 over 65096 calls
+#   cx_obj_set_rotation GGTE01: 25..82 cycles per call, mean 78.9432 over 65215 calls
+#   cx_obj_set_scale_xyz GGTP01: 22..86 cycles per call, mean 55.9563 over 58342 calls
+#   cx_obj_set_scale_xyz GGTE01: 22..86 cycles per call, mean 55.9564 over 58441 calls
+#   cx_obj_set_scale GGTP01: 25..73 cycles per call, mean 58.6539 over 9489 calls
+#   cx_obj_set_scale GGTE01: 25..73 cycles per call, mean 58.6478 over 9517 calls
+#   sound_get_volume_at_distance GGTP01: 25..59 cycles per call, mean 30.2050 over 327146 calls
+#   sound_get_volume_at_distance GGTE01: 25..59 cycles per call, mean 30.0306 over 329783 calls
+#   sound_set_volume GGTP01: 21..22 cycles per call, mean 21.0020 over 57939 calls
+#   sound_set_volume GGTE01: 21..22 cycles per call, mean 21.0020 over 58006 calls
+#   sound_is_sfx_playing GGTP01: 24..52 cycles per call, mean 36.1808 over 427917 calls
+#   sound_is_sfx_playing GGTE01: 24..47 cycles per call, mean 36.2327 over 386108 calls
+#   card_screen_check_read GGTP01: 64..200 cycles per call, mean 70.8000 over 20 calls
+#   card_screen_check_read GGTE01: 64..200 cycles per call, mean 70.8000 over 20 calls
+#   c_interpolation_ease_in_out_update GGTP01: 29..30 cycles per call, mean 29.0718 over 113508 calls
+#   c_interpolation_ease_in_out_update GGTE01: 29..30 cycles per call, mean 29.0693 over 134244 calls
+#   cam_info_set_build GGTP01: 2468..94517 cycles per call, mean 83348.5116 over 86 calls
+#   cam_info_set_build GGTE01: 2468..94517 cycles per call, mean 83348.5116 over 86 calls
+#   globals_resolve_offset GGTP01: 27..39 cycles per call, mean 28.6805 over 20758 calls
+#   globals_resolve_offset GGTE01: 27..39 cycles per call, mean 28.6788 over 21272 calls
+#   globals_block_f8_contains GGTP01: 11..26 cycles per call, mean 11.3399 over 1633 calls
+#   globals_block_f8_contains GGTE01: 11..26 cycles per call, mean 11.3335 over 1664 calls
+#   globals_get_block_f4_entry GGTP01: 12..22 cycles per call, mean 15.4979 over 3135290 calls
+#   globals_get_block_f4_entry GGTE01: 12..22 cycles per call, mean 14.6687 over 2296294 calls
+#   globals_get_info_of_record GGTP01: 11..12 cycles per call, mean 11.0250 over 17613 calls
+#   globals_get_info_of_record GGTE01: 11..12 cycles per call, mean 11.0250 over 17613 calls
+#   stage_get_entry180 GGTP01: 18..19 cycles per call, mean 18.0768 over 8082 calls
+#   stage_get_entry180 GGTE01: 18..19 cycles per call, mean 18.0768 over 8082 calls
+#   object_pairs_add GGTP01: 25..121 cycles per call, mean 45.9524 over 315 calls
+#   object_pairs_add GGTE01: 25..121 cycles per call, mean 45.9524 over 315 calls
+#   chr_action_stop GGTP01: 3..6 cycles per call, mean 3.0022 over 60365 calls
+#   chr_action_stop GGTE01: 3..6 cycles per call, mean 3.0012 over 60393 calls
+#   chr_target_is_subtype38 GGTP01: 15..24 cycles per call, mean 15.0302 over 116661 calls
+#   chr_target_is_subtype38 GGTE01: 15..24 cycles per call, mean 15.0462 over 116619 calls
+#   chr_target_is_subtype16 GGTP01: 15..24 cycles per call, mean 15.0920 over 60957 calls
+#   chr_target_is_subtype16 GGTE01: 15..24 cycles per call, mean 15.1310 over 61152 calls
+#   chr_target_is_subtype15 GGTP01: 15..24 cycles per call, mean 15.0295 over 116652 calls
+#   chr_target_is_subtype15 GGTE01: 15..24 cycles per call, mean 15.0436 over 116586 calls
+#   chr_target_is_subtype10 GGTP01: 15..24 cycles per call, mean 15.0302 over 116660 calls
+#   chr_target_is_subtype10 GGTE01: 15..24 cycles per call, mean 15.0461 over 116618 calls
+#   c_pad_one_update GGTP01: 147..189 cycles per call, mean 147.0381 over 788313 calls
+#   c_pad_one_update GGTE01: 147..189 cycles per call, mean 147.0472 over 635158 calls
+#   c_tpl_read_check GGTP01: 14..6176 cycles per call, mean 390.3529 over 680 calls
+#   c_tpl_read_check GGTE01: 14..6176 cycles per call, mean 368.7778 over 720 calls
+#   particle_bank_start_generator GGTP01: 96..176 cycles per call, mean 124.8444 over 405 calls
+#   particle_bank_start_generator GGTE01: 96..176 cycles per call, mean 124.8444 over 405 calls
+#   sorted_record_compare_key GGTP01: 6..7 cycles per call, mean 6.7073 over 414044 calls
+#   sorted_record_compare_key GGTE01: 6..7 cycles per call, mean 6.7073 over 414044 calls
+#   vtx_desc_get_vertex_size GGTP01: 66..89 cycles per call, mean 81.4733 over 486 calls
+#   vtx_desc_get_vertex_size GGTE01: 68..91 cycles per call, mean 83.4733 over 486 calls
+#   primitive_transform_load GGTP01: 43..86 cycles per call, mean 84.1043 over 12304403 calls
+#   primitive_transform_load GGTE01: 43..86 cycles per call, mean 83.7956 over 9887245 calls
+#   lines_intersect_xz GGTP01: 64..137 cycles per call, mean 66.7943 over 126415 calls
+#   lines_intersect_xz GGTE01: 64..137 cycles per call, mean 66.8381 over 127998 calls
+#   quad_contains_xz GGTP01: 71..150 cycles per call, mean 98.9134 over 17608660 calls
+#   quad_contains_xz GGTE01: 71..150 cycles per call, mean 98.9574 over 17610544 calls
+#   triangle_contains_xz GGTP01: 56..109 cycles per call, mean 80.1517 over 3203043 calls
+#   triangle_contains_xz GGTE01: 56..109 cycles per call, mean 80.1080 over 3213611 calls
+#   jobj_blend_tree GGTP01: 315..984 cycles per call, mean 804.0311 over 3155 calls
+#   jobj_blend_tree GGTE01: 315..984 cycles per call, mean 803.0473 over 3171 calls
+#   jobj_blend GGTP01: 220..228 cycles per call, mean 220.1307 over 3060 calls
+#   jobj_blend GGTE01: 220..228 cycles per call, mean 220.1307 over 3060 calls
+#   jobj_reset_tree GGTP01: 204..429 cycles per call, mean 324.6552 over 116 calls
+#   jobj_reset_tree GGTE01: 204..429 cycles per call, mean 324.6552 over 116 calls
+#   jobj_use_quaternion_tree GGTP01: 88..510 cycles per call, mean 183.6377 over 1071 calls
+#   jobj_use_quaternion_tree GGTE01: 88..510 cycles per call, mean 183.0918 over 1079 calls
+#   jobj_use_quaternion GGTP01: 14..57 cycles per call, mean 32.0672 over 238 calls
+#   jobj_use_quaternion GGTE01: 14..57 cycles per call, mean 32.0672 over 238 calls
+#   jobj_find_pobj_anim GGTP01: 51..1369 cycles per call, mean 194.6022 over 4635628 calls
+#   jobj_find_pobj_anim GGTE01: 51..1369 cycles per call, mean 194.4619 over 4647965 calls
+#   jobj_find_mobj_anim GGTP01: 52..1196 cycles per call, mean 219.2198 over 4635628 calls
+#   jobj_find_mobj_anim GGTE01: 52..1196 cycles per call, mean 219.0559 over 4647965 calls
+#   jobj_find_jobj_anim GGTP01: 48..1296 cycles per call, mean 79.7923 over 9550027 calls
+#   jobj_find_jobj_anim GGTE01: 48..1296 cycles per call, mean 79.8685 over 9543493 calls
+#   heap_set_block_name GGTP01: 123..1531 cycles per call, mean 695.7018 over 10122 calls
+#   heap_set_block_name GGTE01: 123..1531 cycles per call, mean 695.7018 over 10122 calls
+#   heap_get_block_name GGTP01: 116..1524 cycles per call, mean 666.4173 over 14704 calls
+#   heap_get_block_name GGTE01: 116..1524 cycles per call, mean 666.4173 over 14704 calls
+#   heap_merge_free_blocks GGTP01: 12373..33922 cycles per call, mean 18597.5714 over 14 calls
+#   heap_merge_free_blocks GGTE01: 12373..33922 cycles per call, mean 18597.5714 over 14 calls
+#   heap_free_block GGTP01: 93..1557 cycles per call, mean 464.9137 over 684 calls
+#   heap_free_block GGTE01: 93..1557 cycles per call, mean 464.9137 over 684 calls
+#   heap_alloc_named GGTP01: 112..2356 cycles per call, mean 973.0617 over 5738 calls
+#   heap_alloc_named GGTE01: 112..2356 cycles per call, mean 986.7854 over 5839 calls
+#   joint_turn_update GGTP01: 21..161 cycles per call, mean 22.0510 over 181098 calls
+#   joint_turn_update GGTE01: 21..161 cycles per call, mean 22.0920 over 181163 calls
+#   joint_turn_init GGTP01: 31..128 cycles per call, mean 96.4390 over 369 calls
+#   joint_turn_init GGTE01: 31..128 cycles per call, mean 96.4390 over 369 calls
+#   cx_obj_intp_add_joint_value GGTP01: 19..73 cycles per call, mean 26.3768 over 343001 calls
+#   cx_obj_intp_add_joint_value GGTE01: 19..73 cycles per call, mean 26.4251 over 339508 calls
+#   cx_obj_turn_to_y GGTP01: 7..54 cycles per call, mean 7.5668 over 54335 calls
+#   cx_obj_turn_to_y GGTE01: 7..54 cycles per call, mean 7.5822 over 53870 calls
+#   cx_obj_update_scale GGTP01: 64..89 cycles per call, mean 64.0006 over 12104875 calls
+#   cx_obj_update_scale GGTE01: 64..89 cycles per call, mean 64.0007 over 12072275 calls
+#   cx_obj_update_translate GGTP01: 64..145 cycles per call, mean 64.1053 over 12104835 calls
+#   cx_obj_update_translate GGTE01: 64..138 cycles per call, mean 64.1055 over 12072312 calls
+#   cx_obj_update_rotation GGTP01: 64..119 cycles per call, mean 68.4008 over 11594459 calls
+#   cx_obj_update_rotation GGTE01: 64..119 cycles per call, mean 68.4190 over 11572349 calls
+#   cobj_vec_update GGTP01: 31..55 cycles per call, mean 31.1616 over 121020 calls
+#   cobj_vec_update GGTE01: 31..63 cycles per call, mean 31.1780 over 121121 calls
+#   jobj_clear_pobj_flags GGTP01: 18..78 cycles per call, mean 35.3064 over 3954568 calls
+#   jobj_clear_pobj_flags GGTE01: 18..78 cycles per call, mean 35.0385 over 4109344 calls
+#   jobj_set_pobj_flags GGTP01: 18..78 cycles per call, mean 35.3064 over 3954568 calls
+#   jobj_set_pobj_flags GGTE01: 18..78 cycles per call, mean 35.0385 over 4109344 calls
+#   jobj_clear_mobj_flags GGTP01: 18..93 cycles per call, mean 42.3006 over 14248053 calls
+#   jobj_clear_mobj_flags GGTE01: 18..93 cycles per call, mean 42.2880 over 14273493 calls
+#   jobj_set_mobj_flags GGTP01: 18..93 cycles per call, mean 41.4672 over 10833 calls
+#   jobj_set_mobj_flags GGTE01: 18..93 cycles per call, mean 41.4672 over 10833 calls
+#   cj_archive_find_anim_joint GGTP01: 143..155 cycles per call, mean 149.0000 over 415 calls
+#   cj_archive_find_anim_joint GGTE01: 143..155 cycles per call, mean 149.0000 over 415 calls
+#   cj_archive_set_scene GGTP01: 212..3209 cycles per call, mean 274.7049 over 8858 calls
+#   cj_archive_set_scene GGTE01: 212..3209 cycles per call, mean 274.7002 over 8859 calls
+#   triangle_ref_get_vertices GGTP01: 32..36 cycles per call, mean 35.3447 over 3421091 calls
+#   triangle_ref_get_vertices GGTE01: 32..36 cycles per call, mean 35.3351 over 3431889 calls
+#   c_light_detach GGTP01: 163..174 cycles per call, mean 163.4536 over 97 calls
+#   c_light_detach GGTE01: 163..174 cycles per call, mean 163.4536 over 97 calls
+#   c_light_init GGTP01: 75..86 cycles per call, mean 78.3333 over 144 calls
+#   c_light_init GGTE01: 75..86 cycles per call, mean 78.3333 over 144 calls
+#   c_shadow_init GGTP01: 53..56 cycles per call, mean 55.8065 over 31 calls
+#   c_shadow_init GGTE01: 53..56 cycles per call, mean 55.8065 over 31 calls
+#   c_camera_update_angles GGTP01: 86..87 cycles per call, mean 86.9735 over 60184 calls
+#   c_camera_update_angles GGTE01: 86..87 cycles per call, mean 86.9702 over 60167 calls
+#   c_camera_set_viewport_from_mode GGTP01: 75..93 cycles per call, mean 83.7031 over 421 calls
+#   c_camera_set_viewport_from_mode GGTE01: 75..93 cycles per call, mean 82.7807 over 383 calls
+#   cgx_channels_apply GGTP01: 13..16 cycles per call, mean 13.1258 over 1414073 calls
+#   cgx_channels_apply GGTE01: 13..16 cycles per call, mean 13.1138 over 1145309 calls
+#   cgx_tev_apply GGTP01: 43..53 cycles per call, mean 46.3790 over 1414073 calls
+#   cgx_tev_apply GGTE01: 43..53 cycles per call, mean 46.2853 over 1145309 calls
+#   cgx_tev_set_preset GGTP01: 6..18 cycles per call, mean 14.9603 over 5616689 calls
+#   cgx_tev_set_preset GGTE01: 6..18 cycles per call, mean 14.7476 over 4681320 calls
+#   cgx_tev_set_order GGTP01: 9..31 cycles per call, mean 29.3999 over 793484 calls
+#   cgx_tev_set_order GGTE01: 9..31 cycles per call, mean 29.2243 over 633598 calls
+#   cgx_tev_init GGTP01: 79..84 cycles per call, mean 82.3333 over 120 calls
+#   cgx_tev_init GGTE01: 79..84 cycles per call, mean 82.3333 over 120 calls
+#   cgx_pixel_apply GGTP01: 42..54 cycles per call, mean 45.6958 over 1414073 calls
+#   cgx_pixel_apply GGTE01: 42..54 cycles per call, mean 45.5129 over 1145309 calls
+#   cgx_pixel_set_dst_alpha GGTP01: 18..19 cycles per call, mean 18.2673 over 163507 calls
+#   cgx_pixel_set_dst_alpha GGTE01: 18..19 cycles per call, mean 18.2791 over 166291 calls
+#   cgx_pixel_set_z_mode GGTP01: 23..34 cycles per call, mean 26.7246 over 2688646 calls
+#   cgx_pixel_set_z_mode GGTE01: 23..34 cycles per call, mean 26.9540 over 2321930 calls
+#   cgx_pixel_set_alpha_compare GGTP01: 17..26 cycles per call, mean 19.3126 over 476022 calls
+#   cgx_pixel_set_alpha_compare GGTE01: 17..26 cycles per call, mean 19.6363 over 420471 calls
+#   cgx_pixel_set_blend_mode GGTP01: 16..25 cycles per call, mean 18.6894 over 1815162 calls
+#   cgx_pixel_set_blend_mode GGTE01: 16..25 cycles per call, mean 18.5797 over 1511431 calls
+#   cgx_pixel_set_alpha_update GGTP01: 17..18 cycles per call, mean 17.2142 over 762820 calls
+#   cgx_pixel_set_alpha_update GGTE01: 17..18 cycles per call, mean 17.2628 over 632551 calls
+#   cgx_pixel_set_color_update GGTP01: 17..27 cycles per call, mean 24.8829 over 1005540 calls
+#   cgx_pixel_set_color_update GGTE01: 17..27 cycles per call, mean 24.6760 over 837019 calls
+#   loaded_module_report GGTP01: 18..124 cycles per call, mean 22.9302 over 43 calls
+#   loaded_module_report GGTE01: 18..124 cycles per call, mean 22.9302 over 43 calls
+#   c_mem_card_get_result_name GGTP01: 6..15 cycles per call, mean 14.8173 over 394 calls
+#   c_mem_card_get_result_name GGTE01: 6..15 cycles per call, mean 14.8173 over 394 calls
+#   hsd_robj_resolve_refs_all GGTP01: 21..37 cycles per call, mean 21.1199 over 7472 calls
+#   hsd_robj_resolve_refs_all GGTE01: 21..37 cycles per call, mean 21.1199 over 7472 calls
+#   hsd_robj_load_desc GGTP01: 15..41 cycles per call, mean 15.2062 over 75166 calls
+#   hsd_robj_load_desc GGTE01: 15..41 cycles per call, mean 15.2060 over 75209 calls
+#   hsd_jobj_make_position_mtx GGTP01: 20..33 cycles per call, mean 20.0385 over 51740790 calls
+#   hsd_jobj_make_position_mtx GGTE01: 20..33 cycles per call, mean 20.0410 over 50152858 calls
+#   hsd_jobj_resolve_refs_all GGTP01: 51..2843 cycles per call, mean 192.9358 over 3741 calls
+#   hsd_jobj_resolve_refs_all GGTE01: 51..2843 cycles per call, mean 192.9358 over 3741 calls
+#   hsd_jobj_set_flags_all GGTP01: 30..650 cycles per call, mean 265.7298 over 315912 calls
+#   hsd_jobj_set_flags_all GGTE01: 30..650 cycles per call, mean 220.5853 over 237123 calls
+#   hsd_jobj_clear_flags_all GGTP01: 31..651 cycles per call, mean 145.1704 over 571472 calls
+#   hsd_jobj_clear_flags_all GGTE01: 31..651 cycles per call, mean 152.0454 over 581575 calls
+#   jobj_release_child GGTP01: 93..421 cycles per call, mean 257.0000 over 4 calls
+#   jobj_release_child GGTE01: 95..423 cycles per call, mean 259.0000 over 4 calls
+#   hsd_tobj_assign_resources GGTP01: 39..272 cycles per call, mean 136.9580 over 65911860 calls
+#   hsd_tobj_assign_resources GGTE01: 23..272 cycles per call, mean 119.8908 over 64193937 calls
+#   tobj_update_func GGTP01: 30..38 cycles per call, mean 34.6943 over 842990 calls
+#   tobj_update_func GGTE01: 30..38 cycles per call, mean 35.2290 over 718033 calls
+#   hud_panel_show GGTP01: 10..11 cycles per call, mean 10.2083 over 48 calls
+#   hud_panel_show GGTE01: 10..11 cycles per call, mean 10.2083 over 48 calls
+#   evt_start GGTP01: 2..169 cycles per call, mean 116.3308 over 130 calls
+#   evt_start GGTE01: 2..169 cycles per call, mean 117.2171 over 129 calls
+#   hsd_synth_sfx_compute_mix GGTP01: 230..303 cycles per call, mean 236.4163 over 603 calls
+#   hsd_synth_sfx_compute_mix GGTE01: 230..303 cycles per call, mean 240.6160 over 612 calls
+#   ps_setup_tev GGTP01: 15..50 cycles per call, mean 15.2590 over 7972951 calls
+#   ps_setup_tev GGTE01: 15..50 cycles per call, mean 15.2567 over 8032427 calls
+#   ps_create_generator_from_bank GGTP01: 187..278 cycles per call, mean 202.6228 over 562 calls
+#   ps_create_generator_from_bank GGTE01: 187..278 cycles per call, mean 202.6246 over 562 calls
