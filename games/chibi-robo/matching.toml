@@ -47,6 +47,11 @@ runtime = ["-use_lmw_stmw on", "-str reuse,pool,readonly", "-gccinc", "-common o
 # base (later options win). Found by the reverse agent's probes before the unit was compiled, then frozen: matching
 # pilot P2, decisions.md 2026-12-13 ("P2: second set of options frozen"); no other option may be tried.
 system = ["-Cpp_exceptions on", "-str reuse,readonly"]
+# The game's own C++ units (80007880-8014AAFC): read-only strings, no exceptions (no exception table entry for the
+# framed functions probed there), added after base. Found by probes before any unit was compiled, then frozen: two
+# constructors identical in both versions, and the strings of CJObj_SetTranslate where the original has them (.rodata,
+# .sdata2); with base alone they fall in .data and .sdata.
+game = ["-str reuse,readonly"]
 
 # A unit whose source does not hold every function of the original yet lists the starts of the missing ones, one
 # address per version, in `undecompiled`: split needs them to bound the functions around them; they are not compared.
