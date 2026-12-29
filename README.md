@@ -57,7 +57,7 @@ More detail: [guide/technical.md](guide/technical.md#current-state-in-detail-oct
 The recompiled code is being rewritten as readable C++, function by function, for the US and PAL versions together.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Armandpro12/chibi-robo-pc/dev/guide/images/decomp-progress.svg" width="760" alt="Decompilation progress: share of the functions rewritten, verified and identical to the original">
+  <img src="guide/images/decomp-progress.svg" width="760" alt="Decompilation progress: share of the functions rewritten, verified and identical to the original">
 </p>
 
 - **Rewritten**: the C++ function replaces the recompiled one in the development version.
@@ -66,7 +66,7 @@ The recompiled code is being rewritten as readable C++, function by function, fo
 - **Same machine code**: built with the original compiler, it gives exactly the original's instructions. Some of these
   are not running in the game yet.
 
-The image is updated with each batch of functions. Details: [ROADMAP.md on `dev`](https://github.com/Armandpro12/chibi-robo-pc/blob/dev/ROADMAP.md).
+The image is updated with each batch of functions. Details: [ROADMAP.md](ROADMAP.md).
 
 ## Download and install
 
