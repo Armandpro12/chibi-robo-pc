@@ -229,7 +229,7 @@ template <class ReadWord> inline fpu_switch pending_fpu_switch(bool fpu_on, Read
 // compared (a local the callee only writes holds stack garbage on both sides), and of those not the ones the callee
 // wrote before it read them (`first`): what they held says nothing to it, and both sides hold its value afterwards.
 struct frame_pointee {
-    u8 reg = 0;      // argument register (3..10)
+    u8 reg = 0;      // argument register (3..10), or a word on the stack (gc_oracle_stack.h)
     u32 address = 0; // canonical address in the original's frame
 };
 // What the callee of the original did first with a byte of the frame (gc_oracle.cpp "First access").
@@ -493,12 +493,12 @@ inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee
 // written (the store would be dropped by the replay and the decompiled version would never miss it), or read before it
 // was written while it held something the original had put there. Left out: the two words at the call's r1 (back chain,
 // and the word where the callee saves its return address), and any byte the callee left alone (a local too small then
-// changes nothing in this run). The arguments a function gets on the stack would be there too; gc_abi.h refuses such
-// calls when they are compiled. Not seen: an array the decompiled version splits into locals that are all given to the
-// callee, or takes for two locals in one place (two pointers the callee reads); what a native replacement reads, or
-// writes without the journal; what a callee reads through an address the original itself stored outside its frame, when
-// no call was given one before. Reported though right: a local the callee reaches by a pointer kept outside the frame,
-// or copied by a native replacement.
+// changes nothing in this run). The words the callee reads as its stack arguments are left out too, by the `call_r1`
+// given (compared by gc_oracle_stack.h). Not seen: an array the decompiled version splits into locals that are all
+// given to the callee, or takes for two locals in one place (two pointers the callee reads); what a native replacement
+// reads, or writes without the journal; what a callee reads through an address the original itself stored outside its
+// frame, when no call was given one before. Reported though right: a local the callee reaches by a pointer kept
+// outside the frame, or copied by a native replacement.
 struct frame_overrun {
     u32 address = 0;
     u8 value = 0; // what the callee wrote or read there
@@ -667,6 +667,7 @@ inline void compare(const reg_state& original, const reg_state& decompiled, u8 k
 inline void describe(const difference& d, char* text, std::size_t size) {
     // Calls of a non-leaf function (gc_oracle.cpp replay_call): "callN" (target), "callN.rM" / "callN.fM"
     // (argument), "callN+" (a call the original did not make), "callmemN" (a byte written before call N),
+    // "callN.sM" for the argument at M(r1), "callN.sM-" if the call does not give it (gc_oracle_stack.h),
     // "callN.rM>" (find_overrun: past the object that argument rM points to; "callN>": below all of them),
     // "calls-missing" (calls the decompiled version did not make: original = count, decompiled = calls made).
     if (d.what[0] == 'c' && d.what[1] == 'a') {
@@ -685,6 +686,10 @@ inline void describe(const difference& d, char* text, std::size_t size) {
             std::snprintf(text, size, "%s: byte %08X, which the callee used (%02X), is in no object of the decompiled "
                                       "version: a local smaller than the original's", d.what,
                           static_cast<unsigned>(d.address), static_cast<unsigned>(d.original));
+        } else if (std::strchr(d.what, '-')) {
+            std::snprintf(text, size, "%s (call to %08X): the callee reads this word on the stack (%08llX), the "
+                                      "decompiled version's call does not give it", d.what,
+                          static_cast<unsigned>(d.address), static_cast<unsigned long long>(d.original));
         } else if (std::strchr(d.what, '+')) {
             std::snprintf(text, size, "%s: call to %08X the original did not make", d.what,
                           static_cast<unsigned>(d.address));

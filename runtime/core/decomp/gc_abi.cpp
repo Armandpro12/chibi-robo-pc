@@ -153,6 +153,15 @@ void install(GcrtCpu* g, const registration* table, unsigned count) {
             std::fflush(stderr);
             std::abort();
         }
+        // A parameter forgotten: the original reads a word of its stack arguments that the C++ function does not take.
+        if (stack_words_of(r.flags) > stack_words_of(r.record->flags)) {
+            std::fprintf(stderr, "gc_abi: %s (%08X): the original reads %u words of stack arguments, the C++ "
+                                 "parameters hold %u: stopping\n", r.record->name, static_cast<unsigned>(r.address),
+                         static_cast<unsigned>(stack_words_of(r.flags)),
+                         static_cast<unsigned>(stack_words_of(r.record->flags)));
+            std::fflush(stderr);
+            std::abort();
+        }
     }
     // Guest cost of each function (registration::guest_cost_256ths, gc_abi.h "Guest time"), kept in the function's own
     // state (export_record::cost) so that a call charges it without a lookup. GCRT_DECOMP_GUEST_COST=0, read in every

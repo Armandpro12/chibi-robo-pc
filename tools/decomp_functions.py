@@ -3224,6 +3224,32 @@ def resolve(game_cfg: dict, version: str, disc_root: Path, layout: list[dict],
     return sorted(out, key=lambda e: e[0])
 
 
+def stack_words_read(words: list[int]) -> int:
+    """Number of words of stack arguments (from 8(r1) on entry) the original (its instruction `words`) reads, up to the
+    last one: loads relative to r1, moved once by the prologue (stwu r1,-N(r1)). 0 for a variadic function (it takes the
+    address of that area; its C++ version gets it from gc::abi::variable_arguments) and for a frame allocated by stwux
+    (too large for stwu, not followed). Same rule as runtime/core/decomp/gc_oracle_stack.h stack_words_read."""
+    frame = count = 0
+    for word in words:
+        op, rt, ra = word >> 26, (word >> 21) & 31, (word >> 16) & 31
+        offset = (word & 0xFFFF) - ((word & 0x8000) << 1)
+        if ra != 1:
+            continue
+        if op == 37 and rt == 1 and not frame:  # stwu r1, -N(r1)
+            frame = -offset
+            continue
+        if op == 31 and (word >> 1) & 0x3FF == 183 and rt == 1:  # stwux r1, r1, rB
+            return 0
+        start = offset - frame - 8
+        if start < 0:
+            continue
+        if op == 14 and rt != 1:  # addi: va_start
+            return 0
+        if op in (32, 34, 40, 42, 48, 50):  # lwz, lbz, lhz, lha, lfs, lfd (two words)
+            count = max(count, start // 4 + (2 if op == 50 else 1))
+    return count
+
+
 def registry_source(version: str, entries: list[tuple[int, Function]], oracle: bool = False,
                     records: dict[str, str] | None = None,
                     blocks: dict[int, tuple[list[int], list[int]]] | None = None, sources_hash: str = "",
@@ -3231,7 +3257,8 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                     asserts: dict[int, list[int]] | None = None, globals: list[str] | None = None,
                     costs: dict[str, int] | None = None, paths: list[str] | None = None,
                     path_names: dict[int, str] | None = None, no_return: list[int] | None = None,
-                    file_starts: list[int] | None = None, paired: dict[int, int] | None = None) -> str:
+                    file_starts: list[int] | None = None, paired: dict[int, int] | None = None,
+                    stack_words: dict[int, int] | None = None) -> str:
     """C++ registration table of `version` (build folder only: it holds addresses). `oracle`: oracle build
     (tools/build.py --oracle), the table also gives the oracle each function's size, its basic blocks (`blocks`,
     code_blocks(): reachable starts, then unreachable ones marked by bit 0) and the hash of the sources
@@ -3250,7 +3277,9 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
     oracle by gcrt_decomp_oracle_no_return (a synthetic case ends at a call to one of them). `file_starts`: oracle
     builds, the addresses where an enabled function goes on in another file of the generated code
     (decomp_path_cost.file_starts_for), given by gcrt_decomp_oracle_file_starts (each heads a cost group). `paired`:
-    paired_saves_of() these functions (registration::paired_fprs), one entry each; None: nothing given back (tests)."""
+    paired_saves_of() these functions (registration::paired_fprs), one entry each; None: nothing given back (tests).
+    `stack_words`: stack_words_read() of these functions, in registration::flags: the gateway stops at start when the
+    C++ parameters leave out words the original reads; None: not checked (tests)."""
     records = records or {}
     blocks = blocks or {}
     # Oracle builds: call_sites() (the oracle records the calls made at these instructions) and assertion_blocks()
@@ -3282,6 +3311,8 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
         for a, f in entries:
             uses_fpu = bool(fpu.get(a)) if fpu is not None else True
             flags = "::gc::abi::registration_uses_fpu" if uses_fpu else "::gc::abi::registration_none"
+            if stack := (stack_words or {}).get(a, 0):
+                flags += f" | ({stack}u << ::gc::abi::flag_stack_words_shift)"
             first = f"first floating-point instruction {fpu[a][0]:08X}" if fpu and fpu.get(a) else (
                 "no floating-point instruction" if fpu is not None else "not scanned")
             cost = (costs or {}).get(f.name, 0)
