@@ -717,7 +717,7 @@ def new_aggregate(rec: dict) -> dict:
             "synthetic_not_compared": 0, "synthetic_no_return": 0, "blocks": None, "block_hits": {}, "dead_blocks": None,
             "dead_block_hits": {}, "results": set(), "results_count": 0, "path_count": 0, "synthetic_labels": set(),
             "journal_reattached": 0, "restore_errors": 0, "fpu_declined": 0, "fmadds_dolphin_divergent": 0,
-            "fpu_reclaimed_in_original": 0, "parked_in_original": 0, "label_compared": {},
+            "fpu_reclaimed_in_original": 0, "parked_in_original": 0, "stack_words_unchecked": 0, "label_compared": {},
             **dict.fromkeys(FRAME_COUNTERS, 0), "frame_counters_unknown": 0}
 
 
@@ -864,7 +864,8 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                     for k in ("calls", "compared", "mismatches", "not_compared", "synthetic_compared",
                               "synthetic_mismatches", "synthetic_not_compared", "synthetic_no_return",
                               "journal_reattached", "fpu_declined",
-                              "fmadds_dolphin_divergent", "fpu_reclaimed_in_original", "parked_in_original"):
+                              "fmadds_dolphin_divergent", "fpu_reclaimed_in_original", "parked_in_original",
+                              "stack_words_unchecked"):
                         a[k] += int(rec.get(k, 0))
                     # Information only, never part of a verdict (gc_oracle_compare.h frame_pairs). A record of an
                     # older executable says nothing about them: unknown, not 0.
@@ -1617,6 +1618,10 @@ def cmd_report(args) -> int:
                 if a["parked_in_original"]:
                     print(f"{'':44}parked in a callee of the original (guest fibers: other threads ran during the "
                           f"call; counted apart, neither compared nor not compared): {a['parked_in_original']}")
+                if a["stack_words_unchecked"]:
+                    print(f"{'':44}calls to a function whose stack arguments are not known (variable arguments, or code "
+                          f"outside the DOL): a word left out there is not seen, to be read in the source: "
+                          f"{a['stack_words_unchecked']}")
                 if a["frame_counters_unknown"] or any(a[k] for k in FRAME_COUNTERS):
                     words, objects = (a[k] for k in FRAME_COUNTERS)
                     known = (f"{words} words compared as pointers (translated), {objects} objects known only by a "

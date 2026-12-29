@@ -145,9 +145,10 @@ enum : u32 {
 };
 // Words of stack arguments, in bits 8..11 of export_record::flags (those of the C++ parameters, set by make_export) and
 // of registration::flags (those the original reads, tools/decomp_functions.py stack_words_read): install refuses a
-// function whose C++ parameters leave out words the original reads.
+// function whose C++ parameters leave out words the original reads. stack_words_unknown: a variadic function (the
+// original takes the address of that area, the C++ function ends with variable_arguments).
 inline constexpr u32 flag_stack_words_shift = 8;
-inline constexpr u32 max_stack_words = 8;
+inline constexpr u32 max_stack_words = 8, stack_words_unknown = 15;
 constexpr u32 stack_words_of(u32 flags) noexcept {
     return (flags >> flag_stack_words_shift) & 0xFu;
 }
@@ -400,7 +401,9 @@ template <class T> void write_value(const registers& r, slot s, const T& v) noex
 
 // A stack argument at `address`: the bits of an f32 or an f64, otherwise the word a register would hold.
 template <class T> T read_stack(u32 address) noexcept {
-    static_assert(sizeof(T) <= 4, "gc_abi: f64 stack parameter (no function of the game shows it, only calls do)");
+    static_assert(!std::is_same_v<T, f64>, "gc_abi: f64 stack parameter (no function of the game shows it, only calls "
+                                           "do)");
+    static_assert(is_value_v<T>, "gc_abi: a stack parameter is an integer, an enum, an f32 or a gc::ptr");
     u32 word = load(*ptr_from_guest_address<gc::be<u32>>(address));
     if constexpr (std::is_same_v<T, f32>) {
         return std::bit_cast<f32>(word);
@@ -812,7 +815,8 @@ template <auto Fn> export_record make_export(const char* name, u32 flags) {
                          &entry<Fn>,
                          reinterpret_cast<void (*)()>(Fn),
                          &detail::signature_tag<typename traits::pointer>::id,
-                         flags | (traits::alloc.stack_words << flag_stack_words_shift),
+                         flags | ((traits::variadic_count ? stack_words_unknown : traits::alloc.stack_words)
+                                  << flag_stack_words_shift),
                          &detail::call_count<Fn>,
                          detail::result_kind_of<typename traits::result>(),
                          &detail::guest_cost<Fn>};

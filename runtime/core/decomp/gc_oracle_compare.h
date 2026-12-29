@@ -109,6 +109,11 @@ public:
     const std::vector<byte_write>& bytes() const noexcept { return bytes_; }
     void clear() noexcept { bytes_.clear(); }
 
+    // One of the stores was to this byte.
+    bool holds(u32 address) const noexcept {
+        return std::any_of(bytes_.begin(), bytes_.end(), [&](const byte_write& b) { return b.address == address; });
+    }
+
 private:
     std::vector<byte_write> bytes_;
 };

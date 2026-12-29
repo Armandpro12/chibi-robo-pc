@@ -228,6 +228,8 @@ struct function_state {
     // (gc_oracle_compare.h frame_pairs): words compared as pointers, objects known only by a pointer to them.
     // Information only.
     u64 frame_pointer_words = 0, frame_objects_by_pointer = 0;
+    // Calls made to a callee whose stack arguments are not known: a word left out is not seen (gc_oracle_stack.h).
+    u64 stack_words_unchecked = 0;
     u64 stored = 0;        // cases written
     u64 printed = 0;       // differences printed on stderr
     std::unordered_set<u64> fingerprints;     // distinct starting states
@@ -632,13 +634,11 @@ u32 frame_helper_end(u32 target) {
     return end;
 }
 
-// What the callee at `target` reads of its stack arguments, cached (gc_oracle_stack.h).
+// What each function the build knows reads of its stack arguments (gcrt_decomp_oracle_stack_reads, gc_oracle_stack.h).
 std::unordered_map<u32, oracle::stack_reads> s_stack_reads;
 oracle::stack_reads stack_reads_of(u32 target) {
-    const auto [it, added] = s_stack_reads.try_emplace(target);
-    if (added)
-        it->second = oracle::stack_words_read(target, &read_word);
-    return it->second;
+    const auto it = s_stack_reads.find(target);
+    return it == s_stack_reads.end() ? oracle::stack_reads{} : it->second;
 }
 
 // Not followed: the dead stack of the compared run (the LR save word is: replay_call applies its rule).
@@ -1163,7 +1163,8 @@ void report_at_exit() {
                      "\"cost_nested_calls\":%llu,\"cost_nested_cycles\":%llu,\"path_checked\":%llu,"
                      "\"path_mismatches\":%llu,\"synthetic_path_checked\":%llu,\"synthetic_path_mismatches\":%llu,"
                      "\"prefix_checked\":%llu,\"prefix_mismatches\":%llu,"
-                     "\"frame_pointer_words\":%llu,\"frame_objects_by_pointer\":%llu,",
+                     "\"frame_pointer_words\":%llu,\"frame_objects_by_pointer\":%llu,"
+                     "\"stack_words_unchecked\":%llu,",
                      f.name, s_version, static_cast<unsigned>(f.address), static_cast<unsigned>(f.size),
                      static_cast<unsigned long long>(f.calls), static_cast<unsigned long long>(f.compared),
                      static_cast<unsigned long long>(f.mismatches), f.fingerprints.size(), f.bad_fingerprints.size(),
@@ -1194,7 +1195,8 @@ void report_at_exit() {
                      static_cast<unsigned long long>(f.prefix_checked),
                      static_cast<unsigned long long>(f.prefix_mismatches),
                      static_cast<unsigned long long>(f.frame_pointer_words),
-                     static_cast<unsigned long long>(f.frame_objects_by_pointer));
+                     static_cast<unsigned long long>(f.frame_objects_by_pointer),
+                     static_cast<unsigned long long>(f.stack_words_unchecked));
         print_block_list(s_out, "blocks", f.blocks, nullptr);
         print_u64_list(s_out, "block_hits", f.block_hits);
         print_u64_list(s_out, "synthetic_block_hits", f.synthetic_block_hits);
@@ -2164,6 +2166,7 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
             std::snprintf(s_call_diffs.back().what, sizeof(what), "%s", what);
         }
     }
+    s_running->stack_words_unchecked += !k.stack.callee.known;
     if (const u32 word = oracle::missing_word(k.stack, argument_gprs); word < oracle::max_stack_words) {
         std::snprintf(what, sizeof(what), "call%zu.s%u-", index, 8u + 4u * word);
         s_call_diffs.push_back(difference{"", target, k.stack.words[word], oracle::not_written});
@@ -2212,7 +2215,9 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
         const bool mask_lr =
             oracle::lr_word_masked(oracle::lr_save_rule{s_entry_lr != 0, s_entry_lr}, theirs, s_entry_r1);
         // The FPU switch the gateway made and the original's callee has yet to make: left out here, where one side is
-        // ahead of the other; the final comparison has these bytes, whether or not the callee makes the switch.
+        // ahead of the other; the final comparison has these bytes, whether or not the callee makes the switch. Not a
+        // byte the decompiled code itself stored (`observed`: the switch is not made through gc_mem.h): the callee's
+        // switch would hide it from the final comparison.
         const bool switched = k.fpu.context && (c->msr & k_msr_fp) &&
                               oracle::canonical_address(read_word(oracle::fpu_switch::fpu_owner)) == k.fpu.context;
         std::size_t i = 0, j = 0;
@@ -2233,7 +2238,8 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
                 if (same)
                     continue;
             }
-            if (switched && d.decompiled != oracle::not_written && k.fpu.stores(d.address))
+            if (switched && d.decompiled != oracle::not_written && k.fpu.stores(d.address) &&
+                !s_observer->observed.holds(d.address))
                 continue;
             std::snprintf(d.what, sizeof(d.what), "callmem%zu", index);
             s_call_diffs.push_back(d);
@@ -2347,6 +2353,17 @@ extern "C" void gcrt_decomp_oracle_no_return(const unsigned* addresses, unsigned
     s_no_return.clear();
     for (unsigned i = 0; i < count; i++)
         s_no_return.insert(gc::oracle::canonical_address(addresses[i]));
+}
+
+// Called by the registration table of an oracle build after gcrt_decomp_oracle_configure: `count` pairs, the guest address
+// of a function and the words it reads of its stack arguments (tools/build.py; gc::abi::stack_words_unknown: not known).
+extern "C" void gcrt_decomp_oracle_stack_reads(const unsigned* pairs, unsigned count) {
+    using namespace gc::abi::detail;
+    s_stack_reads.clear();
+    for (unsigned i = 0; i < count; i++)
+        s_stack_reads[gc::oracle::canonical_address(pairs[2 * i])] =
+            pairs[2 * i + 1] <= gc::oracle::max_stack_words ? gc::oracle::stack_reads{pairs[2 * i + 1], true}
+                                                            : gc::oracle::stack_reads{};
 }
 
 // Called by the registration table of an oracle build after gcrt_decomp_oracle_configure: the guest addresses where

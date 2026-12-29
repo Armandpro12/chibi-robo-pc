@@ -3224,11 +3224,14 @@ def resolve(game_cfg: dict, version: str, disc_root: Path, layout: list[dict],
     return sorted(out, key=lambda e: e[0])
 
 
+MAX_STACK_WORDS, STACK_WORDS_UNKNOWN = 8, 15  # runtime/core/decomp/gc_abi.h max_stack_words, stack_words_unknown
+
+
 def stack_words_read(words: list[int]) -> int:
     """Number of words of stack arguments (from 8(r1) on entry) the original (its instruction `words`) reads, up to the
-    last one: loads relative to r1, moved once by the prologue (stwu r1,-N(r1)). 0 for a variadic function (it takes the
-    address of that area; its C++ version gets it from gc::abi::variable_arguments) and for a frame allocated by stwux
-    (too large for stwu, not followed). Same rule as runtime/core/decomp/gc_oracle_stack.h stack_words_read."""
+    last one: loads relative to r1, moved once by the prologue (stwu r1,-N(r1)). STACK_WORDS_UNKNOWN for a function that
+    takes the address of that area (variadic: its C++ version gets it from gc::abi::variable_arguments), for a frame
+    allocated by stwux (too large for stwu, not followed) and for more words than the gateway passes."""
     frame = count = 0
     for word in words:
         op, rt, ra = word >> 26, (word >> 21) & 31, (word >> 16) & 31
@@ -3239,15 +3242,30 @@ def stack_words_read(words: list[int]) -> int:
             frame = -offset
             continue
         if op == 31 and (word >> 1) & 0x3FF == 183 and rt == 1:  # stwux r1, r1, rB
-            return 0
+            return STACK_WORDS_UNKNOWN
         start = offset - frame - 8
         if start < 0:
             continue
         if op == 14 and rt != 1:  # addi: va_start
-            return 0
+            return STACK_WORDS_UNKNOWN
         if op in (32, 34, 40, 42, 48, 50):  # lwz, lbz, lhz, lha, lfs, lfd (two words)
             count = max(count, start // 4 + (2 if op == 50 else 1))
-    return count
+    return count if count <= MAX_STACK_WORDS else STACK_WORDS_UNKNOWN
+
+
+def stack_reads_of_program(game_cfg: dict, version: str, disc_root: Path) -> dict[int, int]:
+    """{address: stack_words_read()} of every function of the DOL whose size is known in `version` (one that is not in
+    the result, a function of a REL included, is not known to the oracle: gc_oracle_stack.h)."""
+    import symbols as sy  # noqa: E402
+    ranges = sy.Image.from_dol(disc_root / game_cfg["code"]["dol"]).ranges
+    out = {}
+    for (module, address), by_source in known_entries(game_cfg, version).sizes.items():
+        sizes = {s for s in by_source.values() if s}
+        base, blob = _code_of(ranges, address)
+        if module == "dol" and len(sizes) == 1 and blob is not None:
+            size = min(sizes.pop(), base + len(blob) - address)
+            out[address] = stack_words_read([_word(blob, address - base + i) for i in range(0, size - 3, 4)])
+    return out
 
 
 def registry_source(version: str, entries: list[tuple[int, Function]], oracle: bool = False,
@@ -3258,7 +3276,7 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                     costs: dict[str, int] | None = None, paths: list[str] | None = None,
                     path_names: dict[int, str] | None = None, no_return: list[int] | None = None,
                     file_starts: list[int] | None = None, paired: dict[int, int] | None = None,
-                    stack_words: dict[int, int] | None = None) -> str:
+                    stack_words: dict[int, int] | None = None, stack_reads: dict[int, int] | None = None) -> str:
     """C++ registration table of `version` (build folder only: it holds addresses). `oracle`: oracle build
     (tools/build.py --oracle), the table also gives the oracle each function's size, its basic blocks (`blocks`,
     code_blocks(): reachable starts, then unreachable ones marked by bit 0) and the hash of the sources
@@ -3279,7 +3297,8 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
     (decomp_path_cost.file_starts_for), given by gcrt_decomp_oracle_file_starts (each heads a cost group). `paired`:
     paired_saves_of() these functions (registration::paired_fprs), one entry each; None: nothing given back (tests).
     `stack_words`: stack_words_read() of these functions, in registration::flags: the gateway stops at start when the
-    C++ parameters leave out words the original reads; None: not checked (tests)."""
+    C++ parameters leave out words the original reads; None: not checked (tests). `stack_reads`: oracle builds,
+    stack_reads_of_program(), given to the oracle by gcrt_decomp_oracle_stack_reads."""
     records = records or {}
     blocks = blocks or {}
     # Oracle builds: call_sites() (the oracle records the calls made at these instructions) and assertion_blocks()
@@ -3300,6 +3319,7 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                       "const unsigned* block_first, const unsigned* blocks, const unsigned* call_first, const unsigned* calls, "
                       "const char* sources_hash);",
                   'extern "C" void gcrt_decomp_oracle_no_return(const unsigned* addresses, unsigned count);',
+                  'extern "C" void gcrt_decomp_oracle_stack_reads(const unsigned* pairs, unsigned count);',
                   'extern "C" void gcrt_decomp_oracle_file_starts(const unsigned* addresses, unsigned count);']
     lines += ["", "namespace {"]
     if globals is not None:
@@ -3358,6 +3378,10 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
             fs = sorted(file_starts or [])
             lines.append("const unsigned k_file_starts[] = {" + ", ".join(f"0x{x:08X}u" for x in fs + [0]) + "};")
             lines.append(f"constexpr unsigned k_file_start_count = {len(fs)};")
+            reads = sorted((stack_reads or {}).items())
+            lines.append("const unsigned k_stack_reads[] = {" + ", ".join(f"0x{a:08X}u, {n}" for a, n in reads + [(0, 0)])
+                         + "};")
+            lines.append(f"constexpr unsigned k_stack_read_count = {len(reads)};")
     else:
         lines += ["const ::gc::abi::registration* const k_table = nullptr;", "constexpr unsigned k_count = 0;"]
     lines += ["} // namespace", "",
@@ -3370,6 +3394,7 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                      f'k_block_first, k_blocks, k_call_first, k_calls, "{sources_hash}");')
         lines.append("    gcrt_decomp_oracle_no_return(k_no_return, k_no_return_count);")
         lines.append("    gcrt_decomp_oracle_file_starts(k_file_starts, k_file_start_count);")
+        lines.append("    gcrt_decomp_oracle_stack_reads(k_stack_reads, k_stack_read_count);")
     lines += ["    gcrt_decomp_install_table(g, k_table, k_count);", "}", ""]
     return "\n".join(lines)
 

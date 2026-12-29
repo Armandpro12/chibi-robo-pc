@@ -7,10 +7,12 @@
 // "Arguments in a guest frame").
 //
 // Bit 11 + i of `argument_gprs` (call_function) tells that the C++ type of the decompiled version's call has a word i.
-// The original's side has no such type: what the callee reads is taken from its code (stack_words_read). It tells
+// The original's side has no such type: what the callee reads is taken from its code (stack_reads). It tells
 //   * a call made with fewer words than the callee reads: a difference (missing_word);
-//   * the words that may be pointers into the frame. A word the callee does not read, or one given to a variadic
-//     callee, is compared by value only: the address of a local there is reported though right.
+//   * the words that may be pointers into the frame. A word the callee does not read is compared by value only: the
+//     address of a local there is reported though right.
+// Not known for a variadic callee: the words given are compared by value, and a word left out is NOT seen. Such calls are
+// counted in the summary of the compared function (stack_words_unchecked), for the report to tell.
 //
 // No dependency on the game; tested out of the game with the oracle.
 #ifndef GC_ORACLE_STACK_H
@@ -30,52 +32,19 @@ inline u32 stack_word_address(u32 r1, u32 index) noexcept {
     return canonical_address(r1) + 8u + 4u * index;
 }
 
-// What a function reads of its own stack arguments.
+// What a function reads of its own stack arguments, from its code (tools/decomp_functions.py stack_words_read, given by
+// the build for every function it knows: gcrt_decomp_oracle_stack_reads).
 struct stack_reads {
-    u32 words = 0;         // up to the last word read
-    bool variadic = false; // it takes the address of that area (va_start): the number of words is not in its code
+    u32 words = 0;      // up to the last word read
+    bool known = false; // false: a variadic function (it takes the address of that area), or one the build does not know
 };
-// From the function's code at `target`, up to its first blr. The arguments are read there relative to r1, moved once
-// by the prologue (stwu r1,-N(r1)): lwz, lbz, lhz, lha, lfs, lfd at N + 8 or above; an addi of such an address is a
-// va_start. The scan needs no size: a second stwu of r1 is the next function's prologue. A frame allocated by stwux
-// (too large for stwu) is not followed: no words.
-template <class ReadWord> stack_reads stack_words_read(u32 target, ReadWord read_word) {
-    stack_reads out;
-    int frame = 0;
-    for (u32 i = 0; i < 0x4000u; i++) {
-        const u32 w = read_word(target + 4u * i);
-        if (w == 0x4E800020u) // blr
-            break;
-        const u32 op = w >> 26, rt = (w >> 21) & 31u, ra = (w >> 16) & 31u;
-        if (ra != 1)
-            continue;
-        const int offset = static_cast<std::int16_t>(w & 0xFFFFu);
-        if (op == 37 && rt == 1) { // stwu r1,offset(r1)
-            if (frame)
-                break;
-            frame = -offset;
-            continue;
-        }
-        if (op == 31 && ((w >> 1) & 0x3FFu) == 183 && rt == 1) // stwux r1,r1,rB
-            break;
-        const int from = offset - frame - 8;
-        if (from < 0)
-            continue;
-        if (op == 14 && rt != 1) // addi
-            return stack_reads{0, true};
-        const bool wide = op == 50; // lfd
-        if (op == 32 || op == 34 || op == 40 || op == 42 || op == 48 || wide)
-            out.words = std::max(out.words, static_cast<u32>(from) / 4u + (wide ? 2u : 1u));
-    }
-    return out;
-}
 
 // The stack arguments of one recorded call of the original.
 struct stack_arguments {
     std::array<u32, max_stack_words> words{}; // at the call, whether they are arguments or not
     stack_reads callee;                       // what the callee reads of them
-    // Words compared by content if they point into the frame.
-    u32 followed() const noexcept { return callee.variadic ? 0u : std::min(callee.words, max_stack_words); }
+    // Words the call must give, compared by content if they point into the frame.
+    u32 followed() const noexcept { return callee.known ? callee.words : 0u; }
 };
 
 // Keeps the words at a call made with `r1` to `callee`, and adds to `pointees` those that point into the original's
