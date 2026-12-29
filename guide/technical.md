@@ -16,7 +16,8 @@ and every Nintendo SDK function that talks to the console hardware is replaced b
 **Nothing is emulated at the hardware level any more**: no hardware registers, no cycle-driven devices, no
 interpreter. Drawing goes through [Aurora](https://github.com/encounter/aurora) (GX on top of Dawn, the WebGPU
 implementation, and SDL3 for the window and input). The long-term goal is a fully decompiled, readable C++ game,
-then multiplayer, a technical remaster (unlimited frame rate, widescreen), a modding platform, a PS Vita port, an Android port and a remaster of models and textures ([ROADMAP.md](../ROADMAP.md)). Our findings about the game
+ported to PS Vita and Android and kept as it is; then, built separately on top of it, multiplayer, a technical
+remaster (unlimited frame rate, widescreen), a modding platform and a remaster of models and textures ([ROADMAP.md](../ROADMAP.md)). Our findings about the game
 itself: [RESEARCH.md](../games/chibi-robo/RESEARCH.md). What works today:
 [status-and-testing.md](status-and-testing.md).
 
