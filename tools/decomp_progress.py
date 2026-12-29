@@ -1135,6 +1135,11 @@ def print_text(out: dict, want_list: bool) -> None:
           + (" (" + ", ".join(f"{k} {n}" for k, n in r["by_kind"].items()) + ")" if r["by_kind"] else ""))
     for h in r["hits"]:
         print(f"  {h['file']}:{h['line']}: {h['text']} ({h['kind']})")
+    if "covered" in out:
+        import decomp_proof as dp
+        print("\n" + dp.covered_line(out["covered"]))
+        if want_list:
+            print("\n".join(f"  {n}" for n in out["covered"]["functions"]))
     if out["warnings"]:
         print(f"\nWarnings ({len(out['warnings'])}):")
         for w in out["warnings"]:
@@ -1702,6 +1707,9 @@ def roadmap_figures(out: dict, cfg: dict, versions: list[str]) -> tuple[list[str
         pick("matched", {v: oc[v]["matched"] for v in versions if v in oc}, fmt_n)
         pick("checked", {v: oc[v]["rows"] for v in versions if v in oc}, fmt_n)
         pick("matchable", {v: oc[v]["matchable"] for v in versions if v in oc}, fmt_n)
+    covered = out.get("covered", {})
+    if covered.get("file_present"):  # a local file: without it the number is unknown, not 0
+        num["covered"] = fmt_n(len(covered["functions"]))
     num["stripped"] = fmt_n(sum(len(names) for _, names in out.get("reconstructed_stripped", [])))
     units = []
     for name, per in unit_matching(cfg, versions):
@@ -1727,6 +1735,8 @@ def roadmap_figures(out: dict, cfg: dict, versions: list[str]) -> tuple[list[str
                     f"in US and in PAL ({', '.join(units)})"]
     phrases.append(f"{num['stripped']} reconstructed stripped functions (removed by the original linker, rebuilt for "
                    f"the original compiler only so that a unit's data match; counted apart)")
+    if "covered" in num:
+        phrases.append(f"{num['covered']} more functions have every reachable block compared with no difference")
     return phrases, num, problems
 
 
@@ -1742,6 +1752,7 @@ ROADMAP_PATTERNS = [
     ("strict twins", r"of\s+which\s+([\d,]+)\s+are\s+strict\s+twins", ("strict_twins",)),
     ("matchable", r"([\d,]+)\s+of\s+([\d,]+)\s+matchable\s+functions\s+match", ("matched", "matchable")),
     ("checked", r"([\d,]+)\s+of\s+([\d,]+)\s+give\s+the\s+original\s+machine\s+code", ("matched", "checked")),
+    ("fully compared", r"([\d,]+)\s+more\s+functions\s+have\s+every\s+reachable\s+block\s+compared", ("covered",)),
     ("stripped", r"([\d,]+)\s+reconstructed\s+stripped\s+functions", ("stripped",)),
 ]
 
@@ -1750,6 +1761,8 @@ def check_roadmap(text: str, num: dict) -> tuple[list[str], list[str]]:
     """(ok lines, stale lines) for every phrase of ROADMAP_PATTERNS and every "`unit.c` N of M" found in `text`."""
     good, stale = [], []
     for name, pattern, keys in ROADMAP_PATTERNS:
+        if not any(k in num for k in keys):  # not known here: neither up to date nor stale
+            continue
         for m in re.finditer(pattern, text):
             line = text.count("\n", 0, m.start()) + 1
             diffs = [f"{k} {m.group(i + 1)} -> {num[k]}" for i, k in enumerate(keys)
@@ -1791,7 +1804,8 @@ def main() -> int:
     ap.add_argument("--parity", action="store_true", help="masked code of the rows between the versions")
     ap.add_argument("--proof", action="store_true", help="verified rows: fresh, stale or unknown proof")
     ap.add_argument("--require-fresh", action="store_true", help="with --proof: exit 1 on a stale-unit row")
-    ap.add_argument("--proof-file", type=Path, help="local digest file to read instead of [decomp] proof_digests")
+    ap.add_argument("--proof-file", type=Path, help="local digest file to read instead of [decomp] proof_digests; the "
+                    "coverage digests are read beside it")
     ap.add_argument("--roadmap", action="store_true",
                     help="print the numbers ROADMAP.md quotes, in its words (verified, percentages, matching), ready "
                          "to paste")
@@ -1874,15 +1888,22 @@ def main() -> int:
         except (dg.GraphError, ValueError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+    import decomp_proof as dp
+    game = dict(cfg["game"], decomp=dict(cfg["game"]["decomp"], functions=str(cfg["table"])))
+    src = cfg["decomp_dir"] / "src"
+    digests = ns.proof_file.resolve() if ns.proof_file else dp.proof_path(game, root)
+    # The coverage digests are about the table of the checkout, so not with --table.
+    if rows is not None and not (ns.table or ns.routes or ns.closure or ns.parity or ns.proof):
+        try:
+            out["covered"] = dp.covered_report(game, dp.covered_path(digests), all_ids, src,
+                                               root / "external" / "DolRecomp", root)
+        except SystemExit as e:
+            warnings.append(f"functions fully compared but not verified: not counted: {e}")
     if ns.parity or ns.proof:
-        import decomp_proof as dp
-        game = dict(cfg["game"], decomp=dict(cfg["game"]["decomp"], functions=str(cfg["table"])))
-        src = cfg["decomp_dir"] / "src"
         try:
             if ns.parity:
                 out["parity"] = dp.parity_report(game, {v: disc_root(cfg, v) for v in all_ids}, src)
             if ns.proof:
-                digests = ns.proof_file.resolve() if ns.proof_file else dp.proof_path(game, root)
                 out["proof"] = dp.proof_report(game, digests, all_ids if ns.require_fresh else versions, src,
                                                root / "external" / "DolRecomp", root)
         except SystemExit as e:
@@ -1898,6 +1919,9 @@ def main() -> int:
             path = Path(ns.check_roadmap)
             path = path if path.is_absolute() else tc.ROOT / path
             good, stale = check_roadmap(path.read_text(encoding="utf-8"), num)
+            if "covered" not in num:
+                print("UNCHECKED: the count of functions fully compared but not verified (no local coverage digests: "
+                      "--proof-file, or decomp_oracle.py report --record-covered)")
             for line in good:
                 print(f"ok    {line}")
             for line in stale:

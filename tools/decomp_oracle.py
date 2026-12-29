@@ -28,7 +28,7 @@ Commands (run from any checkout; scenarios through tools/ab.py of the main check
   py -3 tools/decomp_oracle.py cases --grid [--versions ...] [--functions a,b] [--out build/oracle-grid] [--list]
         [--manifest FILE]                                           (value grids, tools/decomp_grid.py)
   py -3 tools/decomp_oracle.py run --exe ... --label G --grid build/oracle-grid --scenarios new-game
-  py -3 tools/decomp_oracle.py report --label L --grid-label G
+  py -3 tools/decomp_oracle.py report --label L[,L2...] --grid-label G[,G2...] [--record-covered]
   py -3 tools/decomp_oracle.py cost --label L[,L2...] [--versions ...] [--dry-run]   (whole guest cost table)
   py -3 tools/decomp_oracle.py cost --label L[,Lp] --merge NAME,... [--after ROW] [--dry-run]
         (only these rows and their path-dependent lines, everything else kept byte for byte)
@@ -44,8 +44,8 @@ stored case shows (tools/decomp_grid.py); a warning, never a refused promotion.
 `run` refuses a label folder that already holds results (one label = one run of one build), and writes run-<ID>.json
 next to the results: executable and its SHA-1, hash of the sources and of the synthetic cases, scenarios, bench
 verdict, and the GCRT_* environment variables it passed (inherited ones and --env). Without --scenarios it replays
-the list `oracle_scenarios` of the [decomp] section of games/<game>/game.toml. It refuses, before any launch, an
-inherited or --env variable that can change what the oracle compares or the starting states (RESTRICTED_ENV_*: names
+the list `oracle_scenarios` of the [decomp] section of games/<game>/game.toml; `--scenarios none --play NAME` runs the
+progression scenarios alone. It refuses, before any launch, an inherited or --env variable that can change what the oracle compares or the starting states (RESTRICTED_ENV_*: names
 starting with GCRT_DECOMP_ or GCRT_HLE_, GCRT_FORCE_ARG, GCRT_HOST_CALL_FILTER, GCRT_GUEST_HISTORY; the tool sets
 GCRT_DECOMP_ORACLE_OUT and GCRT_DECOMP_ORACLE_SYNTHETIC itself) unless --allow-env is given; such results never
 promote.
@@ -105,6 +105,13 @@ lose the promotion; promote with the committed table, whatever table each execut
 "verified" therefore means: no difference on every compared call and synthetic case, with every reachable block of
 the original exercised. This is basic-block coverage (not edge or path coverage), and it does not prove equivalence
 on states that were never compared.
+Fully compared, not verified (report, counted apart and never added to `verified`): an enabled row that is not
+`verified` nor proposed, and meets in EVERY version the rule above except its number of states, the blocks being
+allowed to come from the generated cases of --grid-label. It is called by the game, but in too few states, or some of
+its blocks only ran on generated states. One difference anywhere, one block missing, one version short, or a problem
+with the results (those of the grid included) and it is not counted. --record-covered writes the list with the digests
+of the code it is about to a local file (tools/decomp_proof.py), replacing the previous list: the last report decides.
+tools/decomp_progress.py counts only the lines whose digests are still current.
 --promote refuses thresholds weaker than the defaults (--min-cases below 10, --saturation between 1 and 999,
 --max-not-compared above 0): the table is only ever promoted under the stated rule; the thresholds used are printed
 on the first line of the report and on the --promote line.
@@ -375,6 +382,9 @@ def sha1_file(path: Path) -> str:
     return h.hexdigest()
 
 
+NO_SCENARIO = "none"  # run --scenarios none --play ...: the progression scenarios alone
+
+
 def default_scenarios(game_cfg: dict) -> str:
     """Comma-separated scenarios of `oracle_scenarios` in the [decomp] section of game.toml."""
     names = game_cfg.get("decomp", {}).get("oracle_scenarios")
@@ -410,6 +420,8 @@ def cmd_run(args) -> int:
     bench = Path(args.bench_root).resolve() if args.bench_root else main_checkout()
     versions = versions_of(game_cfg, args.versions)
     scenarios = args.scenarios or default_scenarios(game_cfg)
+    if scenarios == NO_SCENARIO and not args.play:
+        raise SystemExit(f"--scenarios {NO_SCENARIO} runs nothing of the bench: it goes with --play")
     synthetic_files(game_cfg)  # refuses a generated case among the hand-written ones before any launch
     exes = {}
     for version in versions:
@@ -465,7 +477,10 @@ def run_version(args, game: str, game_cfg: dict, bench: Path, version: str, exe:
         cmd += ["--env", item]
     if jobs > 1:
         cmd += ["--jobs", str(jobs)]
-    if log is None:
+    if scenarios == NO_SCENARIO:
+        rc = 0
+        console(f"== {version}: no bench scenario (--scenarios {NO_SCENARIO}): the verdict is that of --play")
+    elif log is None:
         print("+", " ".join(cmd), flush=True)
         rc = subprocess.run(cmd, cwd=bench).returncode
         print(f"== {version}: tools/ab.py check returned {rc} (bench verdict of the oracle executable)")
@@ -673,8 +688,8 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                  allow_absent: bool = False) -> tuple[dict, list[str]]:
     """{function: aggregate} over every oracle file of `labels` for `version`, and the problems found. A problem is
     blocking: --promote refuses, and every verdict of the version fails. `current`: {"sources": hash, "synthetic":
-    hash} the results must have been produced with (None: not checked). `seen`: new_seen(), shared by the calls of one
-    report (None: this call only). `addresses`: {function: address in `version`} of the table's DOL rows, which every
+    hash} the results must have been produced with (None: not checked; no "synthetic" for grid labels). `seen`:
+    new_seen(), shared by the calls of one report (None: this call only). `addresses`: {function: address in `version`} of the table's DOL rows, which every
     summary must carry (None: not checked).
     Each label is read against the functions ITS executable registers: one summary per registered function (gc_oracle.cpp
     writes one for each, header `functions` their count), so a label of an executable built from another table (rows
@@ -712,7 +727,7 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
             if info.get("bench_returncode") != 0:
                 problems.append(f"{label}/{version}: bench verdict of the oracle run {info.get('bench_returncode')} "
                                 f"(scenario not ok: crash or regression)")
-            if current is not None and info.get("synthetic") != current["synthetic"]:
+            if current is not None and "synthetic" in current and info.get("synthetic") != current["synthetic"]:
                 problems.append(f"{label}/{version}: synthetic cases {info.get('synthetic')} differ from the current "
                                 f"ones {current['synthetic']} (or were not run)")
             if info.get("env_restricted"):
@@ -1074,6 +1089,31 @@ def verdict(a: dict | None, min_cases: int, saturation: int = 0, problems: list[
     return True, f"{a['compared']} comparisons, {n} distinct cases, {cov}, 0 differences"
 
 
+def fully_compared(a: dict | None, grid: dict | None, max_not_compared: int = DEFAULT_MAX_NOT_COMPARED) -> bool:
+    """The promotion rule without its number of states, `grid` (the same function in the grid labels) added: its blocks
+    count as run, and what would refuse a promotion there (a difference, even one the triage table sorts, or a case not
+    compared) refuses here. The function must be called and compared by the game in the labels of `a`."""
+    if a and grid:
+        a = {**a, **{k: a.get(k, 0) + grid.get(k, 0) for k in ("mismatches", "not_compared", "refused_switches",
+                                                               "synthetic_mismatches", "synthetic_not_compared")},
+             **{k: {b: a[k].get(b, 0) + grid[k].get(b, 0) for b in {*a[k], *grid[k]}}
+                for k in ("block_hits", "dead_block_hits")},
+             "leaf": a["leaf"] | grid["leaf"], "reasons": a["reasons"] | grid["reasons"]}
+    return verdict(a, 0, 0, None, max_not_compared)[0]
+
+
+def read_grid_results(bench: Path, game: str, labels: list[str], version: str, sources: str, seen: dict,
+                      addresses: dict[str, int], kinds: dict[str, str]) -> tuple[dict, list[str]]:
+    """read_results of grid labels, with its checks. No hash of cases is expected: each grid has its own."""
+    problems = []
+    for label in labels:
+        info = oracle_dir(bench, game, label, version) / f"run-{version}.json"
+        if info.exists() and not json.loads(info.read_text(encoding="utf-8")).get("grid"):
+            problems.append(f"{label}/{version}: not a grid run (run --grid)")
+    agg, found = read_results(bench, game, labels, version, {"sources": sources}, seen, addresses, kinds)
+    return agg, problems + found
+
+
 def folder_key(path: Path) -> str:
     """Identity of a folder by its path: resolved (links and junctions followed) and case-folded the way the system
     compares names (os.path.normcase: case-insensitive on Windows only)."""
@@ -1352,6 +1392,22 @@ def cmd_report(args) -> int:
         for (version, name), count in sorted(grid.open_differences.items()):
             if name in proposed:
                 proposed[name] = (False, [*proposed[name][1], f"{version}: {count} open grid differences"])
+    # Fully compared, not verified: counted apart, whatever the promotion says.
+    covered: dict[str, bool] = {}  # {name: some of its blocks only ran on generated cases}
+    unread = list(problems)
+    if set(versions) != {v["game_id"] for v in game_cfg.get("versions", [])}:
+        unread.append("not every version was read (--versions)")
+    grid_results: dict[str, dict] = {v: {} for v in versions}
+    for v in versions if grid_labels else ():
+        addresses = {f.name: f.addresses[v] for f in functions if f.module == "dol" and f.addresses.get(v) is not None}
+        grid_results[v], p = read_grid_results(bench, game, grid_labels, v, current["sources"], seen, addresses, kinds)
+        unread += [f"grid: {x}" for x in p]
+    for f in functions if not unread else ():
+        if f.kind != "replaced" or proposed[f.name][0]:
+            continue
+        pairs = [(results[v].get(f.name), grid_results[v].get(f.name)) for v in versions]
+        if all(fully_compared(a, g, args.max_not_compared) for a, g in pairs):
+            covered[f.name] = not all(fully_compared(a, None, args.max_not_compared) for a, _ in pairs)
     exit_code = EXIT_GRID_OPEN if grid and (grid.open_differences or grid.unread) else 0
     print()
     for f in functions:
@@ -1376,11 +1432,32 @@ def cmd_report(args) -> int:
                 for site, targets in a.get("call_targets", {}).items():
                     observed.setdefault(site, set()).update(targets)
             print("\n".join(build.closure_report(game, game_cfg, v, observed)))
+    print()
+    if unread:
+        print(f"Fully compared, not verified: not counted, {len(unread)} problems with the results, e.g. {unread[0]}")
+    else:
+        apart = {generated: [n for n, g in covered.items() if g == generated] for generated in (False, True)}
+        print(f"Fully compared, not verified (every reachable block compared, no difference, in {' and '.join(versions)}; "
+              f"counted apart, never verified): {len(covered)}")
+        print(f"  too few real states: {len(apart[False])}: {', '.join(apart[False]) or '-'}")
+        print(f"  some blocks only on generated cases: {len(apart[True])}: {', '.join(apart[True]) or '-'}")
     for p in problems:
         print(f"WARNING: {p}")
     # Required kinds: information only, printed whatever the promotion says.
     if not args.no_kinds:
         decomp_grid.report_kinds(sys.modules[__name__], game_cfg, bench, game, labels + grid_labels, versions)
+    if args.record_covered:
+        refused = unread or weaker or temporary_disables(game_cfg)
+        if refused:
+            print(f"--record-covered refused: {refused[0]}{' ...' if len(refused) > 1 else ''}")
+            return 2
+        if args.dry_run:
+            print("--record-covered --dry-run: nothing written")
+        else:
+            import decomp_proof
+            print(decomp_proof.record_covered(game_cfg, bench, covered, versions, current["sources"],
+                                              [f"carried:{carried['old_sources']}", *labels] if carried else labels,
+                                              grid_labels))
     if not args.promote:
         return exit_code
     if problems:
@@ -2043,7 +2120,8 @@ def main() -> int:
     r.add_argument("--exe", required=True, help='oracle executable; "{version}" replaced by the ID')
     r.add_argument("--label", required=True)
     r.add_argument("--versions")
-    r.add_argument("--scenarios", help="comma-separated (default: [decomp] oracle_scenarios of game.toml)")
+    r.add_argument("--scenarios", help="comma-separated (default: [decomp] oracle_scenarios of game.toml); "
+                   f"{NO_SCENARIO} with --play: no bench scenario (one another label ran already is refused as a copy)")
     r.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
     r.add_argument("--allow-env", action="store_true",
                    help="accept restricted GCRT_* variables (inherited or --env; see RESTRICTED_ENV_*): an experiment, "
@@ -2075,7 +2153,10 @@ def main() -> int:
                    help="real calls a function may leave uncompared (default %(default)s)")
     k.add_argument("--promote", action="store_true",
                    help="write the proposed statuses (refused with thresholds weaker than the defaults)")
-    k.add_argument("--dry-run", action="store_true", help="with --promote: show what would be written, write nothing")
+    k.add_argument("--record-covered", action="store_true", help="write the list of the functions fully compared but "
+                   "not verified, with their digests, to the local file tools/decomp_progress.py counts them from")
+    k.add_argument("--dry-run", action="store_true", help="with --promote or --record-covered: write nothing "
+                   "(--promote shows what it would write)")
     k.add_argument("--grid-label", default="", metavar="L,...",
                    help="labels of grid runs (run --grid): an open difference refuses its function (exit code 3), a "
                         "sorted one nothing; reported apart, their cases count for the required kinds, "
