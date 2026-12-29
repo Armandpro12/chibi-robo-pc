@@ -80,6 +80,10 @@ guest_cost = "decomp/guest_cost.tsv"
 # calls of each decompiled function (issue #65) and refuses a function whose closure meets any other indirect call
 # (tools/decomp_functions.py indirect_call_targets).
 indirect_calls = "decomp/indirect_calls.tsv"
+# Indirect calls without a proof whose target the oracle saw called without a wait (relative to games/<game>/): accepted
+# by a build that has guest fibers (tools/build.py check_thread_switching). Written by tools/decomp_oracle.py report
+# --record-observed.
+observed_calls = "decomp/observed_calls.tsv"
 # Reference scenarios (games/<game>/scenarios/) that tools/decomp_oracle.py run replays on the oracle executable when
 # no --scenarios is given: every scenario of the A/B bench, so that the promotion sees every state they reach.
 oracle_scenarios = ["title-boot", "new-game", "load-game", "overwrite-save", "intro-no-card"]
@@ -183,13 +187,13 @@ data7 = ".sdata2"
 # address that symbols/<ID>-gaps.tsv places at the level position or sized is enabled (tools/decomp_functions.py)
 # and counted (tools/decomp_progress.py) only on a row with "yes" there; strong and graph need no mark (activation
 # lock, notes in tools/decomp_common.py). GGTE01 is the reference version: it has no gaps file.
+[decomp.oracle_columns]
+GGTP01 = "pal_oracle"
+
 # Size of the original in a version whose code of that function is longer or shorter than the reference's: last column of
 # the functions table, left out by the rows of one size.
 [decomp.size_columns]
 GGTP01 = "pal_size"
-
-[decomp.oracle_columns]
-GGTP01 = "pal_oracle"
 
 # DOL partition (notes/decomp.md section D1.4), in reference-version addresses, [start, end); a function
 # belongs to the range that holds its start address. Category "game" and "hsd" are decompiled.

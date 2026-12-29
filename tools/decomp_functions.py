@@ -1222,6 +1222,103 @@ def thread_switching_natives(path: Path = THREAD_SWITCHING_NATIVES) -> set[str]:
     return out
 
 
+# What decides whether a thread switches while a decompiled function calls guest code: an observation made with other
+# versions of these files says nothing about a wait today.
+THREAD_SWITCHING_SOURCES = ("thread_switching_natives.txt", "native_os.c", "native_irq.c", "guest_fibers.c")
+OBSERVED_COLUMNS = ("version", "site", "target", "function", "label", "sources", "switching")
+
+
+def thread_switching_digest() -> str:
+    """Digest of THREAD_SWITCHING_SOURCES (runtime/core/hle), line ends normalized."""
+    import hashlib
+    h = hashlib.sha1()
+    for name in THREAD_SWITCHING_SOURCES:
+        h.update(name.encode() + b"\0" + (THREAD_SWITCHING_NATIVES.parent / name).read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return h.hexdigest()[:12]
+
+
+def observed_calls_path(game_cfg: dict) -> Path | None:
+    """[decomp] observed_calls (relative to games/<game>/), None if the key is missing."""
+    rel = game_cfg.get("decomp", {}).get("observed_calls")
+    return game_cfg["_dir"] / rel if rel else None
+
+
+def read_observed_calls(game_cfg: dict) -> list[dict]:
+    """Rows of [decomp] observed_calls, one per (version, call site, target) that the oracle saw, columns
+    OBSERVED_COLUMNS (tools/decomp_oracle.py report --record-observed writes them): `function` the row of the functions
+    table whose original holds the site, `label` and `sources` the oracle run, `switching` the
+    thread_switching_digest() of the runtime that ran it."""
+    path = observed_calls_path(game_cfg)
+    if path is None or not path.exists():
+        return []
+    _, columns = config(game_cfg)
+    header, out, errors = None, [], []
+    for n, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        cells = raw.split("\t")
+        if header is None:
+            header = tuple(cells)
+            if header != OBSERVED_COLUMNS:
+                raise SystemExit(f"{path}:{n}: columns {', '.join(OBSERVED_COLUMNS)} expected (found {cells})")
+            continue
+        row = dict(zip(OBSERVED_COLUMNS, cells))
+        try:
+            if len(cells) != len(OBSERVED_COLUMNS) or not all(cells) or row["version"] not in columns:
+                raise ValueError
+            row["site"], row["target"] = int(row["site"], 16), int(row["target"], 16)
+        except ValueError:
+            errors.append(f"{path}:{n}: malformed row {raw[:80]!r}")
+            continue
+        out.append(row)
+    if errors:
+        raise SystemExit("Table of observed calls refused:\n  " + "\n  ".join(errors))
+    return out
+
+
+def is_indirect_call(word: int) -> bool:
+    """bctrl or blrl: a call through a register (a bctr may be a jump table: never an observed call)."""
+    return word >> 26 == 19 and word & 1 == 1 and (word >> 1) & 0x3FF in (16, 528)
+
+
+def observed_call_targets(game_cfg: dict, version: str, dol: Path,
+                          allow_stale: bool = False) -> tuple[dict[int, set[int]], set[int]]:
+    """({site: targets}, the stale sites) of [decomp] observed_calls for `version`: the targets the oracle saw
+    called there without the thread being parked. Seen, not proven: tools/build.py check_thread_switching says what
+    that allows (every target is followed, those of a stale site too: they can only refuse). Each row is checked against the program: the site is an indirect call of the original of `function`
+    and the target is code of the DOL (a target in a REL is never recorded); a row that does not hold refuses the
+    build. A row made with another thread_switching_digest() is out of date; a site
+    with no other row is stale, except with `allow_stale` (an oracle build, the one that records it again)."""
+    rows = [r for r in read_observed_calls(game_cfg) if r["version"] == version]
+    if not rows:
+        return {}, set()
+    import symbols as sy  # noqa: E402
+    ranges = sy.Image.from_dol(dol).ranges
+    table = {f.name: f for f in read_table(game_cfg)}
+    current = thread_switching_digest()
+    out: dict[int, set[int]] = {}
+    fresh: set[int] = set()
+    errors = []
+    for r in rows:
+        site, target, f = r["site"], r["target"], table.get(r["function"])
+        start = f.addresses.get(version) if f is not None and f.module == "dol" else None
+        base, blob = _code_of(ranges, site)
+        if start is None or not start <= site < start + f.size_in(version):
+            errors.append(f"{site:08X}: not in {r['function']}, a function of the functions table")
+        elif blob is None or site % 4 or not is_indirect_call(_word(blob, site - base)):
+            errors.append(f"{site:08X} in {r['function']}: not an indirect call")
+        elif target % 4 or _code_of(ranges, target)[1] is None:
+            errors.append(f"{site:08X}: target {target:08X} is not code of the DOL")
+        else:
+            out.setdefault(site, set()).add(target)
+            if allow_stale or r["switching"] == current:
+                fresh.add(site)
+    if errors:
+        raise SystemExit(f"observed calls of {version} refused (record them again: tools/decomp_oracle.py report "
+                         "--record-observed):\n  " + "\n  ".join(errors))
+    return out, set(out) - fresh
+
+
 class ProvenTables:
     """Jump tables of a program's code, for switching_reach. `sections`: (start, size, load), `load` giving the memory
     of that module for jump_analysis (code and data, relocated for a REL). A section is only read when the walk meets

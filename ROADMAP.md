@@ -161,7 +161,8 @@ third batch (`lobj.c`).
   pointers, bit-fields, per-version globals, native-memory switch), checked by unit and compile-refusal tests in the
   three memory modes (local tests, not in the repository).
 - **Gateway** between recompiled and decompiled functions (`runtime/core/decomp/gc_abi.h`: PowerPC EABI arguments and
-  results, nested calls back into recompiled code) and per-version table `games/chibi-robo/decomp/functions.tsv`,
+  results, nested calls back into recompiled code) and per-version table `games/chibi-robo/decomp/functions.tsv`
+  (addresses, and a size per version where it differs),
   checked against each version's code by `tools/build.py`. Twelve decompiled leaf functions replace their recompiled
   versions in US and PAL builds; the first four (three of them are called during the boot, through both paths a call can
   take: a direct call within the same block of generated code, and a call through the dispatcher). A source file whose
@@ -324,9 +325,10 @@ third batch (`lobj.c`).
   such a case; it now finishes with the same thread switches, at the same ticks, as the fully recompiled run; in US it
   finishes too, with the same thread switch and tick counts; production counters unchanged in US and PAL). The build
   refuses a decompiled function whose calls lead to an SDK function that can
-  switch threads (list in `runtime/core/hle/thread_switching_natives.txt`; proven jump tables are followed, and a
-  function with an indirect call in the way is listed as `partial`, a warning and not a refusal, never as free of
-  callees that wait: 70 of the 78 enabled functions are `complete` in US and PAL; `tev.c` has 8 `partial(1)` ones, whose only unknown site is the indirect call inside the failed-assertion handler), and a
+  switch threads (list in `runtime/core/hle/thread_switching_natives.txt`; proven jump tables
+  are followed, and so are the indirect calls whose targets are proven, `games/chibi-robo/decomp/indirect_calls.tsv`).
+  A function that leads to any other indirect call is refused too, unless the build has guest fibers and the oracle saw a
+  target of that call run without a wait (`games/chibi-robo/decomp/observed_calls.tsv`, empty so far). A
   nested call that keeps an interrupt waiting for more than one guest second stops with a message (the limit is set
   in production builds too). Batch 2 enables the first functions that call recompiled code (four `tev.c` state setters calling the GX library and `memcpy`): its
   production title-boot run makes 485,714 (US) and 283,963 (PAL) nested calls, with no failure, no deferred or refused

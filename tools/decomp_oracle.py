@@ -503,6 +503,7 @@ def run_version(args, game: str, game_cfg: dict, bench: Path, version: str, exe:
         rc = rc or max(play.values())
     info = {"version": version, "exe": str(exe), "exe_sha1": sha1_file(exe), "scenarios": scenarios,
             "bench_returncode": rc, "sources": df.oracle_sources_hash(game_cfg),
+            "switching": df.thread_switching_digest(),  # report --record-observed
             "dolrecomp": df.dolrecomp_state(),
             "synthetic": None if args.no_synthetic or not synth.is_dir() else synthetic_hash(game_cfg, synth),
             "grid": bool(args.grid),
@@ -1672,6 +1673,13 @@ def cmd_report(args) -> int:
     # Required kinds: information only, printed whatever the promotion says.
     if not args.no_kinds:
         decomp_grid.report_kinds(sys.modules[__name__], game_cfg, bench, game, labels + grid_labels, versions)
+    if args.record_observed:
+        refused = problems or observed_refusals(bench, game, labels, versions, registered)
+        if refused:
+            print(f"--record-observed refused: {refused[0]}{' ...' if len(refused) > 1 else ''}")
+            return 2
+        for line in record_observed(game_cfg, game, versions, results, labels, expected["sources"], args.dry_run):
+            print(line)
     if args.record_covered:
         refused = unread or weaker or temporary_disables(game_cfg)
         if refused:
@@ -1727,6 +1735,77 @@ def cmd_report(args) -> int:
         for name in missing:
             print(f"WARNING: {name}: no single source unit holds its export: no proof digest, it reads as unknown")
     return exit_code
+
+
+def observed_refusals(bench: Path, game: str, labels: list[str], versions: list[str], registered: dict) -> list[str]:
+    """Why the runs of `labels` say nothing about a wait today: made with other files deciding the thread switches
+    (df.thread_switching_digest), or by an older tool that did not note them."""
+    out = []
+    for v in versions:
+        for label in labels:
+            if registered[v].get(label) is None:
+                continue
+            info = json.loads((oracle_dir(bench, game, label, v) / f"run-{v}.json").read_text(encoding="utf-8"))
+            if info.get("switching") != df.thread_switching_digest():
+                out.append(f"{label}/{v}: run with other thread switching files ({info.get('switching') or 'not noted'}): "
+                           "run it again")
+    return out
+
+
+def record_observed(game_cfg: dict, game: str, versions: list[str], results: dict, labels: list[str], sources: str,
+                    dry_run: bool) -> list[str]:
+    """Adds to [decomp] observed_calls the targets the oracle saw at indirect calls without a proof, and returns what to
+    print. Kept: a target of the DOL, called by the original of a function compared with no difference in that version.
+    A function some call of which was parked is left out: one of its callees waits, and nothing says which. A row
+    already there is replaced (same version, site and target), never removed: an old target can still refuse."""
+    import symbols as sy  # noqa: E402
+    path = df.observed_calls_path(game_cfg)
+    if path is None:
+        raise SystemExit("--record-observed: no [decomp] observed_calls in game.toml")
+    rows = {(r["version"], r["site"], r["target"]): r for r in df.read_observed_calls(game_cfg)}
+    table = {f.name: f for f in df.read_table(game_cfg)}
+    before = len(rows)
+    out = []
+    for v in versions:
+        manifest = tc.ROOT / "generated" / game / v / "manifest.json"
+        disc = Path(json.loads(manifest.read_text(encoding="utf-8"))["disc_root"])
+        dol = disc / game_cfg["code"]["dol"]
+        proven = df.indirect_call_targets(game_cfg, v, dol, df._layout(game_cfg, disc))
+        ranges = sy.Image.from_dol(dol).ranges
+        seen, parked, elsewhere = 0, [], 0
+        for name, a in sorted(results[v].items()):
+            f = table.get(name)
+            if f is None or f.module != "dol" or f.addresses.get(v) is None or a["mismatches"] or not a["compared"]:
+                continue
+            sites = {}
+            for site, targets in a.get("call_targets", {}).items():
+                base, blob = df._code_of(ranges, site)
+                if site not in proven and f.addresses[v] <= site < f.addresses[v] + f.size_in(v) \
+                        and blob is not None and df.is_indirect_call(df._word(blob, site - base)):
+                    sites[site] = targets
+            if sites and a["parked_in_original"]:
+                parked.append(name)
+                continue
+            for site, targets in sites.items():
+                for t in targets:
+                    if df._code_of(ranges, t)[1] is None:
+                        elsewhere += 1
+                        continue
+                    seen += 1
+                    rows[v, site, t] = {"version": v, "site": site, "target": t, "function": name,
+                                        "label": ",".join(labels), "sources": sources[:12],
+                                        "switching": df.thread_switching_digest()}
+        out.append(f"--record-observed, {v}: {seen} targets seen without a wait at indirect calls without a proof"
+                   + (f"; {elsewhere} outside the DOL, not recorded" if elsewhere else "")
+                   + (f"; left out, a call was parked: {', '.join(parked)}" if parked else ""))
+    if dry_run:
+        return out + ["--record-observed --dry-run: nothing written"]
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    head = [line for line in text.splitlines() if line.startswith("#")]
+    body = ["\t".join(f"{r[c]:08X}" if c in ("site", "target") else r[c] for c in df.OBSERVED_COLUMNS)
+            for _, r in sorted(rows.items())]
+    path.write_text("\n".join([*head, "\t".join(df.OBSERVED_COLUMNS), *body]) + "\n", encoding="utf-8", newline="\n")
+    return out + [f"--record-observed: {path.name} holds {len(rows)} rows ({len(rows) - before} added)"]
 
 
 def temporary_disables(game_cfg: dict) -> list[str]:
@@ -2440,6 +2519,8 @@ def main() -> int:
                    help="write the proposed statuses (refused with thresholds weaker than the defaults)")
     k.add_argument("--record-covered", action="store_true", help="write the list of the functions fully compared but "
                    "not verified, with their digests, to the local file tools/decomp_progress.py counts them from")
+    k.add_argument("--record-observed", action="store_true", help="write the targets seen at the indirect calls without a "
+                   "proof to [decomp] observed_calls: what lets tools/build.py accept a partial closure")
     k.add_argument("--dry-run", action="store_true", help="with --promote or --record-covered: write nothing "
                    "(--promote shows what it would write)")
     k.add_argument("--set-aside", action="append", default=[], metavar="LABEL=REASON",
