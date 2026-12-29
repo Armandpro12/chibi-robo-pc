@@ -995,7 +995,7 @@ c_mem_card_probe	dol	801A9A34	801AC330	0x6C	unverified	-
 c_mem_card_init	dol	801A9AA0	801AC39C	0x34	unverified	-
 start_record_init	dol	801A9F30	801AC82C	0x4C	unverified	-
 hsd_fog_apply	dol	801D37E0	801D60DC	0x2BC	unverified	-
-hsd_pad_renew_raw_status	dol	801CC0F8	801CE9F4	0x2AC	unverified	-
+hsd_pad_renew_raw_status	dol	801CC0F8	801CE9F4	0x2AC	disabled	-
 hsd_pad_rumble_interpret	dol	801CDF3C	801D0838	0x128	unverified	-
 hsd_robj_resolve_refs_all	dol	801D1DF4	801D46F0	0x114	unverified	-
 hsd_robj_load_desc	dol	801D1F08	801D4804	0x474	unverified	-
