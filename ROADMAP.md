@@ -15,16 +15,18 @@ one has been validated.
 |---|---|---|---|
 | 1 | Faithful native port | The original game running natively on PC, with no emulated hardware | 🟡 in progress |
 | 2 | Full decompilation (D1–D5) | The whole game rewritten as readable C++; first release of the C++ version | 🟡 in progress |
-| 3 | Multiplayer | Several players: over a virtual private network (Tailscale first, other clients as widely as possible), over the Internet without one, on a local network, or on the same screen | ⬜ |
-| 4 | Technical remaster | Unlimited frame rate, widescreen (16:9 and beyond), resolution, PC-style controls and saves, separate audio volumes. Comes right after multiplayer | ⬜ |
-| 5 | Modding platform (M1–M8) | Every game file replaceable; levels, C++ plugins and Lua scripts. Comes after the technical remaster so that the next two stages benefit from it | ⬜ |
-| 6 | PS Vita port | Planned, after the modding platform, before the models and textures remaster ([tracking issue](https://github.com/Armandpro12/chibi-robo-pc/issues/43)) | ⬜ |
-| 7 | Android port | Planned, right after the PS Vita port: a faithful port with touch controls and gamepad support | ⬜ |
+| 3 | PS Vita port | A faithful port of the decompiled game ([tracking issue](https://github.com/Armandpro12/chibi-robo-pc/issues/43)) | ⬜ |
+| 4 | Android port | A faithful port of the decompiled game, with touch controls and gamepad support | ⬜ |
+| 5 | Multiplayer | Several players: over a virtual private network (Tailscale first, other clients as widely as possible), over the Internet without one, on a local network, or on the same screen | ⬜ |
+| 6 | Technical remaster | Unlimited frame rate, widescreen (16:9 and beyond), resolution, PC-style controls and saves, separate audio volumes | ⬜ |
+| 7 | Modding platform (M1–M8) | Every game file replaceable; levels, C++ plugins and Lua scripts | ⬜ |
 | 8 | Models and textures remaster | Remastered 3D models and textures, optional HD pack, built on the modding platform | ⬜ |
 
-The stages are numbered in the order they are done. Some GitHub issues and milestones still carry the older numbering (for example "Stage 5: modding platform" is still stage 5, but the PS Vita port used to be 3b and the remaster stage 4); the rows above are the reference.
+The stages are numbered in the order they are done (project owner's decision, 2026-12-29: the ports come first). Some GitHub issues and milestones still carry older numbers; the rows above are the reference.
 
-From stage 3 onwards, every stage must keep multiplayer working (automated two-instance test).
+**The fully decompiled game is kept intact.** Once stage 2 is finished, that version is preserved for good: afterwards it only receives fidelity fixes and what the faithful ports need. Multiplayer, the remaster and mods (stages 5 to 8) are planned in a second repository, started from a full copy of this one after the ports, where the game code can be changed. Bugs of the original game are fixed here and merged there. The result is then ported to PS Vita and Android as far as each platform allows.
+
+From stage 5 onwards, every stage must keep multiplayer working (automated two-instance test).
 
 **Release policy.** The player installer of milestone 11 (decision of the project owner, 2026-10-19) is
 published as a GitHub release (the first one, 0.1.0, before the clean-Windows test): it contains the
@@ -589,9 +591,39 @@ D1 is validated; these items are carried over to the start of D2.
    claimed the way the OS does it, before the first floating-point operation.
 2. Measure what the replacement and write hooks cost per call, before the batches multiply them.
 
-## Stage 3 — Multiplayer ⬜
+## Stage 3 — PS Vita port ⬜
 
-Four ways to play: over a virtual private network (Tailscale first, other clients as widely as possible), over the Internet without
+A faithful port to the console (same behavior as the PC version), started once the game is decompiled. Multiplayer, the
+technical remaster and mods come later and are ported to it in turn (C++ plugins probably cannot run there, to be checked).
+Tracking: [#43](https://github.com/Armandpro12/chibi-robo-pc/issues/43). Free tools only, nothing from the game in the
+package, and no protection is bypassed.
+
+1. Feasibility note: CPU and memory budget, size of the extracted game, storage, which graphics API to use (GXM or vitaGL) and the
+   estimated effort. Every figure is sourced or marked as a hypothesis (the console's specifications are not yet verified here).
+2. Keep the core portable during the decompilation: platform, rendering, audio, input and saves are separate, with no dependency on
+   Dawn, SDL or Windows outside their own backends.
+3. A graphics backend of its own for the console (the PC one, Aurora on Dawn, does not exist there), prototyped on the title screen.
+4. Build chain and a guided installation with the player's own disc image.
+5. The game itself: input, audio, saves, rendering, loading, and native memory on the console's 512 MB.
+6. Validation: reference scenarios, frame rate measured on the console, and a real test on a PS Vita.
+
+## Stage 4 — Android port ⬜
+
+A faithful port (same behavior as the PC version), right after the PS Vita port. Multiplayer, the technical remaster and mods are
+ported to it in turn. Free and redistributable tools only, nothing from the game in the package, no protection bypassed, and the player
+picks their own disc image on the device. Anything published (package, store, download page) needs the project owner's approval.
+
+1. Feasibility note: target devices and versions, graphics API (Aurora on Dawn probably has a Vulkan backend, to be checked), CPU and
+   memory budget, storage, file access and distribution rules, estimated effort. Every figure is sourced or marked as a hypothesis.
+2. Core audit: platform, rendering, audio, input and saves stay separate (shared with the PS Vita audit).
+3. Prototype of rendering and audio on the title screen.
+4. Build chain: Android toolchain, packaging, signing (keys never in this repository), guided installation with the player's image.
+5. The game itself: touch controls and gamepads, audio, safe saves, pause and resume, rendering, loading, native memory.
+6. Validation: reference scenarios, frame rate and heat measured on real devices, and a real test on a device.
+
+## Stage 5 — Multiplayer ⬜
+
+Built in the second repository, so that this one stays faithful. Four ways to play: over a virtual private network (Tailscale first, other clients as widely as possible), over the Internet without
 one, on a local network, and on the same screen. The milestones go from the broadest to the most specific:
 
 1. Study what must be synchronized (player, objects, NPCs, scene state, area loading) and settle the open design questions.
@@ -608,9 +640,9 @@ one, on a local network, and on the same screen. The milestones go from the broa
 11. Multiplayer balancing.
 12. Full real tests on each mode.
 
-## Stage 4 — Technical remaster ⬜
+## Stage 6 — Technical remaster ⬜
 
-Right after multiplayer (project owner's decision, 2026-10-29). Every improvement can be switched off to get the faithful
+Right after multiplayer, in the same repository. Every improvement can be switched off to get the faithful
 behaviour back.
 
 - **Display**: free resolution and window, widescreen (16:9 and beyond) without stretching the image, and an unlimited frame
@@ -621,11 +653,10 @@ behaviour back.
 - **PC-style saves**: no more memory card wording or screens, several save slots, backup copies.
 - **Separate audio volumes**: master, music, effects (and voices if possible).
 
-## Stage 5 — Modding platform ⬜
+## Stage 7 — Modding platform ⬜
 
-After the technical remaster (project owner's decision, 2026-10-29), so that the PS Vita port and the models and textures remaster
-build on it: the loader and file replacement stay portable, and the remaster's extractor, texture and model replacement and HD pack
-reuse M1 to M3.
+After the technical remaster. The loader and file replacement stay portable, so that the PS Vita and Android versions can use them,
+and the models and textures remaster reuses M1 to M3 for its extractor, its replacements and its HD pack.
 
 | # | Milestone |
 |---|---|
@@ -638,41 +669,9 @@ reuse M1 to M3.
 | M7 | Lua scripts in a sandbox |
 | M8 | Documentation and example mods for modders |
 
-## Stage 6 — PS Vita port ⬜
-
-A faithful port to the console (same behavior as the PC version, no remaster features), started once the game is decompiled
-(from milestone D3 at the earliest) and kept after the modding platform, so that it benefits from it (loader and file
-replacement; C++ plugins probably cannot run there, to be checked) and so that the two-instance multiplayer test keeps passing. Tracking: [#43](https://github.com/Armandpro12/chibi-robo-pc/issues/43). Free tools only, nothing from the game in the
-package, and no protection is bypassed.
-
-1. Feasibility note: CPU and memory budget, size of the extracted game, storage, which graphics API to use (GXM or vitaGL) and the
-   estimated effort. Every figure is sourced or marked as a hypothesis (the console's specifications are not yet verified here).
-2. Keep the core portable during the decompilation: platform, rendering, audio, input and saves are separate, with no dependency on
-   Dawn, SDL or Windows outside their own backends.
-3. A graphics backend of its own for the console (the PC one, Aurora on Dawn, does not exist there), prototyped on the title screen.
-4. Build chain and a guided installation with the player's own disc image.
-5. The game itself: input, audio, saves, rendering, loading, and native memory on the console's 512 MB.
-6. Validation: reference scenarios, frame rate measured on the console, the two-instance multiplayer test, and a real test on a
-   PS Vita.
-
-## Stage 7 — Android port ⬜
-
-A faithful port (same behavior as the PC version, no models and textures remaster), started once the game is decompiled and kept after
-the PS Vita port. Free and redistributable tools only, nothing from the game in the package, no protection bypassed, and the player
-picks their own disc image on the device. Anything published (package, store, download page) needs the project owner's approval.
-
-1. Feasibility note: target devices and versions, graphics API (Aurora on Dawn probably has a Vulkan backend, to be checked), CPU and
-   memory budget, storage, file access and distribution rules, estimated effort. Every figure is sourced or marked as a hypothesis.
-2. Core audit: platform, rendering, audio, input and saves stay separate (shared with the PS Vita audit).
-3. Prototype of rendering and audio on the title screen.
-4. Build chain: Android toolchain, packaging, signing (keys never in this repository), guided installation with the player's image.
-5. The game itself: touch controls and gamepads, audio, safe saves, pause and resume, rendering, loading, native memory.
-6. Validation: reference scenarios, frame rate and heat measured on real devices, the two-instance multiplayer test, and a real test
-   on a device.
-
 ## Stage 8 — Models and textures remaster ⬜
 
-After the PS Vita port, built on the modding platform (project owner's decision, 2026-10-29).
+The last stage, built on the modding platform.
 
 - **Remastered 3D models**: format documented, glTF export and import, replacement models loaded by the runtime.
 - **Textures**: replacement textures through the modding platform.

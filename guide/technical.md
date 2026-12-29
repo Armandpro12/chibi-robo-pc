@@ -3,7 +3,6 @@
 [Back to the README](../README.md)
 
 - [How the port works](#how-the-port-works)
-- [Current state in detail (October 2026)](#current-state-in-detail-october-2026)
 - [Graphics backends](#graphics-backends)
 - [Aurora patches](#aurora-patches)
 - [Process exit priority](#process-exit-priority)
@@ -17,29 +16,10 @@ and every Nintendo SDK function that talks to the console hardware is replaced b
 **Nothing is emulated at the hardware level any more**: no hardware registers, no cycle-driven devices, no
 interpreter. Drawing goes through [Aurora](https://github.com/encounter/aurora) (GX on top of Dawn, the WebGPU
 implementation, and SDL3 for the window and input). The long-term goal is a fully decompiled, readable C++ game,
-then multiplayer, a technical remaster (unlimited frame rate, widescreen), a modding platform, a PS Vita port, an Android port and a remaster of models and textures ([ROADMAP.md](../ROADMAP.md)). Our findings about the game
-itself: [RESEARCH.md](../games/chibi-robo/RESEARCH.md).
-
-## Current state in detail (October 2026)
-
-- Runs on Windows, in real time with music and sound effects, from boot through the title screen, a new game, the
-  prologue up to and including the birthday party, the first save, and the first exit from the Chibi-House with the
-  first module load and unload, on both versions. Scripted game sessions run without a crash: 50 game minutes from a
-  late save (US) and 30 minutes from a new-game save started in the backyard (PAL).
-- Native saves, like a PC game: a memory card is always inserted; save files (`.gci`, Dolphin-compatible) live in
-  `%USERPROFILE%\Saved Games\Chibi Robo PC\Chibi Robo\`.
-- Configurable keyboard and gamepads (`controls.ini`, see [settings-and-controls.md](settings-and-controls.md#controls)).
-- Validated automatically by the project against native reference runs (images, audio, saves), for both the PAL
-  and the US versions. The bench references and the regression tests live in a local `tests/` folder that is not
-  published (it holds output of the game), so these checks cannot be rerun as is from this repository;
-  `tools/ab.py record` records references from your own build.
-- Compared with Dolphin on the key scenes, in both versions: images of the boot screens, title screen, menus,
-  loading screen, birthday party, living room and backyard, and the sound of the title screen, party, living room and
-  backyard (music loops checked). Known differences are listed in the ROADMAP
-  ([Known differences with Dolphin](../ROADMAP.md#known-differences-with-dolphin)). Of the video cutscenes, the
-  credits video and the basement video are compared so far; the others, including the second basement video, are not.
-- Not yet verified: playing through the whole game (milestone 8 of the roadmap), the other video cutscenes,
-  listening and playing by a human, and a clean Windows (milestone 11).
+ported to PS Vita and Android and kept as it is; then, built separately on top of it, multiplayer, a technical
+remaster (unlimited frame rate, widescreen), a modding platform and a remaster of models and textures ([ROADMAP.md](../ROADMAP.md)). Our findings about the game
+itself: [RESEARCH.md](../games/chibi-robo/RESEARCH.md). What works today:
+[status-and-testing.md](status-and-testing.md).
 
 ## Graphics backends
 
