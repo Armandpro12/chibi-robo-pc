@@ -920,7 +920,7 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
             # A double is 8-aligned: found at two places, it is not across the end of a float and the padding after it
             # (when nothing else decides).
             if n == 8:
-                hits = sorted(hits, key=lambda a: (a - base - key[1]) % 8 != 0)
+                hits = sorted(hits, key=lambda a: a % 8 != 0)
             for where in hits:
                 trial = (dict(placed), {k: list(v) for k, v in used.items()}, dict(status))
                 trial[0][key] = where
