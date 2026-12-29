@@ -51,9 +51,11 @@ system = ["-Cpp_exceptions on", "-str reuse,readonly"]
 # framed functions probed there), added after base. Found by probes before any unit was compiled, then frozen: two
 # constructors identical in both versions, and the strings of CJObj_SetTranslate where the original has them (.rodata,
 # .sdata2); with base alone they fall in .data and .sdata.
-# Their compiler is GC/2.7, not the GC/1.3.2 of the other units (decision of 2026-12-29): with the same sources and
-# options it gives 23 more identical functions out of 349 in each version and loses none. GC/2.5 and GC/2.6 give the
-# same code and data as GC/2.7 in every unit, so the choice between the three is arbitrary.
+# Their compiler is GC/2.7, not the GC/1.3.2 used before (decision of 2026-12-29): with the same sources and options it
+# gives 23 more identical functions out of 349 in each version and loses none. The sysdolphin units use it too since a
+# second decision of the same day: one more function (HSD_SetMaterialColor), none lost. Only cfile.cpp (the "system"
+# flags) keeps GC/1.3.2: 14 of its 15 functions match with both. GC/2.5 and GC/2.6 give the same code and data as
+# GC/2.7 in every unit, so the choice between the three is arbitrary.
 game = ["-str reuse,readonly"]
 
 # A unit whose source does not hold every function of the original yet lists the starts of the missing ones, one
@@ -70,7 +72,7 @@ game = ["-str reuse,readonly"]
 name = "sysdolphin/baselib/dobj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/dobj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # [HSD_DObjSetCurrent, first function of tev.c): the same 0x7AC bytes in both versions (notes/fonctions.md, section
 # dobj.c, reverse mission L5-R1; parity 16/16).
@@ -96,7 +98,7 @@ name = "sysdolphin/baselib/tev.c"
 # Relative to the repository root. Include folders: the source's own folder and the decomp include folder.
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/tev.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # .text bounds [start, end) in each version: from HSD_RenderInitAllocData to the first function of mobj.c
 # (HSD_MObjSetCurrent), the same 0xD20 bytes in both versions (GGTE01-to-GGTP01.tsv).
@@ -137,7 +139,7 @@ sections = { "extab" = [0x80005F10, 0x80005F10], "extabindex" = [0x80006DC4, 0x8
 name = "sysdolphin/baselib/lobj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/lobj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # [first function of the unit, first function of cobj.c): the same 0x2324 bytes in both versions (notes/fonctions.md,
 # section lobj.c, reverse mission L3-R1).
@@ -159,7 +161,7 @@ stripped = ["HSD_LObjSetDefaultClass"]
 name = "sysdolphin/baselib/mobj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/mobj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # [HSD_MObjSetCurrent, first function of aobj.c): the same 0x1974 bytes in both versions (notes/fonctions.md, section
 # mobj.c, reverse mission L4-R1).
@@ -178,7 +180,7 @@ sections = { ".data" = [0x80259550, 0x80260070], ".sdata" = [0x8065AE38, 0x80661
 name = "sysdolphin/baselib/aobj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/aobj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # [HSD_AObjInitAllocData, first function of lobj.c): the same 0x2878 bytes in both versions (notes/fonctions.md,
 # section aobj.c, reverse mission L5-R1).
@@ -198,7 +200,7 @@ sections = { ".data" = [0x802596C0, 0x802601E0], ".sdata" = [0x8065AE60, 0x80661
 name = "sysdolphin/baselib/texp.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/texp.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 text = { GGTE01 = [0x801D65E0, 0x801D9798], GGTP01 = [0x801D8EDC, 0x801DC094] }
 functions = { HSD_TExpGetType = [0x801D65E0, 0x801D8EDC], HSD_TExpRef = [0x801D661C, 0x801D8F18], HSD_TExpUnref = [0x801D66A4, 0x801D8FA0], HSD_TExpFreeList = [0x801D6C20, 0x801D951C], HSD_TExpTev = [0x801D6F40, 0x801D983C], HSD_TExpCnst = [0x801D7000, 0x801D98FC], HSD_TExpColorOp = [0x801D7120, 0x801D9A1C], HSD_TExpAlphaOp = [0x801D7208, 0x801D9B04], HSD_TExpColorInSub = [0x801D72F0, 0x801D9BEC], HSD_TExpColorIn = [0x801D78A8, 0x801DA1A4], HSD_TExpAlphaInSub = [0x801D79B0, 0x801DA2AC], HSD_TExpAlphaIn = [0x801D7DA8, 0x801DA6A4], HSD_TExpOrder = [0x801D7EB0, 0x801DA7AC], AssignColorReg = [0x801D7F74, 0x801DA870], AssignColorKonst = [0x801D80EC, 0x801DA9E8], AssignAlphaKonst = [0x801D8318, 0x801DAC14], TExpAssignReg = [0x801D847C, 0x801DAD78], TExp2TevDesc = [0x801D8B48, 0x801DB444], HSD_TExpSetReg = [0x801D8F48, 0x801DB844], HSD_TExpSetupTev = [0x801D9444, 0x801DBD40], HSD_TExpCompile = [0x801D94B0, 0x801DBDAC], HSD_TExpFreeTevDesc = [0x801D9758, 0x801DC054] }
@@ -214,7 +216,7 @@ sections = { ".data" = [0x8025ACA8, 0x802617C8], ".sdata" = [0x8065B038, 0x80661
 name = "sysdolphin/baselib/texpdag.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/texpdag.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 text = { GGTE01 = [0x801D9798, 0x801DD1B0], GGTP01 = [0x801DC094, 0x801DFAAC] }
 functions = { assign_reg = [0x801D9798, 0x801DC094], order_dag = [0x801D9948, 0x801DC244], CalcDistance = [0x801D9B80, 0x801DC47C], HSD_TExpMakeDag = [0x801D9FB8, 0x801DC8B4], HSD_TExpSchedule = [0x801DA468, 0x801DCD64], SimplifySrc = [0x801DA7D0, 0x801DD0CC], SimplifyThis = [0x801DAC68, 0x801DD564], SimplifyByMerge = [0x801DB4A8, 0x801DDDA4], TExpSimplifyExtra = [0x801DCC70, 0x801DF56C], HSD_TExpSimplify = [0x801DCF24, 0x801DF820], HSD_TExpSimplify2 = [0x801DCFB4, 0x801DF8B0] }
@@ -232,7 +234,7 @@ sections = { ".data" = [0x8025B010, 0x80261B30], ".sdata" = [0x8065B060, 0x80661
 name = "sysdolphin/baselib/debug.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/debug.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 text = { GGTE01 = [0x801DD1B0, 0x801DD33C], GGTP01 = [0x801DFAAC, 0x801DFC38] }
 functions = { HSD_SaveContext = [0x801DD1B0, 0x801DFAAC], __assert = [0x801DD248, 0x801DFB44], HSD_Panic = [0x801DD2A4, 0x801DFBA0] }
@@ -249,7 +251,7 @@ sections = { ".data" = [0x8025B0C8, 0x80261BE8], ".sdata" = [0x8065B070, 0x80661
 name = "sysdolphin/baselib/bytecode.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/bytecode.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 text = { GGTE01 = [0x801D466C, 0x801D5C34], GGTP01 = [0x801D6F68, 0x801D8530] }
 functions = { HSD_ByteCodeEval = [0x801D466C, 0x801D6F68] }
@@ -263,7 +265,7 @@ sections = { ".data" = [0x8025AA60, 0x80261580], ".sdata" = [0x8065B018, 0x80661
 name = "sysdolphin/baselib/class.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/class.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # [hsdInitClassInfo, first function of hash.c): the same 0x8AC bytes in both versions (notes/fonctions.md, section
 # class.c, reverse mission L6-R1; PAL = US + 0x28FC).
@@ -285,7 +287,7 @@ stripped = ["hsdDumpMemoryList"]
 name = "sysdolphin/baselib/hash.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/hash.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # [HSD_HashSearch, first function of texp.c): the same 0x100 bytes in both versions (reverse mission L6-R1).
 text = { GGTE01 = [0x801D64E0, 0x801D65E0], GGTP01 = [0x801D8DDC, 0x801D8EDC] }
@@ -298,7 +300,7 @@ sections = { ".data" = [0x8025AC90, 0x802617B0], ".sdata" = [0x8065B030, 0x80661
 name = "sysdolphin/baselib/wobj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/wobj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # [HSD_WObjReqAnim, end of WObjInfoInit): the same 0x8D8 bytes in both versions.
 text = { GGTE01 = [0x801D2F08, 0x801D37E0], GGTP01 = [0x801D5804, 0x801D60DC] }
@@ -319,7 +321,7 @@ stripped = ["HSD_WObjSetDefaultClass"]
 name = "sysdolphin/baselib/objalloc.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/objalloc.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801D0684, 0x801D0C80], GGTP01 = [0x801D2F80, 0x801D357C] }
@@ -335,7 +337,7 @@ sections = { ".data" = [0x8025A690, 0x802611B0], ".sdata" = [0x8065AF60, 0x80661
 name = "sysdolphin/baselib/list.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/list.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801D3B10, 0x801D3DC0], GGTP01 = [0x801D640C, 0x801D66BC] }
@@ -351,7 +353,7 @@ sections = { ".sdata" = [0x8065AFE8, 0x80661E80] }
 name = "sysdolphin/baselib/memory.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/memory.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801D41F8, 0x801D4360], GGTP01 = [0x801D6AF4, 0x801D6C5C] }
@@ -367,7 +369,7 @@ sections = { ".data" = [0x8025A9F0, 0x80261510] }
 name = "sysdolphin/baselib/video.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/video.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801CB32C, 0x801CC0A0], GGTP01 = [0x801CDC28, 0x801CE99C] }
@@ -383,7 +385,7 @@ sections = { ".data" = [0x8025A534, 0x80261054], ".sdata" = [0x8065AF38, 0x80661
 name = "sysdolphin/baselib/controller.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/controller.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801CC0A0, 0x801CD980], GGTP01 = [0x801CE99C, 0x801D027C] }
@@ -399,7 +401,7 @@ sections = { ".data" = [0x8025A5B0, 0x802610D0], ".rodata" = [0x8020FAD8, 0x8021
 name = "sysdolphin/baselib/initialize.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/initialize.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801CA87C, 0x801CB32C], GGTP01 = [0x801CD178, 0x801CDC28] }
@@ -415,7 +417,7 @@ sections = { ".data" = [0x8025A310, 0x80260E30], ".sdata" = [0x8065AF18, 0x80661
 name = "sysdolphin/baselib/mtx.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/mtx.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801CEC78, 0x801D04B8], GGTP01 = [0x801D1574, 0x801D2DB4] }
@@ -431,7 +433,7 @@ sections = { ".sdata" = [0x8065AF40, 0x80661DD8], ".sdata2" = [0x8065FC28, 0x806
 name = "sysdolphin/baselib/util.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/util.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801D04B8, 0x801D0684], GGTP01 = [0x801D2DB4, 0x801D2F80] }
@@ -445,7 +447,7 @@ undecompiled = [[0x801D05E4, 0x801D2EE0]]
 name = "sysdolphin/baselib/quatlib.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/quatlib.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801D3E04, 0x801D41F8], GGTP01 = [0x801D6700, 0x801D6AF4] }
@@ -459,7 +461,7 @@ sections = { ".sdata2" = [0x8065FCE8, 0x80666E30] }
 name = "sysdolphin/baselib/robj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/robj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801D0C80, 0x801D2C88], GGTP01 = [0x801D357C, 0x801D5584] }
@@ -475,7 +477,7 @@ sections = { ".sdata" = [0x8065AF68, 0x80661E00] }
 name = "sysdolphin/baselib/cobj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/cobj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801BF364, 0x801C1DD0], GGTP01 = [0x801C1C60, 0x801C46CC] }
@@ -491,7 +493,7 @@ sections = { ".data" = [0x80259D78, 0x80260898], ".sdata" = [0x8065AE98, 0x80661
 name = "sysdolphin/baselib/tobj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/tobj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "system"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801AEBA0, 0x801B1C9C], GGTP01 = [0x801B149C, 0x801B4598] }
@@ -509,7 +511,7 @@ sections = { ".data" = [0x80258D40, 0x8025F860], ".rodata" = [0x8020F8E0, 0x8021
 name = "sysdolphin/baselib/fobj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/fobj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801C1DD0, 0x801C3B4C], GGTP01 = [0x801C46CC, 0x801C6448] }
@@ -525,7 +527,7 @@ sections = { ".sdata" = [0x8065AEB8, 0x80661D50], ".sdata2" = [0x8065FAC0, 0x806
 name = "sysdolphin/baselib/shadow.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/shadow.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "system"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801AAABC, 0x801ABD88], GGTP01 = [0x801AD3B8, 0x801AE684] }
@@ -541,7 +543,7 @@ sections = { ".rodata" = [0x8020F5A0, 0x80215CA8], ".sdata2" = [0x8065F890, 0x80
 name = "sysdolphin/baselib/displayfunc.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/displayfunc.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801C93E4, 0x801CA87C], GGTP01 = [0x801CBCE0, 0x801CD178] }
@@ -557,7 +559,7 @@ sections = { ".rodata" = [0x8020FAC8, 0x802161D0], ".sdata" = [0x8065AEF8, 0x806
 name = "sysdolphin/baselib/object.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/object.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801D3DC0, 0x801D3E04], GGTP01 = [0x801D66BC, 0x801D6700] }
@@ -571,7 +573,7 @@ sections = { ".data" = [0x8025A998, 0x802614B8], ".sdata" = [0x8065B008, 0x80661
 name = "sysdolphin/baselib/random.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/random.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801D45A8, 0x801D466C], GGTP01 = [0x801D6EA4, 0x801D6F68] }
@@ -586,7 +588,7 @@ sections = { ".sdata" = [0x8065B010, 0x80661EA8], ".sdata2" = [0x8065FD10, 0x806
 name = "sysdolphin/baselib/archive.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/archive.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801D4360, 0x801D45A8], GGTP01 = [0x801D6C5C, 0x801D6EA4] }
@@ -600,7 +602,7 @@ sections = { ".data" = [0x8025AA18, 0x80261538] }
 name = "sysdolphin/baselib/pobj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/pobj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "system"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801ABD88, 0x801AEBA0], GGTP01 = [0x801AE684, 0x801B149C] }
@@ -616,7 +618,7 @@ sections = { ".data" = [0x80258C88, 0x8025F7A8], ".rodata" = [0x8020F658, 0x8021
 name = "sysdolphin/baselib/jobj.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/jobj.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801C3B4C, 0x801C93E4], GGTP01 = [0x801C6448, 0x801CBCE0] }
@@ -632,7 +634,7 @@ sections = { ".data" = [0x80259F18, 0x80260A38], ".rodata" = [0x8020FAB8, 0x8021
 name = "sysdolphin/baselib/state.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/state.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "system"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801A9F7C, 0x801AAABC], GGTP01 = [0x801AC878, 0x801AD3B8] }
@@ -646,7 +648,7 @@ sections = { ".data" = [0x80258A48, 0x8025F568], ".sdata" = [0x8065ADF8, 0x80661
 name = "sysdolphin/baselib/psdisp.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/psdisp.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base", "system"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801B1C9C, 0x801B5B1C], GGTP01 = [0x801B4598, 0x801B8418] }
@@ -660,7 +662,7 @@ undecompiled = [[0x801B1C9C, 0x801B4598], [0x801B2B14, 0x801B5410], [0x801B3218,
 name = "sysdolphin/baselib/psdisptev.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/psdisptev.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801E4E00, 0x801E5614], GGTP01 = [0x801E76FC, 0x801E7F10] }
@@ -674,7 +676,7 @@ undecompiled = [[0x801E4F3C, 0x801E7838]]
 name = "sysdolphin/baselib/rumble.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/rumble.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801CD980, 0x801CE238], GGTP01 = [0x801D027C, 0x801D0B34] }
@@ -690,7 +692,7 @@ sections = { ".data" = [0x8025A628, 0x80261148] }
 name = "sysdolphin/baselib/id.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/id.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801D2C88, 0x801D2F08], GGTP01 = [0x801D5584, 0x801D5804] }
@@ -706,7 +708,7 @@ sections = { ".sdata" = [0x8065AF98, 0x80661E30] }
 name = "sysdolphin/baselib/particle.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/particle.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801DD33C, 0x801E235C], GGTP01 = [0x801DFC38, 0x801E4C58] }
@@ -722,7 +724,7 @@ sections = { ".data" = [0x8025B0F8, 0x80261C18], ".sdata2" = [0x8065FD70, 0x8066
 name = "sysdolphin/baselib/generator.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/generator.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801E2434, 0x801E4E00], GGTP01 = [0x801E4D30, 0x801E76FC] }
@@ -736,7 +738,7 @@ undecompiled = [[0x801E2434, 0x801E4D30], [0x801E24F4, 0x801E4DF0], [0x801E254C,
 name = "sysdolphin/baselib/psappsrt.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/psappsrt.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801E5614, 0x801E5A38], GGTP01 = [0x801E7F10, 0x801E8334] }
@@ -752,7 +754,7 @@ sections = { ".sdata2" = [0x8065FE38, 0x80666F80] }
 name = "sysdolphin/baselib/pslist.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/pslist.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801E5A38, 0x801E60F8], GGTP01 = [0x801E8334, 0x801E89F4] }
@@ -768,7 +770,7 @@ sections = { ".data" = [0x8025B490, 0x80261FB0], ".bss" = [0x8064D370, 0x806541F
 name = "sysdolphin/baselib/axdriver.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/axdriver.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801E63C4, 0x801EA3AC], GGTP01 = [0x801E8DB8, 0x801ECDA0] }
@@ -786,7 +788,7 @@ section_ends = { ".data" = [0x8025B6EC, 0x8026220C] }
 name = "sysdolphin/baselib/dvdsche.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/dvdsche.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801EB614, 0x801EC2AC], GGTP01 = [0x801EE008, 0x801EECA0] }
@@ -802,7 +804,7 @@ sections = { ".data" = [0x8025B7B8, 0x802622D8], ".sdata" = [0x8065B0E0, 0x80661
 name = "sysdolphin/baselib/synth.c"
 source = "games/chibi-robo/decomp/src/sysdolphin/baselib/synth.c"
 includes = ["runtime/core"]
-compiler = "GC/1.3.2"
+compiler = "GC/2.7"
 flags = ["base"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801EC2AC, 0x801F2E10], GGTP01 = [0x801EECA0, 0x801F5804] }
