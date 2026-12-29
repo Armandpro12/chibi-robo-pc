@@ -845,10 +845,18 @@ def own_data_bytes(ours: Elf, idx: int, sym: dict, resolve) -> bytes | None:
     return bytes(want)
 
 
+def is_constant(ours: Elf, sym: dict) -> bool:
+    """An object no code can assign: in a read-only section, or a literal the compiler named itself ("@123"; it keeps
+    strings in .data and .sdata)."""
+    return sym["name"].startswith("@") or (0 < sym["shndx"] < len(ours.sections)
+                                           and ours.sections[sym["shndx"]]["name"] in (".rodata", ".sdata2"))
+
+
 def places_read(unit: dict, ours: Elf, ref: Elf, ref_resolve) -> dict[tuple[int, int], int]:
     """{(section, offset) of an own data object: the address the original's code reads where ours reads the object}:
     same function, same instruction outside the relocated field, same relocation type; only when every such
-    instruction gives one address. A hint for place_own_data, which still compares the bytes there."""
+    instruction gives one address. A hint for place_own_data, which still compares the bytes there. Constants only: two
+    variables may start with the same value, and code that uses the wrong one must stay a difference."""
     rt, ot = ref.section_index(".text"), ours.section_index(".text")
     rcode, ocode, rrel, orel = ref.section_bytes(rt), ours.section_bytes(ot), ref.relocs(rt), ours.relocs(ot)
     rf, of = ref.functions(), ours.functions()
@@ -862,7 +870,7 @@ def places_read(unit: dict, ours: Elf, ref: Elf, ref_resolve) -> dict[tuple[int,
             at = (off - o0) & ~3
             r = theirs.get(at)
             if not o0 <= off < o0 + on or sym["type"] != 1 or not sym["size"] or at + 4 > rn or r is None \
-                    or r[0] != rtype or r[1] is None:
+                    or r[0] != rtype or r[1] is None or not is_constant(ours, sym):
                 continue
             a, b = struct.unpack_from(">I", rcode, r0 + at)[0], struct.unpack_from(">I", ocode, o0 + at)[0]
             if (a ^ b) & ~reloc_mask(rtype) & 0xFFFFFFFF == 0:
