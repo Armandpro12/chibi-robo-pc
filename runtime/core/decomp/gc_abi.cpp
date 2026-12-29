@@ -48,6 +48,7 @@ u64 s_cost_charged_cycles = 0;  // guest cycles charged by charge_guest_cost (cy
 u64 s_cost_uncharged_calls = 0; // calls whose cost was not charged: real-time clock (GCRT_PACING=host)
 bool s_path_error_reported = false; // first path error printed (gc_path.h)
 u64 s_fpu_reclaimed = 0;            // claim_fpu_if_off: FPU claimed by the gateway
+u64 s_fpu_claim_cycles = 0;         // guest cycles those claims charged
 // Calls into guest code (issue #68, gc_abi.h): cycles charged before nested guest runs, as the prefixes of the
 // decompiled functions on the C++ stack (also counted in s_cost_charged_cycles: same total) and as the pending cycles of
 // the generated block that reached the gateway (cycles of recompiled code, not a guest cost); guest calls made by
@@ -488,11 +489,17 @@ void claim_fpu_if_off() noexcept {
     // srr0 of the exception: the gateway's pc (the decompiled function's entry, or the return of its last guest call),
     // where the original's own floating-point instruction would have raised it [hypothesis: only the scratch words of
     // the current context differ, overwritten by the next context save].
+    const u64 cycles_before = g->cycles;
     gcrt_native_os_fpu_claim(g, g->state.pc);
+    s_fpu_claim_cycles += g->cycles - cycles_before;
     s_fpu_reclaimed++;
     if (current_path)
         if (entry_state* e = lookup(current_path->address))
             e->fpu_reclaimed++;
+}
+
+u64 fpu_claim_cycles() noexcept {
+    return s_fpu_claim_cycles;
 }
 
 bool registered_uses_fpu(u32 address) noexcept {

@@ -358,6 +358,9 @@ template <class R> constexpr void check_result() {
 // as the original's own floating-point instruction would have; otherwise it would read the registers of another
 // context, or write arguments the callee's exception then overwrites. No effect with MSR[FP] = 1.
 void claim_fpu_if_off() noexcept;
+// Guest cycles these claims have charged since the start (the OS's switch is guest code): the oracle takes them out of
+// the cost it measures (gc_oracle_branch.h claim_cycles).
+u64 fpu_claim_cycles() noexcept;
 
 template <auto Fn> struct function_traits;
 template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {

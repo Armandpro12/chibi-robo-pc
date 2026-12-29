@@ -1519,8 +1519,7 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     s_replaying = true;
     bool decompiled_no_return = false;
     u32 no_return_target = 0;
-    const u64 decompiled_start = g->cycles;
-    const bool fpu_was_off = (c->msr & k_msr_fp) == 0;
+    const u64 claims_before = gc::abi::detail::fpu_claim_cycles();
     try {
         // The walk of the original's path (gc_path.h), as the gateway does it in production.
         const export_record* record = gc::abi::find(f.address);
@@ -1540,7 +1539,8 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
         no_return_target = e.address;
         s_path_last = path_result{};
     }
-    s_claim_cycles = oracle::claim_cycles(fpu_was_off, (c->msr & k_msr_fp) != 0, g->cycles - decompiled_start);
+    s_claim_cycles = oracle::claim_cycles((r0.msr & k_msr_fp) == 0, (r1.msr & k_msr_fp) != 0,
+                                          gc::abi::detail::fpu_claim_cycles() - claims_before);
     s_replaying = false;
     s_running = nullptr;
     s_depth--;
