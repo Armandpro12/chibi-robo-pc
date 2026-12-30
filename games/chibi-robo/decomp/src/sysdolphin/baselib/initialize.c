@@ -1,6 +1,6 @@
 /* HSD library start-up (sysdolphin/baselib/initialize.c): the parameters the game sets before the start-up, the memory
- * taken for the external frame buffers and the GX command queue, the default memory functions (the OS's heap), and the
- * start and end of a rendering pass.
+ * taken for the external frame buffers and the GX command queue, the start-up of the GPU's lights, of the heap and of
+ * the pools, the default memory functions (the OS's heap), and the start and end of a rendering pass.
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
@@ -10,11 +10,12 @@
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names, all [hypothesis]: doldecomp/melee's
  * sysdolphin (names only, project rules) for HSD_AllocateXFB, HSD_AllocateFifo, HSD_GetHeap, HSD_StartRender and
- * HSD_SetInitParameter; TeamOrre/xd-decomp's symbols (CC0 1.0) for the three default memory functions, by role;
- * cbr_decomp (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src, CC0 1.0) for HSD_GetCurrentRenderPass;
- * the project's symbol supplement for HSD_DVDInit; this project, by effect, for HSD_EndRender, HSD_RequestGXInvalidate
- * and HSD_SetRenderPixelFormat. The code was written from the disassembly of both versions (identical in US and PAL,
- * the addresses aside). The lines given to the assertions and panics are the original's, read in its code. */
+ * HSD_SetInitParameter, for the variables current_heap, current_render_pass, iparam_fifo_size, iparam_xfb_max_num and
+ * init_done, and, through the project's symbol supplement, for HSD_GXInit, HSD_OSInit, HSD_ObjInit, HSD_DVDInit and
+ * HSD_GetCurrentRenderPass; TeamOrre/xd-decomp's symbols (CC0 1.0) for the three default memory functions, by role;
+ * this project, by effect, for HSD_EndRender, HSD_RequestGXInvalidate and HSD_SetRenderPixelFormat. The code was
+ * written from the disassembly of both versions (identical in US and PAL, the addresses aside). The lines given to the
+ * assertions and panics are the original's, read in its code. */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw (as the other
@@ -36,6 +37,9 @@ s32 current_z_format = GX_ZC_MID;
 u32 iparam_fifo_size = 0x40000;
 u32 iparam_xfb_max_num = 2;
 
+/* The colour HSD_GXInit gives to every light: black, transparent. */
+GXColor gx_init_light_color = { 0, 0, 0, 0 };
+
 /* Zero-initialised data of the unit, and the video state (video.c). */
 extern void* xfb_pointers[HSD_VI_XFB_MAX];
 extern HSD_MemReport memory_report;
@@ -44,13 +48,43 @@ extern void* iparam_heap_lo;
 extern void* iparam_heap_hi;
 extern s32 current_pixel_format;
 extern s32 init_done;
+extern void* os_heap_lo;
+extern void* os_heap_hi;
 extern u32 iparam_memory_limit;
 extern s32 iparam_memory_callbacks;
 extern s32 init_done_reported;
 extern s32 pending_gx_invalidate;
 extern HSD_RenderPass current_render_pass;
 
+/* Default memory functions of the unit that are not written yet: only their addresses are used here. */
+void* _HSD_MemReallocDefaultCB(void* block, u32 size);
+void* _HSD_MemCopyDefaultCB(void* destination, void* source, u32 size);
+
 /* Functions of other units and libraries this unit calls. */
+s32 OSCreateHeap(void* start, void* end);
+s32 OSSetCurrentHeap(s32 heap);
+void* OSGetArenaLo(void);
+void* OSGetArenaHi(void);
+void OSSetArenaLo(void* start);
+void GXInitLightPos(GXLightObj* light, f32 x, f32 y, f32 z);
+void GXInitLightDir(GXLightObj* light, f32 x, f32 y, f32 z);
+void GXInitLightAttn(GXLightObj* light, f32 angle_constant, f32 angle_linear, f32 angle_quadratic,
+                     f32 distance_constant, f32 distance_linear, f32 distance_quadratic);
+void GXInitLightColor(GXLightObj* light, GXColor color);
+void GXLoadLightObjImm(GXLightObj* light, s32 id);
+s32 HSD_Index2LightID(u32 index);
+void HSD_StateInvalidate(s32 mask);
+void HSD_ObjSetHeap(u32 size, void* start);
+void HSD_ListInitAllocData(void);
+void HSD_AObjInitAllocData(void);
+void HSD_FObjInitAllocData(void);
+void HSD_IDInitAllocData(void);
+void HSD_VecInitAllocData(void);
+void HSD_MtxInitAllocData(void);
+void HSD_RObjInitAllocData(void);
+void HSD_RenderInitAllocData(void);
+void HSD_ShadowInitAllocData(void);
+void HSD_ZListInitAllocData(void);
 void OSReport(const char* format, ...);
 void* OSAllocFromHeap(s32 heap, u32 size);
 void OSFreeToHeap(s32 heap, void* block);
@@ -65,6 +99,14 @@ void _HSD_MemSetCallbacks(HSD_MemCallbacks* callbacks, u32 size);
 void HSD_Panic(const char* file, s32 line, const char* message);
 void __assert(const char* file, s32 line, const char* expression);
 
+/* The address held by a pointer, as a number, and the pointer that holds an address. */
+#define POINTER_ADDRESS(pointer) ((u32)(pointer))
+#define ADDRESS_POINTER(address) ((void*)(address))
+/* The part of `total` bytes of memory that is outside the OS's free memory. The original compiler asks for the start of
+ * the free memory first, then for its end: the clang companion keeps that order. */
+#define MEMORY_OUTSIDE_ARENA(total) ((total) - POINTER_ADDRESS(OSGetArenaHi()) + POINTER_ADDRESS(OSGetArenaLo()))
+/* The address of a function, to store into a field of HSD_MemCallbacks that has no function type. */
+#define UNTYPED_FUNCTION(name, function) ((void*)GC_GUEST_FUNCTION(name, function))
 /* The next variable argument, a function to store into a field of HSD_MemCallbacks. */
 #define VA_ARG_FUNCTION(arguments) GC_VA_ARG(arguments, void*)
 /* Marks the branches of the loop that clears the unused buffers, which the original unrolls by 8 (clang companion). */
@@ -111,6 +153,87 @@ PTR(void) HSD_AllocateFifo(u32 size)
     if (GC_FALLS_THROUGH(fifo == NULL))
         HSD_Panic(INITIALIZE_FILE, 259, GC_TEXT(initialize_panic_fifo, "no space remains for gx fifo.\n"));
     return fifo;
+}
+
+/* Gives the GPU's lights a known state: each points along x, without attenuation, black; then forgets the state the
+ * library believes the GPU is in. */
+void HSD_GXInit(void)
+{
+    GC_GUEST_LOCAL(GXLightObj, light);
+    s32 i;
+
+    GXInitLightPos(GC_ADDRESS_OF(light), 1.0f, 0.0f, 0.0f);
+    GXInitLightDir(GC_ADDRESS_OF(light), 1.0f, 0.0f, 0.0f);
+    GXInitLightAttn(GC_ADDRESS_OF(light), 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+    GXInitLightColor(GC_ADDRESS_OF(light), gx_init_light_color);
+    i = 0;
+    do {
+        GXLoadLightObjImm(GC_ADDRESS_OF(light), HSD_Index2LightID(i));
+        i++;
+    } while (GC_TAKEN(i < GX_LIGHT_COUNT));
+    HSD_StateInvalidate(HSD_STATE_ALL);
+}
+
+/* An address rounded down, or up, to the alignment of the GPU's buffers. */
+#define ALIGN_DOWN(address) ((address) & ~(GX_BUFFER_ALIGNMENT - 1))
+#define ALIGN_UP(address) ALIGN_DOWN((address) + (GX_BUFFER_ALIGNMENT - 1))
+
+/* Makes the library's heap from os_heap_lo to os_heap_hi, the OS's current one; the pools of objects have no heap of
+ * their own. Only inlined in the original. */
+static inline void create_heap(void)
+{
+    current_heap = OSCreateHeap(os_heap_lo, os_heap_hi);
+    OSSetCurrentHeap(current_heap);
+    memory_report.heap = POINTER_ADDRESS(os_heap_hi) - POINTER_ADDRESS(os_heap_lo);
+    HSD_ObjSetHeap(memory_report.heap, NULL);
+}
+
+/* Memory start-up: counts what the system takes, then, unless the game gave its own memory functions, sets the default
+ * ones and makes their heap, either where the game asked for it (HSD_INIT_HEAP) or in all the OS's free memory, up to
+ * the limit the game set (HSD_INIT_MEMORY_LIMIT). */
+void HSD_OSInit(void)
+{
+    u32 arena_lo;
+    u32 arena_hi;
+
+    OSGetArenaLo(); /* the original does not use these two results */
+    OSGetArenaHi();
+    memory_report.total = OSGetPhysicalMemSize();
+    memory_report.system =
+        MEMORY_OUTSIDE_ARENA(memory_report.total) - memory_report.xfb - memory_report.fifo;
+
+    if (GC_FALLS_THROUGH(iparam_memory_callbacks == 0)) {
+        GC_GUEST_LOCAL(HSD_MemCallbacks, callbacks);
+
+        callbacks.alloc = GC_GUEST_FUNCTION(hsd_mem_alloc_default_cb_function, _HSD_MemAllocDefaultCB);
+        callbacks.free = GC_GUEST_FUNCTION(hsd_mem_free_default_cb_function, _HSD_MemFreeDefaultCB);
+        callbacks.get_remain = GC_GUEST_FUNCTION(hsd_mem_get_remain_default_cb_function, _HSD_MemGetRemainDefaultCB);
+        callbacks.uncalled_function = UNTYPED_FUNCTION(hsd_mem_realloc_default_cb_function, _HSD_MemReallocDefaultCB);
+        callbacks.last_uncalled_function = UNTYPED_FUNCTION(hsd_mem_copy_default_cb_function, _HSD_MemCopyDefaultCB);
+        _HSD_MemSetCallbacks(GC_ADDRESS_OF(callbacks), sizeof(HSD_MemCallbacks));
+
+        if (GC_FALLS_THROUGH(iparam_heap_lo != NULL) && GC_FALLS_THROUGH(iparam_heap_hi != NULL)) {
+            os_heap_lo = iparam_heap_lo;
+            os_heap_hi = iparam_heap_hi;
+            iparam_heap_lo = NULL;
+            iparam_heap_hi = NULL;
+            create_heap();
+        } else {
+            arena_lo = ALIGN_UP(POINTER_ADDRESS(OSGetArenaLo()));
+            arena_hi = POINTER_ADDRESS(OSGetArenaHi());
+            os_heap_lo = ADDRESS_POINTER(arena_lo);
+            if (GC_FALLS_THROUGH((s32)iparam_memory_limit > 0)) {
+                os_heap_hi = ADDRESS_POINTER(arena_lo + iparam_memory_limit);
+                if (GC_FALLS_THROUGH(POINTER_ADDRESS(os_heap_hi) > arena_hi))
+                    os_heap_hi = ADDRESS_POINTER(arena_hi);
+                os_heap_hi = ADDRESS_POINTER(ALIGN_DOWN(POINTER_ADDRESS(os_heap_hi)));
+            } else {
+                os_heap_hi = ADDRESS_POINTER(ALIGN_DOWN(arena_hi));
+            }
+            create_heap();
+            OSSetArenaLo(os_heap_hi);
+        }
+    }
 }
 
 /* Default `alloc` of the memory functions: a block of the library's heap, null for no byte. The alignment and the heap
@@ -164,7 +287,7 @@ HSD_RenderPass HSD_GetCurrentRenderPass(void)
  * field mode, then the GX caches to invalidate. */
 void HSD_StartRender(HSD_RenderPass pass)
 {
-    PTR(GXRenderModeObj) rmode = GC_ADDRESS_OF(hsd_vi.rmode);
+    PTR(GXRenderModeObj) rmode = GC_ADDRESS_OF(hsd_vi.current.status.rmode);
 
     current_render_pass = pass;
     if (GC_FALLS_THROUGH(rmode->aa != 0))
@@ -200,6 +323,21 @@ void HSD_SetRenderPixelFormat(s32 pix_fmt, s32 z_format)
         __assert(INITIALIZE_FILE, 749, GC_TEXT(initialize_assert_pix_fmt, "pix_fmt != GX_PF_RGB565_Z16"));
     current_pixel_format = pix_fmt;
     current_z_format = z_format;
+}
+
+/* Prepares the pools of the library's units. */
+void HSD_ObjInit(void)
+{
+    HSD_ListInitAllocData();
+    HSD_AObjInitAllocData();
+    HSD_FObjInitAllocData();
+    HSD_IDInitAllocData();
+    HSD_VecInitAllocData();
+    HSD_MtxInitAllocData();
+    HSD_RObjInitAllocData();
+    HSD_RenderInitAllocData();
+    HSD_ShadowInitAllocData();
+    HSD_ZListInitAllocData();
 }
 
 #if GC_ORIGINAL_COMPILER

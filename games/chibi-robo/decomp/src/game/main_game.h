@@ -1,0 +1,146 @@
+// The state of the whole game (class CGame of the game's type descriptors, one object: MainGame), shared by the units
+// that read it. Only the fields the decompiled code reaches are named, fields_not_used_here holds the bytes between
+// them; field names say what that code does with the field and are [hypothesis].
+//
+// The European version has 4 more bytes before `word_before_flags`, then 4 more before `flags` (which is aligned to 8
+// bytes), and 8 bytes less somewhere between `state_word_c` and `word_472c`: from there on, both versions have the
+// same layout. Read in the code of both versions.
+#ifndef GAME_MAIN_GAME_H
+#define GAME_MAIN_GAME_H
+
+#include "game.h"
+
+#ifndef VERSION
+#error "VERSION (0 US, 1 PAL) must be defined: the layout of CGame depends on it"
+#endif
+
+// Objects of the scene put together, by a rule not known yet: what CGame_GetGroupObject, CGame_GetGroupShort and
+// CGame_GetGroupObjectCount read [hypothesis on the names].
+struct ObjectGroup {
+    PTR(XObj) objects[0x400];
+    BE(s16) shorts[0x400]; // one for each object; role not known yet
+    BE(s32) count;
+};
+
+// What the functions of the sounds receive; its size is [hypothesis].
+struct GameSound {
+    BE(u8) fields_not_used_here[0x108];
+    // 16 pairs: the number of a sound, then a word not read here; 0 ends the list. Read again at each access.
+    GC_VOLATILE BE(s32) waiting_sounds[0x20];
+    BE(u8) fields_not_used_here_b[0x2B4 - 0x188];
+    BE(s32) current_stream; // the number of the music played, 0: none [hypothesis]
+    BE(u8) fields_not_used_here_c[0x2CC - 0x2B8];
+    BE(u8) stream_volume;
+    BE(u8) fields_not_used_here_d[(0xE8400 - 0xE7E24) - 0x2CD];
+};
+
+// One slot of the memory card's save file, in the game's memory [hypothesis]; roles not known for the numbered words.
+struct SaveSlot {
+    BE(s32) in_use;
+    BE(u8) fields_not_used_here[0x7C - 4];
+    BE(u32) word_7c;
+    BE(u32) word_80;
+    BE(u8) fields_not_used_here_b[0x8C - 0x84];
+    BE(u32) word_8c;
+    BE(u32) word_90;
+    BE(u32) word_94;
+    BE(f32) float_98;
+    BE(f32) float_9c;
+    BE(u32) word_a0;
+    BE(u32) word_a4;
+    BE(s32) word_a8;
+    BE(u8) fields_not_used_here_c[0xC8 - 0xAC];
+    BE(s32) frames_played; // 60 a second in both versions
+};
+
+// The memory card: the operations on it and what was read from it [hypothesis on the names].
+struct MemoryCard {
+    BE(s32) state; // of the running operation, then its result
+    BE(u8) fields_not_used_here[0x38 - 4];
+    BE(s32) result;
+    BE(u8) fields_not_used_here_b[0x16200 - 0x3C];
+    SaveSlot slots[3]; // [hypothesis on the number]
+};
+
+struct CGame {
+#if VERSION == 1
+    BE(u8) fields_not_used_here[0x1B10];
+    BE(s32) word_before_flags;
+    BE(u32) padding_before_flags;
+#else
+    BE(u8) fields_not_used_here[0x1B0C];
+    BE(s32) word_before_flags;
+#endif
+    BE(u64) flags;
+    BE(u8) fields_not_used_here_b[0x1CB4 - 0x1B18];
+    CCamera camera;     // CGame_GetCamera
+    CLight lights[4];   // the lights used when neither the map nor object_a8 has any
+    BE(u32) member_14;  // the start of what CGame_GetMember14 returns; role not known yet
+    BE(u8) fields_not_used_here_t[0x3318 - 0x2BAC];
+    BE(u8) language; // selects one table of texts among several [hypothesis]
+    BE(u8) fields_not_used_here_c[3];
+    BE(s32) state_word_a; // read together with the two next ones; roles not known yet
+    BE(s32) state_word_b;
+    BE(s32) state_word_c;
+#if VERSION == 1
+    BE(u8) fields_not_used_here_d[0x472C - 0x3330];
+#else
+    BE(u8) fields_not_used_here_d[0x472C - 0x3328];
+#endif
+    BE(s32) word_472c; // two numbers CGame_GetMode8 compares with ranges; roles not known yet
+    BE(u8) fields_not_used_here_u[0x4930 - 0x4730];
+    BE(s32) word_4930;
+    BE(u8) fields_not_used_here_v[0x8580 - 0x4934];
+    BE(u32) word_8580; // role not known yet
+    BE(u8) fields_not_used_here_p[0x9694 - 0x8584];
+    PTR(XObj) object_94;
+    BE(u8) fields_not_used_here_w[0x96A8 - 0x9698];
+    PTR(XObj) object_a8; // four of the game's objects, by what the code does with them; see their users
+    BE(u8) fields_not_used_here_e[0x96BC - 0x96AC];
+    PTR(XObj) object_bc;
+    BE(u8) fields_not_used_here_f[0x96CC - 0x96C0];
+    BE(s32) object_bc_stride; // object_bc is the first entry of a table (CGame_GetEntryBC) [hypothesis]
+    PTR(XObj) object_d0;
+    BE(u8) fields_not_used_here_q[0x96E0 - 0x96D4];
+    BE(s32) object_d0_stride; // object_d0 is the first entry of a table (CGame_GetEntryD0) [hypothesis]
+    BE(u8) fields_not_used_here_g[0x9720 - 0x96E4];
+    PTR(BE(u8)) grid_base; // with grid_stride, the address of an entry: base + index * stride [hypothesis]
+    BE(u8) fields_not_used_here_h[0x9730 - 0x9724];
+    BE(s32) grid_stride;
+    BE(u8) fields_not_used_here_i[0x9860 - 0x9734];
+    PTR(XObj) objects[0x400]; // every object of the scene, by number
+    BE(s32) object_count;
+    BE(u8) fields_not_used_here_j[0xA870 - 0xA864];
+    ObjectGroup object_groups[54]; // as many as fit before the next known field: the real number is not known
+    BE(u8) fields_not_used_here_r[0x5D080 - (0xA870 + 54 * 0x1804)];
+    BE(u32) blocking_word; // the robot's actions wait for it to be zero [hypothesis]
+    BE(u8) fields_not_used_here_k[0xE5D38 - 0x5D084];
+    CCamera motion_camera; // GetMotionCamera
+    BE(u8) fields_not_used_here_l[0xE7E20 - (0xE5D38 + 0x194)];
+    PTR(CLight) lights_in_use; // the list of the lights in use (CGame_SelectLights)
+    GameSound sound;
+    MemoryCard card;
+    BE(u8) fields_not_used_here_s[0xFEE00 - 0xFE864];
+    BE(s32) card_free_blocks; // [hypothesis on both names]
+    BE(s32) card_free_files;
+};
+
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+static_assert(offsetof(CGame, flags) == (VERSION == 1 ? 0x1B18 : 0x1B10) &&
+                  offsetof(CGame, language) == (VERSION == 1 ? 0x3320 : 0x3318) &&
+                  offsetof(CGame, state_word_c) == (VERSION == 1 ? 0x332C : 0x3324) &&
+                  offsetof(CGame, object_a8) == 0x96A8 && offsetof(CGame, object_bc) == 0x96BC &&
+                  offsetof(CGame, object_d0) == 0x96D0 && offsetof(CGame, grid_base) == 0x9720 &&
+                  offsetof(CGame, grid_stride) == 0x9730 && offsetof(CGame, objects) == 0x9860 &&
+                  offsetof(CGame, object_count) == 0xA860 && offsetof(CGame, blocking_word) == 0x5D080 &&
+                  offsetof(CGame, motion_camera) == 0xE5D38 && offsetof(CGame, lights_in_use) == 0xE7E20 &&
+                  offsetof(CGame, card) == 0xE8400 && offsetof(MemoryCard, result) == 0x38 &&
+                  offsetof(MemoryCard, slots) == 0x16200 &&
+                  sizeof(CGame) == 0xFEE08,
+              "guest layout of CGame");
+#pragma clang diagnostic pop
+#endif
+
+#endif // GAME_MAIN_GAME_H

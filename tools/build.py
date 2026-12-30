@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import zlib
 from pathlib import Path
 
@@ -1002,6 +1003,7 @@ def decomp_registry(game: str, version: str, disc_root: Path, build_dir: Path, o
                                   bool(oracle), allow_no_guest_cost)
     paths, path_names = path_costs_for_build(version, entries, words, recomp_dir, costs, bool(oracle),
                                              path_marked_functions(game_cfg, oracle))
+    paired = decomp_functions.paired_saves_of(words, {a: f.name for a, f in entries})
     file_starts = oracle_file_starts(version, words, recomp_dir) if oracle else None
     decomp_functions.write_if_changed(path, decomp_functions.registry_source(version, entries, oracle=bool(oracle),
                                                                              records=records, blocks=blocks,
@@ -1013,7 +1015,8 @@ def decomp_registry(game: str, version: str, disc_root: Path, build_dir: Path, o
                                                                                  decomp_functions.no_return_addresses(
                                                                                      game_cfg, version))
                                                                              if oracle else None,
-                                                                             file_starts=file_starts))
+                                                                             file_starts=file_starts,
+                                                                             paired=paired))
     print(f"== Decompiled functions: {len(entries)} registered for {version} ({path.name}), "
           f"{sum(1 for a, _ in entries if fpu.get(a))} with floating-point instructions")
     for line in unregistered_abi_calls(game, game_cfg, {f.name for _, f in entries}, oracle):
@@ -1088,6 +1091,15 @@ def decomp_globals_table(game: str, game_cfg: dict, version: str, disc_root: Pat
 
 
 DECOMP_EXPORT = re.compile(r"GC_DECOMP_EXPORT\(\s*(\w+)\s*,")
+
+
+def decomp_version_number(game: str, version: str) -> str:
+    """version_number of `version` in games/<game>/matching.toml ("" if the game has none, or not for that version)."""
+    path = tc.load_game(game)["_dir"] / "matching.toml"
+    if not path.is_file():
+        return ""
+    versions = tomllib.loads(path.read_text(encoding="utf-8")).get("versions", {})
+    return str(versions.get(version, {}).get("version_number", ""))
 
 
 def decomp_excluded_sources(game: str, oracle: dict | None = None) -> list[Path]:
@@ -1165,6 +1177,9 @@ def configure_and_build(game: str, version: str, config: str, disc_root: Path, r
     # --decomp-enable): compiled into oracle builds only, never into a production build.
     tests = tc.load_game(game)["_dir"] / "decomp" / "oracle_tests"
     defs["GCRT_DECOMP_TEST_DIR"] = tests.as_posix() if oracle and tests.is_dir() else ""
+    # The VERSION macro of the decompiled sources: the number the original compiler gets (tools/mwcc_match.py). Always
+    # set, empty when the game has no matching.toml.
+    defs["GCRT_DECOMP_VERSION_NUMBER"] = decomp_version_number(game, version)
     # Always set (empty list included): sources of rows not enabled in this build are not compiled.
     excluded = decomp_excluded_sources(game, oracle)
     defs["GCRT_DECOMP_EXCLUDE"] = ";".join(x.as_posix() for x in excluded)

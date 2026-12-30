@@ -1,5 +1,5 @@
-/* HSD joint objects (sysdolphin/baselib/jobj.c), in part: the nodes of a model's joint tree. References, tree
- * building, flags, the current joint, the marking of the matrices to compute again, the second joint of an inverse
+/* HSD joint objects (sysdolphin/baselib/jobj.c), in part: the nodes of a model's joint tree. Animations, references,
+ * tree building, flags, the current joint, the marking of the matrices to compute again, the second joint of an inverse
  * kinematics chain, and the joint class.
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
@@ -9,14 +9,16 @@
  * in its memory.
  *
  * Unit bounds, function names and order: games/chibi-robo/matching.toml. Names, all [hypothesis]: TeamOrre/xd-decomp's
- * symbols (CC0 1.0, same size and order), cbr_decomp's jobj.c (https://github.com/eavpsp/cbr_decomp, folder
- * decomp_dtk_main/src, CC0 1.0), doldecomp/melee's sysdolphin (names only, project rules), and this project, by effect,
- * for HSD_JObjModifyFlags and HSD_JObjSetJSoundCallback. The code was written from the disassembly of both versions
- * (identical in US and PAL, the addresses aside). Assertion lines are the original's, read in its code.
+ * symbols (CC0 1.0, same size and order; HSD_JObjSetFlagsAll among them), cbr_decomp's jobj.c
+ * (https://github.com/eavpsp/cbr_decomp, folder decomp_dtk_main/src, CC0 1.0), doldecomp/melee's sysdolphin (names
+ * only, project rules; HSD_JObjResolveRefs and HSD_JObjClearFlagsAll among them), and this project, by effect, for
+ * HSD_JObjModifyFlags, HSD_JObjSetJSoundCallback and HSD_JObjResolveRefsAll. The code was written from the disassembly
+ * of both versions (identical in US and PAL, the addresses aside). Assertion lines are the original's, read in its
+ * code.
  *
- * NonMatching (CodeWarrior) for one reason in HSD_JObjUnref, HSD_JObjAddChild, HSD_JObjSetCurrent and JObjInfoInit: the
- * original places the texts and the jump table of functions not written yet between hsdJObj and the texts these
- * functions use. */
+ * NonMatching (CodeWarrior) for one reason in HSD_JObjResolveRefs, HSD_JObjResolveRefsAll, HSD_JObjAddChild,
+ * HSD_JObjSetCurrent, JObjReleaseChild and JObjInfoInit: the original places the texts and the
+ * jump table of functions not written yet between hsdJObj and the texts these functions use. */
 
 #ifdef __MWERKS__
 /* The original unit saves and restores registers through _savegpr_NN/_restgpr_NN, never with stmw/lmw (as the other
@@ -43,16 +45,28 @@ extern void* ptcl_target_callback;
 extern HSD_JObj* current_jobj;
 
 /* Functions of the joint class not decompiled yet (this unit). */
-void JObjRelease(HSD_Class* object);
 void JObjAmnesia(HSD_ClassInfo* info);
 s32 JObjLoad(HSD_JObj* jobj, HSD_Joint* joint, HSD_JObj* parent);
 void HSD_JObjMakePositionMtx(HSD_JObj* jobj, Mtx34* vmtx, Mtx34* pmtx);
 void HSD_JObjDispSub(HSD_JObj* jobj, Mtx34* vmtx, Mtx34* pmtx, u32 trsp_mask, u32 rendermode);
 void HSD_JObjMakeMatrix(HSD_JObj* jobj);
-void JObjReleaseChild(HSD_JObj* jobj);
 void JObjUpdateFunc(void* object, s32 type, HSD_ObjData* value);
 
 /* Functions of other units and libraries this unit calls. */
+void HSD_AObjReqAnim(HSD_AObj* aobj, f32 frame);
+void HSD_AObjRemove(HSD_AObj* aobj);
+void HSD_DObjRemoveAnimAllByFlags(HSD_DObj* dobj, u32 flags);
+void HSD_DObjReqAnimAllByFlags(HSD_DObj* dobj, f32 frame, u32 flags);
+void HSD_DObjResolveRefsAll(HSD_DObj* dobj, HSD_DObjDesc* desc);
+void HSD_DObjRemoveAll(HSD_DObj* dobj);
+void HSD_RObjResolveRefsAll(HSD_RObj* robj, HSD_RObjDesc* desc);
+void HSD_RObjRemoveAll(HSD_RObj* robj);
+void HSD_RObjRemoveAnimAllByFlags(HSD_RObj* robj, u32 flags);
+void HSD_RObjReqAnimAllByFlags(HSD_RObj* robj, f32 frame, u32 flags);
+void* HSD_IDGetDataFromTable(HSD_IDTable* table, u32 id, s32* success);
+void HSD_IDRemoveByIDFromTable(HSD_IDTable* table, u32 id);
+void HSD_VecFree(Vec3* vec);
+void HSD_MtxFree(Mtx34* mtx);
 HSD_RObj* HSD_RObjGetByType(HSD_RObj* robj, u32 type, u32 subtype);
 f64 acos(f64 x);
 void PSMTXRotAxisRad(Mtx34* m, Vec3* axis, f32 angle);
@@ -68,12 +82,38 @@ void hsdInitClassInfo(HSD_ClassInfo* info, HSD_ClassInfo* parent, char* library_
                       s32 obj_size);
 void OSReport(const char* format, ...);
 void __assert(char* file, s32 line, char* expression);
+void HSD_Panic(const char* file, s32 line, const char* message);
 
 /* HSD_JObjSetMtxDirtySub on a child: the test of its matrix and the recursive call. The original inlines six levels of
  * the recursion, test included: the copy at depth 6 makes both calls. Plain calls here; the clang companion
  * (jobj_exports.cpp) follows the depth to mark the original's branches and make its calls. */
 #define JOBJ_CHILD_MTX_IS_DIRTY(child) HSD_JObjMtxIsDirty(child)
 #define JOBJ_SET_CHILD_MTX_DIRTY(child) HSD_JObjSetMtxDirtySub(child)
+
+/* HSD_JObjRemoveAnimAllByFlags and HSD_JObjReqAnimAllByFlags: the function on the joint itself, and the recursive call
+ * on a child. The original inlines five levels of the recursion: the first five copies hold the function on the joint
+ * itself, the last one calls it, then the function itself on the children. Plain calls here too. */
+#define JOBJ_REMOVE_ANIM(jobj, flags) HSD_JObjRemoveAnimByFlags(jobj, flags)
+#define JOBJ_REMOVE_CHILD_ANIM(child, flags) HSD_JObjRemoveAnimAllByFlags(child, flags)
+#define JOBJ_REQ_ANIM(jobj, frame, flags) HSD_JObjReqAnimByFlags(jobj, frame, flags)
+#define JOBJ_REQ_CHILD_ANIM(child, frame, flags) HSD_JObjReqAnimAllByFlags(child, frame, flags)
+
+/* The same for HSD_JObjSetFlagsAll and HSD_JObjClearFlagsAll; the copies at depth 3 and 4 also call some of the inline
+ * functions that mark the matrices. */
+#define JOBJ_SET_FLAGS(jobj, flags) HSD_JObjSetFlags(jobj, flags)
+#define JOBJ_SET_CHILD_FLAGS(child, flags) HSD_JObjSetFlagsAll(child, flags)
+#define JOBJ_CLEAR_FLAGS(jobj, flags) HSD_JObjClearFlags(jobj, flags)
+#define JOBJ_CLEAR_CHILD_FLAGS(child, flags) HSD_JObjClearFlagsAll(child, flags)
+
+/* HSD_JObjResolveRefsAll: the function on a joint, and the recursive call on its children. The original inlines three
+ * levels of the recursion: the first three copies hold the function on the joint, more and more of the inline functions
+ * it uses being called, and the last one calls it. Plain calls here too. JOBJ_NO_JOINT: whether the description is null
+ * (the original's branch is not the same in the function itself and where it is inlined). */
+#define JOBJ_NO_JOINT(joint) ((joint) == NULL)
+#define JOBJ_FIND_BY_ID(id) HSD_IDGetData(id, NULL)
+#define JOBJ_ADD_REFERENCE(jobj) HSD_JObjRef(jobj)
+#define JOBJ_RESOLVE_REFS(jobj, joint) HSD_JObjResolveRefs(jobj, joint)
+#define JOBJ_RESOLVE_CHILD_REFS(child, joint) HSD_JObjResolveRefsAll(child, joint)
 #endif
 
 #define JOBJ_ASSERT_FAILED(line, expression) __assert(GC_TEXT(jobj_file_jobj_c, "jobj.c"), line, expression)
@@ -190,6 +230,84 @@ void HSD_JObjCheckDepend(PTR(HSD_JObj) jobj)
     }
 }
 
+/* Whether the joint's union holds display objects. A macro: the original has it in line at every depth of the two
+ * recursions below, past the depth where it calls the inline functions. */
+#define JOBJ_HOLDS_DOBJ(jobj) (((jobj)->flags & (JOBJ_PTCL | JOBJ_SPLINE)) ? 0 : 1)
+
+/* Removes the animations of a joint that `flags` names: its own, its display objects', its reference objects'. */
+void HSD_JObjRemoveAnimByFlags(PTR(HSD_JObj) jobj, u32 flags)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        if (GC_FALLS_THROUGH(flags & JOBJ_ANIM)) {
+            HSD_AObjRemove(jobj->aobj);
+            jobj->aobj = NULL;
+        }
+        if (GC_FALLS_THROUGH(JOBJ_HOLDS_DOBJ(jobj)))
+            HSD_DObjRemoveAnimAllByFlags(jobj->u.dobj, flags);
+        HSD_RObjRemoveAnimAllByFlags(jobj->robj, flags);
+    }
+}
+
+/* HSD_JObjRemoveAnimByFlags on a joint and on those under it (not those of an instance: they belong to the joint it
+ * repeats). */
+void HSD_JObjRemoveAnimAllByFlags(PTR(HSD_JObj) jobj, u32 flags)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        JOBJ_REMOVE_ANIM(jobj, flags);
+        if (GC_FALLS_THROUGH(!(jobj->flags & JOBJ_INSTANCE))) {
+            PTR(HSD_JObj) child;
+
+            for (child = jobj->child; GC_TAKEN(child != NULL); child = child->next) /* tested at the bottom only */
+                JOBJ_REMOVE_CHILD_ANIM(child, flags);
+        }
+    }
+}
+
+/* Removes every animation of a joint and of those under it. */
+void HSD_JObjRemoveAnimAll(PTR(HSD_JObj) jobj)
+{
+    GC_CALL(HSD_JObjRemoveAnimAllByFlags)(jobj, JOBJ_EVERY_ANIM);
+}
+
+/* Starts the animations of a joint that `flags` names at `frame`: its own, its display objects', its reference
+ * objects'. */
+void HSD_JObjReqAnimByFlags(PTR(HSD_JObj) jobj, f32 frame, u32 flags)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        if (GC_FALLS_THROUGH(flags & JOBJ_ANIM))
+            HSD_AObjReqAnim(jobj->aobj, frame);
+        if (GC_FALLS_THROUGH(JOBJ_HOLDS_DOBJ(jobj)))
+            HSD_DObjReqAnimAllByFlags(jobj->u.dobj, frame, flags);
+        HSD_RObjReqAnimAllByFlags(jobj->robj, frame, flags);
+    }
+}
+
+/* HSD_JObjReqAnimByFlags on a joint and on those under it (not those of an instance: they belong to the joint it
+ * repeats). */
+void HSD_JObjReqAnimAllByFlags(PTR(HSD_JObj) jobj, f32 frame, u32 flags)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        JOBJ_REQ_ANIM(jobj, frame, flags);
+        if (GC_FALLS_THROUGH(!(jobj->flags & JOBJ_INSTANCE))) {
+            PTR(HSD_JObj) child;
+
+            for (child = jobj->child; GC_TAKEN(child != NULL); child = child->next) /* tested at the bottom only */
+                JOBJ_REQ_CHILD_ANIM(child, frame, flags);
+        }
+    }
+}
+
+/* Starts every animation of a joint (not of those under it) at `frame`. */
+void HSD_JObjReqAnim(PTR(HSD_JObj) jobj, f32 frame)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        HSD_AObjReqAnim(jobj->aobj, frame);
+        if (GC_FALLS_THROUGH(JOBJ_HOLDS_DOBJ(jobj)))
+            HSD_DObjReqAnimAllByFlags(jobj->u.dobj, frame, JOBJ_EVERY_ANIM);
+        HSD_RObjReqAnimAllByFlags(jobj->robj, frame, JOBJ_EVERY_ANIM);
+    }
+}
+
 /* Moves the first TYPE_JOBJ curve to the front of the animation's curve list; nothing without an animation, a curve, or
  * a curve of that kind. The list is walked through the address of each link. */
 void JObjSortAnim(PTR(HSD_AObj) aobj)
@@ -208,6 +326,61 @@ void JObjSortAnim(PTR(HSD_AObj) aobj)
             return;
         }
         link = GC_ADDRESS_OF(fobj->next);
+    }
+}
+
+/* The object registered under an identifier in the default table (id.h's inline function). The original also holds the
+ * function itself, which HSD_JObjResolveRefsAll calls; the same goes for the next two. */
+static inline PTR(void) HSD_IDGetData(u32 id, PTR(BE(s32)) success)
+{
+    return HSD_IDGetDataFromTable(NULL, id, success);
+}
+
+/* One more reference to an object, which is not null; see HSD_ObjRefInc. */
+static inline void HSD_ObjRef(PTR(HSD_Obj) object)
+{
+    object->ref_count++;
+    if (GC_FALLS_THROUGH(object->ref_count == HSD_OBJ_NOREF))
+        OBJECT_ASSERT_FAILED(93, GC_TEXT(jobj_hsd_obj_o_ref_count_hsd_obj_noref,
+                                         "HSD_OBJ(o)->ref_count != HSD_OBJ_NOREF"));
+}
+
+/* One more reference to a joint, if there is one. */
+static inline void HSD_JObjRef(PTR(HSD_JObj) jobj)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL))
+        HSD_ObjRef(GC_ADDRESS_OF(jobj->object));
+}
+
+/* Defined below; not in jobj.h, which units that call it as guest code include. */
+void HSD_JObjUnref(PTR(HSD_JObj) jobj);
+
+/* Makes a loaded joint refer to what its description names by an identifier: the joint an instance repeats, and what
+ * its reference objects and its display objects refer to. */
+void HSD_JObjResolveRefs(PTR(HSD_JObj) jobj, PTR(HSD_Joint) joint)
+{
+    if (GC_TAKEN(jobj == NULL) || JOBJ_NO_JOINT(joint))
+        return;
+    HSD_RObjResolveRefsAll(jobj->robj, joint->robjdesc);
+    if (GC_FALLS_THROUGH(jobj->flags & JOBJ_INSTANCE)) {
+        GC_CALL(HSD_JObjUnref)(jobj->child);
+        jobj->child = GC_PTR_CAST(HSD_JObj, JOBJ_FIND_BY_ID(joint->child.id));
+        if (GC_FALLS_THROUGH(jobj->child == NULL))
+            JOBJ_ASSERT_FAILED(1119, GC_TEXT(jobj_jobj_child, "jobj->child"));
+        JOBJ_ADD_REFERENCE(jobj->child);
+    }
+    if (GC_FALLS_THROUGH(JOBJ_HOLDS_DOBJ(jobj)))
+        HSD_DObjResolveRefsAll(jobj->u.dobj, joint->u.dobjdesc);
+}
+
+/* HSD_JObjResolveRefs on a joint, on its siblings and on those under them (not those of an instance), each with its
+ * description. */
+void HSD_JObjResolveRefsAll(PTR(HSD_JObj) jobj, PTR(HSD_Joint) joint)
+{
+    for (; GC_FALLS_THROUGH(jobj != NULL) && GC_TAKEN(joint != NULL); jobj = jobj->next, joint = joint->next) {
+        JOBJ_RESOLVE_REFS(jobj, joint);
+        if (GC_FALLS_THROUGH(!(jobj->flags & JOBJ_INSTANCE)))
+            JOBJ_RESOLVE_CHILD_REFS(jobj->child, joint->child.joint);
     }
 }
 
@@ -281,16 +454,10 @@ void HSD_JObjAddChild(PTR(HSD_JObj) jobj, PTR(HSD_JObj) child)
     HSD_JObjRaiseRootFlags(jobj, child->flags);
 }
 
-/* Whether the joint's union holds display objects. Only inlined in the original. */
-static inline s32 HSD_JObjHoldsDObj(PTR(HSD_JObj) jobj)
-{
-    return (jobj->flags & (JOBJ_PTCL | JOBJ_SPLINE)) ? 0 : 1;
-}
-
 /* The joint's display objects, null if there is no joint or if it holds particles or a spline. */
 PTR(HSD_DObj) HSD_JObjGetDObj(PTR(HSD_JObj) jobj)
 {
-    if (GC_TAKEN(jobj == NULL) || GC_FALLS_THROUGH(!HSD_JObjHoldsDObj(jobj)))
+    if (GC_TAKEN(jobj == NULL) || GC_FALLS_THROUGH(!JOBJ_HOLDS_DOBJ(jobj)))
         return NULL;
     return jobj->u.dobj;
 }
@@ -314,6 +481,20 @@ void HSD_JObjSetFlags(PTR(HSD_JObj) jobj, u32 flags)
     }
 }
 
+/* HSD_JObjSetFlags on a joint and on those under it (not those of an instance: they belong to the joint it repeats). */
+void HSD_JObjSetFlagsAll(PTR(HSD_JObj) jobj, u32 flags)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        JOBJ_SET_FLAGS(jobj, flags);
+        if (GC_FALLS_THROUGH(!(jobj->flags & JOBJ_INSTANCE))) {
+            PTR(HSD_JObj) child;
+
+            for (child = jobj->child; GC_TAKEN(child != NULL); child = child->next) /* tested at the bottom only */
+                JOBJ_SET_CHILD_FLAGS(child, flags);
+        }
+    }
+}
+
 /* Clears `flags` in the joint's flags. The matrices are marked by the same comparison as in HSD_JObjSetFlags. */
 void HSD_JObjClearFlags(PTR(HSD_JObj) jobj, u32 flags)
 {
@@ -321,6 +502,20 @@ void HSD_JObjClearFlags(PTR(HSD_JObj) jobj, u32 flags)
         if (GC_FALLS_THROUGH((jobj->flags ^ flags) & JOBJ_CLASSICAL_SCALING))
             HSD_JObjSetMtxDirty(jobj);
         jobj->flags &= ~flags;
+    }
+}
+
+/* HSD_JObjClearFlags on a joint and on those under it (not those of an instance). */
+void HSD_JObjClearFlagsAll(PTR(HSD_JObj) jobj, u32 flags)
+{
+    if (GC_FALLS_THROUGH(jobj != NULL)) {
+        JOBJ_CLEAR_FLAGS(jobj, flags);
+        if (GC_FALLS_THROUGH(!(jobj->flags & JOBJ_INSTANCE))) {
+            PTR(HSD_JObj) child;
+
+            for (child = jobj->child; GC_TAKEN(child != NULL); child = child->next) /* tested at the bottom only */
+                JOBJ_CLEAR_CHILD_FLAGS(child, flags);
+        }
     }
 }
 
@@ -573,6 +768,136 @@ s32 JObjInit(PTR(HSD_Class) object)
         result = 0;
     }
     return result;
+}
+
+/* The sibling just before `jobj` under the same parent; null for the first child, or without a joint or a parent. Only
+ * inlined in the original [hypothesis on the names of the four functions that follow]. */
+static inline PTR(HSD_JObj) find_previous(PTR(HSD_JObj) jobj)
+{
+    PTR(HSD_JObj) prev;
+
+    if (GC_TAKEN(jobj == NULL) || GC_FALLS_THROUGH(jobj->parent == NULL))
+        return NULL;
+    if (GC_FALLS_THROUGH(jobj == jobj->parent->child))
+        return NULL;
+    for (prev = jobj->parent->child; GC_TAKEN(prev != NULL); prev = prev->next) { /* tested at the bottom only */
+        if (GC_FALLS_THROUGH(prev->next == jobj))
+            return prev;
+    }
+    HSD_Panic(GC_TEXT(jobj_file_jobj_c, "jobj.c"), 1519,
+              GC_TEXT(jobj_can_not_find_specified_jobj_maybe,
+                      "can not find specified jobj. maybe jobj tree is broken.\n"));
+    return NULL;
+}
+
+/* Drops the reference that the tree holds to `jobj` and to each of the siblings after it, taken out of the tree. */
+static inline void unref_siblings(PTR(HSD_JObj) jobj)
+{
+    PTR(HSD_JObj) prev;
+    PTR(HSD_JObj) next;
+
+    if (GC_TAKEN(jobj == NULL))
+        return;
+    if (GC_FALLS_THROUGH(jobj->parent != NULL)) {
+        prev = find_previous(jobj);
+        if (GC_FALLS_THROUGH(prev != NULL))
+            prev->next = NULL;
+        else
+            jobj->parent->child = NULL;
+    }
+    for (; GC_TAKEN(jobj != NULL); jobj = next) { /* tested at the bottom only */
+        next = jobj->next;
+        jobj->parent = NULL;
+        jobj->next = NULL;
+        HSD_JObjUnref(jobj);
+    }
+}
+
+/* Takes from `jobj` the kinds of display objects (JOBJ_ROOT_MASK) that none of its children holds any more, then does
+ * the same on its next sibling, and so on, until one loses nothing. HSD_JObjRaiseRootFlags goes up to the parents; this
+ * one goes along the siblings, as in the original. */
+static inline void lower_root_flags(PTR(HSD_JObj) jobj)
+{
+    for (; GC_TAKEN(jobj != NULL); jobj = jobj->next) { /* tested at the bottom only */
+        u32 kept = ~JOBJ_ROOT_MASK;
+        PTR(HSD_JObj) child;
+
+        for (child = jobj->child; GC_TAKEN(child != NULL); child = child->next) /* tested at the bottom only */
+            kept |= (child->flags | (child->flags << JOBJ_ROOT_SHIFT)) & JOBJ_ROOT_MASK;
+        if (GC_TAKEN((jobj->flags & ~kept) == 0))
+            break;
+        jobj->flags &= kept;
+    }
+}
+
+/* Takes a joint out of its parent's children: it is left without parent or siblings. */
+static inline void leave_parent(PTR(HSD_JObj) jobj)
+{
+    PTR(HSD_JObj) next;
+    PTR(HSD_JObj) prev;
+
+    if (GC_TAKEN(jobj == NULL))
+        return;
+    next = jobj->next;
+    if (GC_FALLS_THROUGH(jobj->parent != NULL)) {
+        if (GC_FALLS_THROUGH(jobj->parent->child == jobj)) {
+            jobj->parent->child = next;
+        } else {
+            prev = find_previous(jobj);
+            if (GC_FALLS_THROUGH(prev == NULL))
+                JOBJ_ASSERT_FAILED(1394, GC_TEXT(jobj_prev, "prev"));
+            prev->next = next;
+        }
+        lower_root_flags(jobj->parent);
+        jobj->parent = NULL;
+    }
+    jobj->next = NULL;
+}
+
+/* Releases what is under a joint and what it holds (the joint class's `release_child`): its children (an instance only
+ * drops its reference to the joint it repeats), its place in the tree, its display objects, its reference objects and
+ * its animation. */
+void JObjReleaseChild(PTR(HSD_JObj) jobj)
+{
+    if (GC_FALLS_THROUGH(jobj->child != NULL)) {
+        if (GC_FALLS_THROUGH(jobj->flags & JOBJ_INSTANCE)) {
+            HSD_JObjUnref(jobj->child);
+        } else {
+            jobj->child->parent = NULL;
+            unref_siblings(jobj->child);
+        }
+        jobj->child = NULL;
+    }
+    if (GC_FALLS_THROUGH(jobj->parent != NULL))
+        leave_parent(jobj);
+    if (GC_FALLS_THROUGH(JOBJ_HOLDS_DOBJ(jobj)) && GC_FALLS_THROUGH(jobj->u.dobj != NULL)) {
+        HSD_DObjRemoveAll(jobj->u.dobj);
+        jobj->u.dobj = NULL;
+    }
+    if (GC_FALLS_THROUGH(jobj->robj != NULL)) {
+        HSD_RObjRemoveAll(jobj->robj);
+        jobj->robj = NULL;
+    }
+    if (GC_FALLS_THROUGH(jobj->aobj != NULL)) {
+        HSD_AObjRemove(jobj->aobj);
+        jobj->aobj = NULL;
+    }
+}
+
+/* Releases what a joint holds (the joint class's `release`): what is under it, its place in the table of identifiers if
+ * it is the object registered there, its accumulated scale and its envelope matrix, then the parent class's part. */
+void JObjRelease(PTR(HSD_Class) object)
+{
+    PTR(HSD_JObj) jobj = GC_PTR_CAST(HSD_JObj, object);
+
+    HSD_JObjGetInfo(jobj)->release_child(jobj);
+    if (GC_FALLS_THROUGH(GC_PTR_CAST(HSD_JObj, HSD_IDGetDataFromTable(NULL, jobj->id, NULL)) == jobj))
+        HSD_IDRemoveByIDFromTable(NULL, jobj->id);
+    if (GC_FALLS_THROUGH(jobj->scl != NULL))
+        HSD_VecFree(jobj->scl);
+    if (GC_FALLS_THROUGH(jobj->envelopemtx != NULL))
+        HSD_MtxFree(jobj->envelopemtx);
+    hsdJObj.parent.head.parent->release(object);
 }
 
 /* Sets up the joint class: a child of the class of reference-counted objects, and its functions. */

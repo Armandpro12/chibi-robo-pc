@@ -17,7 +17,8 @@
 /* Objects of other units, reached only through their functions or by address. */
 typedef struct HSD_DObj HSD_DObj;
 typedef struct HSD_Spline HSD_Spline;
-typedef struct HSD_Joint HSD_Joint;
+typedef struct HSD_DObjDesc HSD_DObjDesc;
+typedef struct HSD_IDTable HSD_IDTable;
 
 /* One animation curve (HSD_FObj of fobj.c): the encoded keys of one track, in a singly linked list. */
 typedef struct HSD_FObj {
@@ -69,6 +70,21 @@ typedef struct HSD_JObj {
     BE(u32) id;
 } HSD_JObj;
 
+/* The description of a joint in the game's files (HSD_Joint). */
+typedef struct HSD_Joint {
+    BE(u32) fields_not_used_here[2];
+    union {
+        PTR(struct HSD_Joint) joint;
+        BE(u32) id; /* for an instance (JOBJ_INSTANCE): the identifier of the joint it repeats */
+    } child;
+    PTR(struct HSD_Joint) next;
+    union {
+        PTR(HSD_DObjDesc) dobjdesc; /* with neither JOBJ_PTCL nor JOBJ_SPLINE */
+    } u;
+    BE(u32) fields_not_used_here_b[10];
+    PTR(HSD_RObjDesc) robjdesc;
+} HSD_Joint;
+
 /* Flags of a joint. JOBJ_JOINT_TYPE_MASK holds the joint's place in an inverse kinematics chain: none (0), first
  * joint, second joint or effector. JOBJ_ROOT_MASK: what kinds of display objects the joints under it hold (opaque,
  * with alpha-tested edges, translucent), JOBJ_ROOT_SHIFT bits above the flags that say it of the joint itself. */
@@ -85,6 +101,10 @@ typedef struct HSD_JObj {
 #define JOBJ_MTX_INDEP_PARENT 0x01000000u /* its matrix does not depend on its parent's */
 #define JOBJ_ROOT_MASK 0x70000000u
 #define JOBJ_ROOT_SHIFT 10
+
+/* Which animations the ...AnimByFlags functions act on: the joint's own (beside ROBJ_ANIM of robj.h), or all of them
+ * [hypothesis on the names]. */
+enum { JOBJ_ANIM = 0x1, JOBJ_EVERY_ANIM = 0x7FF };
 
 /* A reference object (robj.c) of a kind that holds a number: a limit of a joint's angle in radians, or the length of a
  * bone [hypothesis on the name]. */

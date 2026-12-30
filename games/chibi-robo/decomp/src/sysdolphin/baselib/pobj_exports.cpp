@@ -28,6 +28,10 @@ static_assert(offsetof(HSD_ClassInfo, release) == 0x30 && offsetof(HSD_ClassInfo
 static_assert(offsetof(HSD_ShapeSet, vertex_desc) == 8 && offsetof(HSD_ShapeSet, vertex_idx_list) == 0xC &&
                   offsetof(HSD_ShapeSet, blend) == 0x1C,
               "field offsets of HSD_ShapeSet read in the original code");
+static_assert(offsetof(HSD_ShapeSet, nb_shape) == 2 && offsetof(HSD_ShapeSet, nb_vertex_index) == 4 &&
+                  offsetof(HSD_ShapeSet, nb_normal_index) == 0x10 && offsetof(HSD_ShapeSet, normal_desc) == 0x14,
+              "field offsets of HSD_ShapeSet read by drawShapeAnim");
+static_assert(sizeof(Vec3) == 0xC && sizeof(ShapeVectors) == 0x24, "sizes read in drawShapeAnim");
 static_assert(sizeof(HSD_VtxDescList) == 0x18 && offsetof(HSD_VtxDescList, attr_type) == 4 &&
                   offsetof(HSD_VtxDescList, comp_cnt) == 8 && offsetof(HSD_VtxDescList, comp_type) == 0xC &&
                   offsetof(HSD_VtxDescList, frac) == 0x10 && offsetof(HSD_VtxDescList, stride) == 0x12 &&
@@ -46,6 +50,14 @@ constexpr gc::global<gc::array<HSD_MtxMark, 2>, global_id::hsd_pobj_mtx_mark> mt
 constexpr gc::global<PTR(HSD_VtxDescList), global_id::hsd_pobj_previous_vertex_desc> previous_vertex_desc_global{};
 constexpr gc::global<PTR(HSD_VtxDescList), global_id::hsd_pobj_previous_vertex_desc_array>
     previous_vertex_desc_array_global{};
+constexpr gc::global<PTR(Vec3), global_id::hsd_pobj_vertex_buffer> vertex_buffer_global{};
+constexpr gc::global<PTR(Vec3), global_id::hsd_pobj_normal_buffer> normal_buffer_global{};
+constexpr gc::global<BE(u32), global_id::hsd_pobj_vertex_buffer_size> vertex_buffer_size_global{};
+constexpr gc::global<BE(u32), global_id::hsd_pobj_normal_buffer_size> normal_buffer_size_global{};
+#define vertex_buffer (*vertex_buffer_global)
+#define normal_buffer (*normal_buffer_global)
+#define vertex_buffer_size (*vertex_buffer_size_global)
+#define normal_buffer_size (*normal_buffer_size_global)
 #define hsdPObj (*hsdPObj_global)
 #define hsdClass (*hsdClass_global)
 #define mtx_mark (*mtx_mark_global)
@@ -56,6 +68,9 @@ constexpr gc::global<PTR(HSD_VtxDescList), global_id::hsd_pobj_previous_vertex_d
 template <std::size_t N, auto Id> using text = gc::global<gc::array<BE(u8), N>, Id>;
 constexpr text<0x18, global_id::hsd_pobj_library_name> pobj_library_name{};
 constexpr text<0x9, global_id::hsd_pobj_class_name> pobj_class_name{};
+constexpr text<0x31, global_id::hsd_pobj_vertex_buffer_size_shape_set_nb> pobj_vertex_buffer_size_shape_set_nb{};
+constexpr text<0x31, global_id::hsd_pobj_normal_buffer_size_shape_set_nb> pobj_normal_buffer_size_shape_set_nb{};
+constexpr text<0x35, global_id::hsd_pobj_normal_buffer_size_shape_set_nb_2> pobj_normal_buffer_size_shape_set_nb_2{};
 constexpr text<0x29, global_id::hsd_pobj_attr_d_is_not_supported_by_sysdolphin>
     pobj_attr_d_is_not_supported_by_sysdolphin{};
 constexpr text<0x2f, global_id::hsd_pobj_shape_set_vertex_desc_comp_cnt_gx_pos>
@@ -83,6 +98,8 @@ constexpr gc::guest_function<global_id::pobj_update_func_function> pobj_update_f
         return gcsrc::call_guest<result>(name##_function.address(), args...);                                         \
     }
 POBJ_GUEST(void, OSReport, global_id::os_report)
+// Of this unit, but its recompiled original (see write_command_queue below).
+POBJ_GUEST(void, interpret_shape_anim_display_list, global_id::pobj_interpret_shape_anim_display_list_function)
 POBJ_GUEST(void, GXClearVtxDesc, global_id::gx_clear_vtx_desc)
 POBJ_GUEST(void, HSD_AObjReqAnim, global_id::hsd_aobj_req_anim)
 POBJ_GUEST(void, HSD_AObjRemove, global_id::hsd_aobj_remove)
@@ -90,6 +107,8 @@ POBJ_GUEST(void, HSD_JObjUnrefThis, global_id::hsd_jobj_unref_this)
 POBJ_GUEST(PTR(void), HSD_IDGetDataFromTable, global_id::hsd_id_get_data_from_table)
 POBJ_GUEST(PTR(HSD_SList), HSD_SListRemove, global_id::hsd_slist_remove)
 POBJ_GUEST(void, HSD_Free, global_id::hsd_free)
+POBJ_GUEST(void, get_shape_nbt_xyz, global_id::get_shape_nbt_xyz)
+POBJ_GUEST(void, get_shape_normal_xyz, global_id::get_shape_normal_xyz)
 #undef POBJ_GUEST
 
 // GXBegin takes the number of vertices as a halfword.
@@ -100,6 +119,8 @@ static void GXBegin(s32 primitive, s32 vertex_format, u16 vertex_count) {
 
 // These functions are given sizeof (a 64-bit size_t here, which the gateway would pass as a register pair); the
 // original passes a word.
+constexpr gc::guest_function<global_id::hsd_alloc> hsd_alloc{};
+static PTR(void) HSD_Alloc(u32 size) { return gcsrc::call_guest<PTR(void)>(hsd_alloc.address(), size); }
 constexpr gc::guest_function<global_id::msl_memcpy> msl_memcpy{};
 constexpr gc::guest_function<global_id::hsd_init_class_info> hsd_init_class_info{};
 constexpr gc::guest_function<global_id::hsd_free_mem_piece> hsd_free_mem_piece{};
@@ -129,6 +150,7 @@ template <class F, class M> [[noreturn]] static void HSD_Panic(const F& file, s3
 // A value given to the GPU's command queue (interpretShapeAnimDisplayList). The queue is not in guest RAM and the guest
 // memory layer has no access to it yet: the store stops the game with the layer's message. So
 // interpretShapeAnimDisplayList must stay disabled (its recompiled original runs) until the layer has such a store.
+// drawShapeAnim calls it by its guest address (interpret_shape_anim_display_list), which runs the original.
 template <class T> static void write_command_queue(T value) {
     gc::store(*gc::ptr_from_guest_address<BE(T)>(0xCC008000u), value);
 }
@@ -137,6 +159,11 @@ template <class T> static void write_command_queue(T value) {
 #define GX_WRITE_F32(value) write_command_queue<f32>(value)
 
 #define POBJ_FDIVS(a, b) ::gc::fp::fdivs(GC_FP_MODE, (a), (b))
+#define POBJ_FMADDS(a, c, b) ::gc::fp::fmadds(GC_FP_MODE, (a), (c), (b))
+#define UNSET(type, name) type name = 0
+#define UNROLLED_BY_3_PATH(i, count) \
+    if ((i) % 3 == 2)                \
+    (void)GC_TAKEN((i) + 1 < (count))
 
 // --- the original's branches of each switch (GC_PATH_SWITCH), in its order (signed compares) ------------------------
 // PObjRelease: the kind of the polygon object.
@@ -253,7 +280,15 @@ static s32 primitive_path(s32 primitive) {
 #undef GX_WRITE_U16
 #undef GX_WRITE_F32
 #undef POBJ_FDIVS
+#undef POBJ_FMADDS
+#undef UNSET
+#undef UNROLLED_BY_3_PATH
+#undef tangent_buffer
 
+#undef vertex_buffer
+#undef normal_buffer
+#undef vertex_buffer_size
+#undef normal_buffer_size
 #undef hsdPObj
 #undef hsdClass
 #undef mtx_mark
@@ -265,6 +300,7 @@ static s32 primitive_path(s32 primitive) {
 GC_DECOMP_EXPORT(pobj_info_init, hsd_pobj::PObjInfoInit, gc::abi::flag_none);
 GC_DECOMP_EXPORT(pobj_release, hsd_pobj::PObjRelease, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_pobj_clear_mtx_mark, hsd_pobj::HSD_PObjClearMtxMark, gc::abi::flag_none);
+GC_DECOMP_EXPORT(draw_shape_anim, hsd_pobj::drawShapeAnim, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(interpret_shape_anim_display_list, hsd_pobj::interpretShapeAnimDisplayList, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(get_shape_vertex_xyz, hsd_pobj::get_shape_vertex_xyz, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_clear_vtx_desc, hsd_pobj::HSD_ClearVtxDesc, gc::abi::flag_none);

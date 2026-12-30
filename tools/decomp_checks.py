@@ -16,6 +16,11 @@ Checks, in this order (cheapest first):
                one line per hit in the log
   readable     tools/decomp_progress.py --require-readable: no automatic name, no readability alert
   globals      tools/decomp_globals.py check, each version: every row of the globals table placed, none refused
+  struct-results  tests/decomp/check_struct_result_r3.py of the bench checkout, each version: no caller (executable and
+               modules) reads r3 after a decompiled function that returns a structure through a hidden pointer. The
+               oracle does not compare r3 for those (gc_oracle_compare.h), which is safe only if this holds. The
+               functions are found in the sources; a return type it cannot classify, an address taken or a jump to
+               the function fails. Needs generated/<game>/<ID>/disc: skipped, and said so, when this checkout has none
   matching     tools/mwcc_match.py diff --check-recorded, each version: decomp/matching.tsv equals a new measure with
                the original compiler (local only); then tools/mwcc_match.py stripped, each version: the reconstructed
                stripped functions (marks, absence from the original, the unit's data at their place). Skipped, and
@@ -54,7 +59,7 @@ import decomp_oracle as do  # noqa: E402
 import decomp_proof as dp  # noqa: E402
 import toolchain as tc  # noqa: E402
 
-CHECKS = ["skeleton", "readable", "globals", "matching", "proof", "closure", "group-heads", "selftest"]
+CHECKS = ["skeleton", "readable", "globals", "struct-results", "matching", "proof", "closure", "group-heads", "selftest"]
 
 
 def proof_verdict(text: str, versions: list[str]) -> tuple[bool, str]:
@@ -191,6 +196,19 @@ def main() -> int:
                 parts.append(last_line(out, "placed", "refused"))
                 verdict = "FAIL" if code else verdict
             summary = "; ".join(parts)
+        elif name == "struct-results":
+            have = [v for v in versions if (tc.ROOT / "generated" / game / v / "disc").is_dir()]
+            missing = [v for v in versions if v not in have]
+            if have:
+                code, out = run(name, [py, str(tests / "check_struct_result_r3.py"), "--root", root, "--versions",
+                                       ",".join(have)], cwd=str(bench))
+                bad = [l for l in out.splitlines() if l.startswith("FAIL")]
+                verdict = "FAIL" if code else "PASS"
+                summary = (f"{bad[0] if bad else last_line(out)}" if code else
+                           out.splitlines()[0].split(" : ")[0] + f"; r3 read by no caller in {', '.join(have)}")
+            if missing:
+                verdict = "FAIL" if verdict == "FAIL" else "SKIP"
+                summary += ("; " if summary else "") + f"no generated/{game}/<ID>/disc for {', '.join(missing)}"
         elif name == "matching":
             have, why = matching_inputs(game, versions)
             if why:
@@ -245,7 +263,7 @@ def main() -> int:
             verdict = "PASS" if code == 0 else "FAIL"
             summary = last_line(out, "PASS", "FAIL", "/")
         seconds = time.monotonic() - start
-        print(f"{verdict:4} {name:11} {summary}  [{seconds:.0f} s]", flush=True)
+        print(f"{verdict:4} {name:14} {summary}  [{seconds:.0f} s]", flush=True)
         results.append((name, verdict))
         if verdict == "FAIL":
             failed = True

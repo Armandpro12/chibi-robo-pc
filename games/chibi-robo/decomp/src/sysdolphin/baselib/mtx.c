@@ -283,19 +283,28 @@ static inline f32 safe_inverse(f32 value)
     return MTX_FDIVS(1.0f, GC_FSUBS(value, MTX_FLT_EPSILON));
 }
 
-/* NonMatching (CodeWarrior): same instructions in the same order; the original keeps the cosine of z and the parent's x
- * and y scales in other registers. */
+/* Sine and cosine (radians) rounded to single precision. */
+static inline f32 sin_f32(f32 angle)
+{
+    return GC_FRSP(sin(angle));
+}
+
+static inline f32 cos_f32(f32 angle)
+{
+    return GC_FRSP(cos(angle));
+}
+
 /* The matrix that scales, rotates (radians, x then y then z), then translates. With `parent_scale` (may be null), the
  * rotation is corrected so that the parent's scale, applied after this matrix, does not shear it: element (row,
  * column) is multiplied by parent_scale[column] / parent_scale[row]. */
 void HSD_MtxSRT(PTR(Mtx34) m, PTR(Vec3) scale, PTR(Vec3) rotation, PTR(Vec3) translation, PTR(Vec3) parent_scale)
 {
-    f32 sin_x = GC_FRSP(sin(rotation->x));
-    f32 cos_x = GC_FRSP(cos(rotation->x));
-    f32 sin_y = GC_FRSP(sin(rotation->y));
-    f32 cos_y = GC_FRSP(cos(rotation->y));
-    f32 sin_z = GC_FRSP(sin(rotation->z));
-    f32 cos_z = GC_FRSP(cos(rotation->z));
+    f32 sin_x = sin_f32(rotation->x);
+    f32 cos_x = cos_f32(rotation->x);
+    f32 sin_y = sin_f32(rotation->y);
+    f32 cos_y = cos_f32(rotation->y);
+    f32 sin_z = sin_f32(rotation->z);
+    f32 cos_z = cos_f32(rotation->z);
     f32 sin_x_sin_y;
     f32 cos_x_sin_y;
     /* the factor of each element: the scale of its column, then the parent's correction */

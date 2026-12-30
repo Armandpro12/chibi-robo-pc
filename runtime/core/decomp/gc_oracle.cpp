@@ -346,6 +346,7 @@ bool s_fpu_switch_in_original = false; // check_history saw the OS's FPU switch 
 constexpr u32 k_msr_ee = 0x00008000u;
 constexpr u32 k_msr_fp = 0x00002000u;
 u64 s_callee_cycles = 0;             // guest cycles of the recorded calls of the current game call (exclusive cost)
+u64 s_claim_cycles = 0;              // FPU switch run by the decompiled version (gc_oracle_branch.h claim_cycles)
 u64 s_cost_start = 0;                // g->cycles when the exclusive cost of the current call starts (call prefixes)
 bool s_replaying = false;            // the decompiled version runs: its calls are compared and replayed
 std::size_t s_replay_index = 0;      // next recorded call to replay
@@ -1518,10 +1519,12 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     s_replaying = true;
     bool decompiled_no_return = false;
     u32 no_return_target = 0;
+    const u64 claims_before = gc::abi::detail::fpu_claim_cycles();
     try {
         // The walk of the original's path (gc_path.h), as the gateway does it in production.
         const export_record* record = gc::abi::find(f.address);
         const gc::abi::detail::path_scope path(record && record->cost ? *record->cost : s_no_cost, false);
+        const gc::abi::detail::paired_scope pairs(record && record->cost ? record->cost->paired_fprs : 0u);
         invoke(registers_of(g));
         if (path.walk.graph)
             s_path_last = path_result{true, gc::abi::detail::path_complete(path.walk),
@@ -1536,6 +1539,8 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
         no_return_target = e.address;
         s_path_last = path_result{};
     }
+    s_claim_cycles = oracle::claim_cycles((r0.msr & k_msr_fp) == 0, (r1.msr & k_msr_fp) != 0,
+                                          gc::abi::detail::fpu_claim_cycles() - claims_before);
     s_replaying = false;
     s_running = nullptr;
     s_depth--;
@@ -1758,13 +1763,12 @@ void run_synthetic(GcrtCpu* g, function_state& f, void (*invoke)(const registers
         // in a synthetic case, they run no guest code) against the cost of the decompiled version's walk, as for the
         // game's calls (oracle_entry). One line per case, for the coverage of the original's paths.
         const u64 cycles_before = g->cycles;
-        s_callee_cycles = 0;
+        s_callee_cycles = s_claim_cycles = 0;
         s_cost_start = cycles_before;
         s_path_last = path_result{};
         const bool compared = compare_call(g, f, invoke, signature, sc.label.c_str(), synthetic_dead_stack);
         if (compared && s_path_last.walked) {
-            const u64 inclusive = g->cycles - cycles_before;
-            const u64 spent = inclusive - std::min(s_callee_cycles, inclusive);
+            const u64 spent = oracle::exclusive_cycles(g->cycles - cycles_before, s_callee_cycles, s_claim_cycles);
             const bool same = s_path_last.complete && s_path_last.cycles == spent;
             f.synthetic_path_checked++;
             if (!same)
@@ -1929,12 +1933,13 @@ bool oracle_entry(GcrtCpu* g, u32 address, void (*invoke)(const registers&), con
     if (comparable(f->leaf) && !f->synthetic_done)
         run_synthetic(g, *f, invoke, signature);
     // Exclusive guest cycles of this game call of the original: the cycles of the call (the decompiled version runs
-    // natively and the calls it makes are replayed, not run: the difference is the original's) minus those of the
-    // original's recorded calls (call_hook, s_callee_cycles). A run that recorded nothing (not compared) is exclusive
-    // only for a function without call sites; otherwise it is counted as unmeasured.
+    // natively and the calls it makes are replayed, not run: the difference is the original's, once an FPU switch of
+    // the decompiled version is out, s_claim_cycles) minus those of the original's recorded calls (call_hook,
+    // s_callee_cycles). A run that recorded nothing (not compared) is exclusive only for a function without call
+    // sites; otherwise it is counted as unmeasured.
     const u64 cycles_before = g->cycles;
     const u64 parks_before = gcrt_guest_fibers_parks();
-    s_callee_cycles = 0;
+    s_callee_cycles = s_claim_cycles = 0;
     s_cost_start = cycles_before;
     auto note_cost = [&](bool calls_recorded) {
         // A thread parked during the call (guest fibers): its cycles include other threads'.
@@ -1942,10 +1947,8 @@ bool oracle_entry(GcrtCpu* g, u32 address, void (*invoke)(const registers&), con
             f->cost_unmeasured++;
             return;
         }
-        const u64 inclusive = g->cycles - cycles_before;
-        const u64 callees = std::min(s_callee_cycles, inclusive);
-        const u64 spent = inclusive - callees;
-        f->cost_callee_cycles += callees;
+        const u64 spent = oracle::exclusive_cycles(g->cycles - cycles_before, s_callee_cycles, s_claim_cycles);
+        f->cost_callee_cycles += s_callee_cycles;
         f->cost_cycles += spent;
         f->cost_calls++;
         f->cost_min = std::min(f->cost_min, spent);

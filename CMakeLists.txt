@@ -14,6 +14,7 @@ set(GCRT_DECOMP_REGISTRY "" CACHE FILEPATH "Registration table of the decompiled
 option(GCRT_DECOMP_ORACLE "Decompilation oracle executable (tools/build.py --oracle): compares each decompiled function with its recompiled original on every call" OFF)
 set(GCRT_DECOMP_NEGATIVE_DIR "" CACHE PATH "Negative test of the oracle (tools/build.py --oracle-negative): folder of deliberately wrong variants")
 set(GCRT_DECOMP_TEST_DIR "" CACHE PATH "Oracle test functions (tools/build.py --oracle): compiled into oracle builds only")
+set(GCRT_DECOMP_VERSION_NUMBER "" CACHE STRING "VERSION macro of the decompiled sources, as for the original compiler (tools/build.py: version_number of matching.toml)")
 set(GCRT_DECOMP_EXCLUDE "" CACHE STRING "Decompiled sources left out of this build (tools/build.py: files whose functions are all disabled)")
 set(DOLRECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/DolRecomp" CACHE PATH "DolRecomp sources")
 option(GCRT_CPU_FAST_PATHS "Inline fast paths for the generated code (runtime/core/cpu/gcrt_cpu_inline.h)" ON)

@@ -845,13 +845,47 @@ def own_data_bytes(ours: Elf, idx: int, sym: dict, resolve) -> bytes | None:
     return bytes(want)
 
 
-def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tuple[dict, dict]:
+def is_constant(ours: Elf, sym: dict) -> bool:
+    """An object no code can assign: in a read-only section, or a literal the compiler named itself ("@123"; it keeps
+    strings in .data and .sdata)."""
+    return sym["name"].startswith("@") or (0 < sym["shndx"] < len(ours.sections)
+                                           and ours.sections[sym["shndx"]]["name"] in (".rodata", ".sdata2"))
+
+
+def places_read(unit: dict, ours: Elf, ref: Elf, ref_resolve) -> dict[tuple[int, int], int]:
+    """{(section, offset) of an own data object: the address the original's code reads where ours reads the object}:
+    same function, same instruction outside the relocated field, same relocation type; only when every such
+    instruction gives one address. A hint for place_own_data, which still compares the bytes there. Constants only: two
+    variables may start with the same value, and code that uses the wrong one must stay a difference."""
+    rt, ot = ref.section_index(".text"), ours.section_index(".text")
+    rcode, ocode, rrel, orel = ref.section_bytes(rt), ours.section_bytes(ot), ref.relocs(rt), ours.relocs(ot)
+    rf, of = ref.functions(), ours.functions()
+    seen: dict[tuple[int, int], set[int]] = {}
+    for name in unit["functions"]:
+        if name not in rf or name not in of:
+            continue
+        (r0, rn), (o0, on) = rf[name], of[name]
+        theirs = {off - off % 4: r for off, r in word_relocs(rrel, r0, rn, ref_resolve).items()}
+        for off, (rtype, sym, addend) in orel.items():
+            at = (off - o0) & ~3
+            r = theirs.get(at)
+            if not o0 <= off < o0 + on or sym["type"] != 1 or not sym["size"] or at + 4 > rn or r is None \
+                    or r[0] != rtype or r[1] is None or not is_constant(ours, sym):
+                continue
+            a, b = struct.unpack_from(">I", rcode, r0 + at)[0], struct.unpack_from(">I", ocode, o0 + at)[0]
+            if (a ^ b) & ~reloc_mask(rtype) & 0xFFFFFFFF == 0:
+                seen.setdefault((sym["shndx"], sym["value"]), set()).add(r[1] + r[2] - addend)
+    return {key: next(iter(addrs)) for key, addrs in seen.items() if len(addrs) == 1}
+
+
+def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes, read: dict | None = None) -> tuple[dict, dict]:
     """Where the DOL has each own data object of our object: ({(section, offset): address}, {(section, offset): (name,
     address or None, size, status)}). An object is at its place (section start + offset) or, when the original laid the
     section out in another order, found by content in that section (4-aligned, not over an object already placed;
     the largest first, so that a short one such as an empty string does not take another's place); its relocations
     must resolve first (to functions, externals or objects already placed), so the search runs until nothing more is
-    placed."""
+    placed. `read` (places_read): the address the original's code reads for the object, tried first: a short object
+    such as 0.0 also equals the padding after a string, which can lie at its section start + offset."""
     loc = locations(cfg, unit, vid)
     places, ends = loc["sections"], loc["section_ends"]
     if is_rel(unit):  # `dol` is not read: the unit's data are in its module, their relocations in its table
@@ -888,7 +922,10 @@ def place_own_data(cfg: dict, unit: dict, vid: str, ours: Elf, dol: bytes) -> tu
                 taken = used.setdefault(idx, [])
                 free = lambda a: all(a + n <= u0 or u1 <= a for u0, u1 in taken)  # noqa: E731
                 at = base + sym["value"]
-                if fits(at, n, want) and free(at):
+                hint = (read or {}).get(key)
+                if hint is not None and base <= hint and free(hint) and fits(hint, n, want):
+                    hits = [hint]
+                elif fits(at, n, want) and free(at):
                     hits = [at]
                 else:
                     window = ours.sections[idx]["size"] + 0x40
@@ -1024,8 +1061,10 @@ def cmd_diff(cfg: dict, args) -> int:
         rcode, ocode = ref.section_bytes(rt), ours.section_bytes(ot)
         rrel, orel = ref.relocs(rt), ours.relocs(ot)
         rf, of = ref.functions(), ours.functions()
-        placed, data_status = place_own_data(cfg, u, vid, ours, (ROOT / version(cfg, vid)["dol"]).read_bytes())
-        rres, ores = ref_resolver(cfg, vid, u, ref), our_resolver(cfg, u, vid, ours, placed)
+        rres = ref_resolver(cfg, vid, u, ref)
+        placed, data_status = place_own_data(cfg, u, vid, ours, (ROOT / version(cfg, vid)["dol"]).read_bytes(),
+                                             places_read(u, ours, ref, rres))
+        ores = our_resolver(cfg, u, vid, ours, placed)
         if is_rel(u):  # relocations of the data objects found in the module, each equal to its table entry
             ndata += sum(1 for i, v in placed for off in ours.relocs(i) if v <= off < v + data_status[(i, v)][2])
         compiler = args.compiler or u["compiler"]
@@ -2711,8 +2750,8 @@ def selftest_own_data() -> bool:
             "sections": {".rodata": [base_rodata], ".data": [base_data], "extab": [base_extab],
                          "extabindex": [base_extabindex]}}
 
-    def statuses(u: dict, dol: bytes) -> dict:
-        return {name: st for name, _, _, st in place_own_data(cfg, u, "T", ours, dol)[1].values()}
+    def statuses(u: dict, dol: bytes, read: dict | None = None) -> dict:
+        return {name: st for name, _, _, st in place_own_data(cfg, u, "T", ours, dol, read)[1].values()}
 
     ok = True
 
@@ -2728,6 +2767,13 @@ def selftest_own_data() -> bool:
     check("two equal lists, descriptors placed by what they point to", (st["@r1"][:5], st["@r2"][:5]), ("moved", "moved"))
     check("extab entries of a weak function left out", ("@i2" in st, "@e2" in st, st["@i1"], st["@e1"]),
           (False, False, "matched", "matched"))
+    # The address the original reads is taken only for the same bytes, wherever our object is.
+    key_a = next((x["shndx"], x["value"]) for x in ours.symbols if x["name"] == "@a")
+    twice = dol_with(b"AAA\0AAA\0BB\0\0", orig_data, extab[:8] + bytes(8), orig_idx)
+    check("same bytes at two places: the one the original reads", statuses(unit, twice, {key_a: base_rodata + 4})["@a"],
+          "moved: original +4, ours +0")
+    check("counter: the original reads other bytes there", statuses(unit, good, {key_a: base_rodata})["@a"],
+          "moved: original +4, ours +0")
     # Counter-tests: each must find a difference.
     no_ext = dict(unit, externals={})
     check("counter: weak destructor without externals", statuses(no_ext, good)["__vt__1W"], "relocation unresolved")

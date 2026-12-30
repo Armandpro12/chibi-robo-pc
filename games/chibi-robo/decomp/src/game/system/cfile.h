@@ -78,6 +78,7 @@ public:
     GC_VTABLE_POINTER
 
     GC_VIRTUAL_DESTRUCTOR(CFile)
+    GC_CONSTRUCTOR(CFile);
     GC_VIRTUAL(Alloc, 1) PTR(void) Alloc(u32 size);
     GC_VIRTUAL(Free, 2) void Free();
     GC_VIRTUAL(ReadAsync, 3) s32 ReadAsync(PTR(const char) path, u32 offset, u32 size, s32 from_aram);

@@ -48,6 +48,11 @@ typedef struct HSD_CObjBox {
     BE(f32) right;
 } HSD_CObjBox;
 
+/* A 3x4 matrix of the pool of matrices (the record mtx.h calls Mtx34, row after row). */
+typedef struct HSD_CObjMtx {
+    BE(f32) rows[3][4];
+} HSD_CObjMtx;
+
 /* A camera (HSD_CObj, 0x8C bytes). */
 typedef struct HSD_CObj {
     HSD_Obj parent;
@@ -73,16 +78,16 @@ typedef struct HSD_CObj {
     BE(u8) projection_type; /* one of the PROJ_* values below */
     BE(f32) view_mtx[3][4];
     PTR(HSD_AObj) aobj;
-    BE(u32) last_word_not_used_here;
+    PTR(HSD_CObjMtx) inverse_view_mtx; /* inverse of view_mtx, null until it is asked for */
 } HSD_CObj;
 
 /* Projection types. */
 enum { PROJ_PERSPECTIVE = 1, PROJ_FRUSTUM = 2, PROJ_ORTHO = 3 };
 
-/* Flags of a camera: its viewing matrix has to be computed again [hypothesis on the name]; a second matrix flag, which
- * a new camera gets with the first one [hypothesis on the name and role]. */
+/* Flags of a camera: its viewing matrix has to be computed again [hypothesis on the name]; the kept inverse of
+ * that matrix has to be computed again (HSD_CObjGetInvViewingMtxPtrDirect does it and clears the flag). */
 #define COBJ_MTX_DIRTY 0x40000000u
-#define COBJ_PROJECTION_MTX_DIRTY 0x80000000u
+#define COBJ_INVERSE_VIEW_MTX_DIRTY 0x80000000u
 
 /* Description of a camera in the game's files, reached only by its address. */
 typedef struct HSD_CObjDesc HSD_CObjDesc;
@@ -94,5 +99,8 @@ typedef struct HSD_CObjInfo {
     GC_FUNCTION_POINTER(s32, load, (PTR(HSD_CObj) cobj, PTR(HSD_CObjDesc) desc));
     GC_FUNCTION_POINTER(void, update, (PTR(void) object, s32 type, PTR(HSD_ObjData) value));
 } HSD_CObjInfo;
+
+/* Function of the unit called with GC_CALL before its definition. */
+void HSD_CObjClearFlags(PTR(HSD_CObj) cobj, u32 flags);
 
 #endif /* HSD_COBJ_H */

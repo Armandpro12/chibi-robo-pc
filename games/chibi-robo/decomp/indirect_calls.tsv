@@ -474,3 +474,10 @@ hsd_foreach_anim_func_801bcfc0	801BCFC0	801BF8BC	constant_argument	-	HSD_Foreach
 hsd_foreach_anim_func_801bcfdc	801BCFDC	801BF8D8	constant_argument	-	HSD_ForeachAnim: calls the function it receives (r6); every caller passes a constant function or its own argument
 audio_pointer_801e4bf0	801E4BF0	801E74EC	stored	-	fn_801E442C (audio library, unit not named yet): call through the function pointer of a global word; targets = every value the program stores there
 audio_pointer_801ece4c	801ECE4C	801EF840	stored	-	fn_801ECDF8 (audio library, unit not named yet): call through the function pointer of a global word; targets = every value the program stores there
+ccamera_class_method_80192f68	80192F68	801957D0	class_table	hsdInitClassInfo	ccamera.cpp: call through word 0x30 of the object's class table
+ccamera_class_method_80192f7c	80192F7C	801957E4	class_table	hsdInitClassInfo	ccamera.cpp: call through word 0x34 of the object's class table
+clight_class_method_80193a00	80193A00	80196268	class_table	hsdInitClassInfo	clight.cpp: call through word 0x30 of the object's class table
+clight_class_method_80193a14	80193A14	8019627C	class_table	hsdInitClassInfo	clight.cpp: call through word 0x34 of the object's class table
+shadow_class_method_801abba0	801ABBA0	801AE49C	class_table	hsdInitClassInfo	shadow.c: call through word 0x30 of the object's class table
+shadow_class_method_801abbb4	801ABBB4	801AE4B0	class_table	hsdInitClassInfo	shadow.c: call through word 0x34 of the object's class table
+tobj_class_method_801aee54	801AEE54	801B1750	class_table	hsdInitClassInfo	tobj.c: call through word 0x34 of the object's class table

@@ -702,8 +702,10 @@ def case_set_check(cs: dict) -> Check:
 def run_checks(a: dict, b: dict) -> list[Check]:
     checks = []
     for tag, r in (("reference", a), ("candidate", b)):
-        ok = r["exit_code"] == 0 or (r["exit_code"] == 2 and "stop requested" in (r.get("stop") or ""))
         stop = r.get("stop") or "no stop line"
+        # A run stopped by the real-time limit exits with code 0, but the end of its scenario was never played.
+        ok = (r["exit_code"] == 0 and "time limit reached" not in stop) or (r["exit_code"] == 2 and
+                                                                            "stop requested" in stop)
         checks.append(Check(f"execution ({tag})", OK if ok else FAIL,
                             f"code {r['exit_code']}, {stop}, {r['wall_seconds']} s"))
     sa, sb = a["scenario"], b["scenario"]
