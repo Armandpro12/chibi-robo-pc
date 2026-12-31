@@ -39,4 +39,12 @@ struct PrimitiveTransform {
     PTR(Mtx34) replacement; // used as it is instead of the product, unless null
 };
 
+// A circle: where it is, and the centre of its drawing. It is the class CCircle of the game's type descriptors.
+struct CircleObject {
+    PrimitiveTransform transform;
+    PTR(const BE(u32)) vtable;
+    BE(u8) fields_not_used_here[8];
+    Vec centre;
+};
+
 #endif

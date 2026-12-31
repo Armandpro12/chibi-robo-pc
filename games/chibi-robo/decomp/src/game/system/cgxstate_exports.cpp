@@ -38,6 +38,15 @@ static_assert(sizeof(HSD_PEDesc) == 0xC && offsetof(CGXPixel, description_change
                   offsetof(CGXPixel, cull_mode) == 0x1C && offsetof(CGXPixel, line_width) == 0x20 &&
                   offsetof(CGXPixel, point_size) == 0x28 && offsetof(CGXPixel, point_texture_offset) == 0x2C,
               "guest layout of CGXPixel");
+static_assert(sizeof(PixelBlend) == 0x10 && offsetof(PixelAlphaCompare, reference0) == 4 &&
+                  offsetof(PixelAlphaCompare, comparison1) == 0xC && offsetof(PixelAlphaCompare, reference1) == 0x10 &&
+                  sizeof(PixelAlphaCompare) == 0x14 && sizeof(PixelDstAlpha) == 2 &&
+                  offsetof(PixelZMode, comparison) == 4 && offsetof(PixelZMode, update) == 8 &&
+                  sizeof(PixelZMode) == 0xC && offsetof(PixelSize, texture_offset) == 4 && sizeof(PixelSize) == 8,
+              "guest layout of the settings given to CGXPixel_Init");
+static_assert(offsetof(TexturedSprite, vtable) == 0x164 && offsetof(TexturedSprite, texture) == 0x168 &&
+                  offsetof(TexturedSprite, centre) == 0x17C,
+              "guest layout of TexturedSprite");
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -56,6 +65,7 @@ CGXSTATE_GUEST(void, GXSetNumTexGens, global_id::gx_set_num_tex_gens)
 CGXSTATE_GUEST(void, GXDrawCylinder, global_id::gx_draw_cylinder)
 CGXSTATE_GUEST(void, GXLoadNrmMtxImm, global_id::gx_load_nrm_mtx_imm)
 CGXSTATE_GUEST(PTR(Mtx34), PrimitiveTransform_Load, global_id::primitive_transform_load)
+CGXSTATE_GUEST(void, CTexObj_DrawQuad, global_id::c_tex_obj_draw_quad)
 CGXSTATE_GUEST(void, HSD_StateInvalidate, global_id::hsd_state_invalidate)
 CGXSTATE_GUEST(void, HSD_StateSetPointSize, global_id::hsd_state_set_point_size)
 CGXSTATE_GUEST(void, HSD_StateSetCullMode, global_id::hsd_state_set_cull_mode)
@@ -83,4 +93,6 @@ GC_DECOMP_EXPORT(cgx_pixel_set_alpha_compare, game_cgxstate::CGXPixel_SetAlphaCo
 GC_DECOMP_EXPORT(cgx_pixel_set_blend_mode, game_cgxstate::CGXPixel_SetBlendMode, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cgx_pixel_set_alpha_update, game_cgxstate::CGXPixel_SetAlphaUpdate, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cgx_pixel_set_color_update, game_cgxstate::CGXPixel_SetColorUpdate, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cgx_pixel_init, game_cgxstate::CGXPixel_Init, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(primitive_transform_draw_cylinder, game_cgxstate::PrimitiveTransform_DrawCylinder, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_sprite_draw_texture, game_cgxstate::CSprite_DrawTexture, gc::abi::flag_path_marked);

@@ -5,7 +5,7 @@
 #ifndef GAME_CAMINFO_H
 #define GAME_CAMINFO_H
 
-#include "game.h"
+#include "main_game.h"
 
 // A camera's place as the scene's file gives it: integers, in hundredths. It is read through CamInfo (caminfo.cpp).
 struct CamInfoRecord {
@@ -36,8 +36,36 @@ struct CamGroup {
     GC_CONSTRUCTOR(CamGroup);
 };
 
+// An area as the scene's file gives it (0x34 bytes), in hundredths: a quadrilateral seen from above, between two
+// heights. It is read through CamAreaInfo (caminfo.cpp).
+struct CamAreaCorner {
+    BE(s32) x, z;
+};
+struct CamAreaRecord {
+    BE(u8) fields_not_used_here[4];
+    CamAreaCorner corners[4];
+    BE(s32) top;
+    BE(s32) bottom;
+    BE(s16) kind;  // CAM_AREA_*, or -1: chosen by the height
+    BE(u16) flags; // CAM_AREA_FOLLOWED or others not known yet
+    BE(u8) fields_not_used_here_b[4];
+};
+enum { CAM_AREA_FOLLOWED = 0x4 }; // [hypothesis on the name]: the flag of the areas that change the camera
+enum { CAM_AREA_OWN_DISTANCE = 1, CAM_AREA_USUAL_DISTANCE = 7 }; // [hypothesis on the names]
+
+#define NO_AREA (-1)
+
 struct CamInfoSet {
-    BE(u8) fields_not_used_here[0x2C];
+    BE(u8) fields_not_used_here[4];
+    BE(s32) current_area; // the number of an area among followed_areas, or NO_AREA
+    BE(s32) previous_area;
+    BE(s32) last_area; // the last one that was not NO_AREA
+    BE(f32) distance;  // of the camera [hypothesis]
+    BE(u8) fields_not_used_here_b[0x1C - 0x14];
+    PTR(CamAreaRecord) areas;
+    BE(s32) area_count;
+    PTR(CamAreaRecord) followed_areas; // the first one is not used
+    BE(s32) followed_area_count;
     PTR(CamInfoRecord) records;
     PTR(CamPoint) points[2048];
     BE(s32) group_count;

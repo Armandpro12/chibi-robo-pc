@@ -1,5 +1,6 @@
-// The game objects' base class (game/xobj.cpp): the shapes around an object and the height of their tops, its two
-// colours that fade to a target, its first state. The unit also holds the product and the half angle of vectors.
+// The game objects' base class (game/xobj.cpp): the shapes around an object and the height of their tops, its shadow,
+// its two colours that fade to a target, its first state. The unit also holds the product and the half angle of
+// vectors.
 //
 // One source for two compilers: the console's original compiler checks it gives the original code (tools/mwcc_match.py,
 // local only), and clang compiles it into the mixed executable through xobj_exports.cpp, which binds the unit's data
@@ -18,12 +19,23 @@ void XObj_SelectHighestShape(XObj* object);
 void XObj_UpdateShapeHeights(XObj* object);
 void XObj_DisableShapes(XObj* object);
 CVec CVec_HalfAngle(const Vec* vec, const Vec* other);
+void XObj_RemoveAnimation(XObj* object);
+void XObj_DrawShadow(XObj* object, const Vec* position, f32 strength);
 void XObj_FadeColors(XObj* object, u32 frames);
 void JObj_SetDstAlpha(HSD_JObj* jobj, DstAlphaSettings* settings);
 void XObj_Reset(XObj* object);
 
 // Functions of another unit, of the SDK and of the HSD library this unit calls.
 CVec CVec_Add(const CVec* vec, Vec other);
+CVec CVec_Scale(const CVec* vec, f32 scale);
+void CXObj_RemoveAnimation(XObj* object);
+void CGXPixel_SetBlendMode(CGXPixel* self, u8 type, u8 source_factor, u8 destination_factor, u8 logic_operation);
+void DrawContext_DrawEllipse(CGame* game, s32 side_count, u32 centre_color, u32 edge_color, f32 x, f32 y, f32 z,
+                             f32 size_x, f32 size_z, f32 angle_x, f32 angle_y, f32 angle_z);
+void DrawContext_DrawColoredVertices(CGame* game, u32 primitive, const Mtx34* view, const ColoredVertex* vertices,
+                                     s32 count);
+f64 sin(f64 angle);
+f64 cos(f64 angle);
 void PSMTXConcat(const Mtx34* left, const Mtx34* right, Mtx34* result);
 void PSMTXRotRad(Mtx34* matrix, char axis, f32 angle);
 void PSMTXTrans(Mtx34* matrix, f32 x, f32 y, f32 z);
@@ -32,6 +44,9 @@ void PSMTXMultVec(const Mtx34* matrix, const Vec* vec, Vec* result);
 void PSMTXMultVecArray(const Mtx34* matrix, const Vec* vecs, Vec* results, u32 count);
 void PSVECHalfAngle(const Vec* vec, const Vec* other, Vec* result);
 HSD_DObj* HSD_JObjGetDObj(HSD_JObj* jobj);
+
+extern const Vec shadow_angles; // the shadow lies flat: a quarter turn around x
+extern CGame MainGame;
 }
 
 // Data of the unit, and the C library's float that is not a number.
@@ -49,22 +64,33 @@ extern int __float_nan[];
 // The word that holds a float in memory.
 #define FLOAT_WORD(x) (*(s32*)&(x))
 #define UNROLLED_LOOP_PATH(turns) ((void)0)
+// XObj_DrawShadow is compiled (see xobj_exports.cpp).
+#define XOBJ_DRAWS_SHADOW 1
 // A float to an unsigned word: the original compiler calls its library's __cvt_fp2unsigned.
 #define FLOAT_TO_U32(x) ((u32)(x))
 #endif
 
 // Operations gcsrc.h has no name for: a * c + b with one rounding (fmadds), b - a * c in double precision with one
-// rounding (fnmsub), the single quotient (fdivs), the estimate of 1 / sqrt(x) (frsqrte).
+// rounding (fnmsub), b - a * c (fnmsubs), the single quotient (fdivs), the estimate of 1 / sqrt(x) (frsqrte).
 #if GC_ORIGINAL_COMPILER
 #define XOBJ_FMADDS(a, c, b) ((a) * (c) + (b))
 #define XOBJ_FNMSUB(a, c, b) ((b) - (a) * (c))
+#define XOBJ_FNMSUBS(a, c, b) ((b) - (a) * (c))
 #define XOBJ_FDIVS(a, b) ((a) / (b))
 #define XOBJ_FRSQRTE(x) __frsqrte(x)
 #else
 #define XOBJ_FMADDS(a, c, b) ::gc::fp::fmadds(GC_FP_MODE, (a), (c), (b))
 #define XOBJ_FNMSUB(a, c, b) ::gc::fp::fnmsub((a), (c), (b))
+#define XOBJ_FNMSUBS(a, c, b) single_fnmsubs((a), (c), (b))
 #define XOBJ_FDIVS(a, b) ::gc::fp::fdivs(GC_FP_MODE, (a), (b))
 #define XOBJ_FRSQRTE(x) ::gc::fp::frsqrte(x)
+#endif
+
+// a / 2, which the original computes with a product by 0.5 (the same number).
+#if GC_ORIGINAL_COMPILER
+#define XOBJ_HALF(a) ((a) / 2.0f)
+#else
+#define XOBJ_HALF(a) GC_FMULS((a), 0.5f)
 #endif
 
 // a / 2 + b, which the original computes with one fmadds: the compiler turns the division into a product by 0.5.
@@ -332,6 +358,71 @@ CVec CVec_HalfAngle(PTR(const Vec) vec, PTR(const Vec) other)
     PSVECHalfAngle(vec, other, GC_ADDRESS_OF(result));
     return result;
 }
+
+// --- animation and shadow of an object ------------------------------------------------------------------------------
+
+// Slot 31 of the vtable: takes the animation away from the object's joints.
+void XObj_RemoveAnimation(PTR(XObj) object)
+{
+    CXObj_RemoveAnimation(object);
+    object->status.flags &= ~OBJECT_STATUS_ANIMATED;
+}
+
+#if XOBJ_DRAWS_SHADOW
+static inline u32 ShadowSize(PTR(const XObj) object)
+{
+    PTR(ObjectAttribute) attribute = object->attr_info.attribute;
+    if (GC_FALLS_THROUGH(attribute != NULL))
+        return attribute->shadow_size;
+    return 0;
+}
+
+#define GX_BM_BLEND 1
+#define GX_BL_SRCALPHA 4
+#define GX_BL_INVSRCALPHA 5
+#define GX_LO_SET 15
+#define GX_TRIANGLESTRIP 0x98
+#define ONE_SIDE_ANGLE 0.5235988f // 2 * pi / SHADOW_SIDE_COUNT
+
+// Slot 45 of the vtable: draws at `position` a dark ellipse of the object's size, whose edge fades to nothing.
+// `strength` is from 0 to 1.
+void XObj_DrawShadow(PTR(XObj) object, PTR(const Vec) position, f32 strength)
+{
+    if (GC_FALLS_THROUGH((object->status.flags & OBJECT_STATUS_SHADOW) != 0) &&
+        GC_FALLS_THROUGH(ShadowSize(object) != 0)) {
+        Vec centre = *position;
+        Vec angles = shadow_angles;
+        Vec size = CVec_Scale(&object->group3_object_vec, (f32)ShadowSize(object));
+
+        CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+        u32 edge_color = FLOAT_TO_U32(GC_FMULS(128.0f, strength));
+        u32 centre_color = FLOAT_TO_U32(GC_FMULS(160.0f, strength));
+        DrawContext_DrawEllipse(&MainGame, SHADOW_SIDE_COUNT, centre_color, edge_color, centre.x, centre.y, centre.z,
+                                size.x, size.z, angles.x, angles.y, angles.z);
+
+        // The edge: from the ellipse, at half its size, to one and a half of the object's vector further.
+        GC_GUEST_LOCAL(ShadowEdge, edge);
+        for (s32 i = 0; i < SHADOW_SIDE_COUNT + 1; i++) {
+            f32 angle = GC_FMULS(ONE_SIDE_ANGLE, (f32)i);
+            ShadowEdgePoints& points = edge.points[i];
+
+            points.inner.position.x = XOBJ_FNMSUBS(XOBJ_HALF(size.x), GC_FRSP(sin(angle)), centre.x);
+            points.inner.position.z = XOBJ_FMADDS(XOBJ_HALF(size.z), GC_FRSP(cos(angle)), centre.z);
+            points.inner.position.y = centre.y;
+            points.inner.color = edge_color;
+            points.outer.position.x = XOBJ_FNMSUBS(
+                XOBJ_FMADDS(1.5f, object->group3_object_vec.x, XOBJ_HALF(size.x)), GC_FRSP(sin(angle)), centre.x);
+            points.outer.position.z = XOBJ_FMADDS(
+                XOBJ_FMADDS(1.5f, object->group3_object_vec.z, XOBJ_HALF(size.z)), GC_FRSP(cos(angle)), centre.z);
+            points.outer.position.y = centre.y;
+            points.outer.color = 0;
+            (void)GC_TAKEN(i + 1 < SHADOW_SIDE_COUNT + 1); // the loop's test, at its end in the original
+        }
+        DrawContext_DrawColoredVertices(&MainGame, GX_TRIANGLESTRIP, &MainGame.current_camera->view_matrix,
+                                        &edge.points[0].inner, (SHADOW_SIDE_COUNT + 1) * 2);
+    }
+}
+#endif
 
 // --- colours of an object -------------------------------------------------------------------------------------------
 

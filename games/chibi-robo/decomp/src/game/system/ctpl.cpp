@@ -1,4 +1,5 @@
-// Files of textures (game/system/ctpl.cpp): CTpl, the initialization of a texture object, the allocation function of
+// Files of textures (game/system/ctpl.cpp): CTpl, the initialization of a texture object from an image
+// or from a texture of such a file, the allocation function of
 // the texture files.
 //
 // One source for two compilers (runtime/core/decomp/gcsrc.h); clang compiles it through ctpl_exports.cpp. Class names:
@@ -14,11 +15,15 @@ extern s32 gFileHeap;
 extern "C" {
 s32 CTpl_ReadCheck(CTpl* self);
 CTexObj* CTexObj_Init(CTexObj* self, void* image, u16 width, u16 height, u32 format, u32 wrap_s, u32 wrap_t, u8 mipmap);
+CTexObj* CTexObj_InitFromEntry(CTexObj* self, TextureEntry* entry, u32 color_table_id);
 void* Tpl_AllocFromFileHeap(u32 size);
 
 void* OSAllocFromHeap(s32 heap, u32 size);
 void PSMTXIdentity(Mtx34* matrix);
 void GXInitTexObj(void* texture, void* image, u16 width, u16 height, u32 format, u32 wrap_s, u32 wrap_t, u8 mipmap);
+void GXInitTexObjCI(void* texture, void* image, u16 width, u16 height, u32 format, u32 wrap_s, u32 wrap_t, u8 mipmap,
+                    u32 color_table_id);
+void GXInitTlutObj(void* color_table, void* data, u32 format, u16 entry_count);
 void GXInitTexObjLOD(void* texture, u32 min_filter, u32 mag_filter, f32 min_lod, f32 max_lod, f32 lod_bias,
                      u8 bias_clamp, u8 edge_lod, u32 max_anisotropy);
 }
@@ -70,6 +75,40 @@ PTR(CTexObj) CTexObj_Init(PTR(CTexObj) self, PTR(void) image, u16 width, u16 hei
 {
     GXInitTexObj(self, image, width, height, format, wrap_s, wrap_t, mipmap);
     GXInitTexObjLOD(self, 0, 0, 0.0f, 0.0f, 0.0f, 0, 0, 0);
+    self->reset_word = 0;
+    PSMTXIdentity(&self->matrices[0]);
+    PSMTXIdentity(&self->matrices[1]);
+    PSMTXIdentity(&self->matrices[2]);
+    PSMTXIdentity(&self->matrices[3]);
+    return self;
+}
+
+// Makes a texture object of a texture of a file, with its table of colours if it has one (the graphics library loads
+// the table into the place `color_table_id`); its matrices are the identity.
+PTR(CTexObj) CTexObj_InitFromEntry(PTR(CTexObj) self, PTR(TextureEntry) entry, u32 color_table_id)
+{
+    u8 mipmap;
+
+    self->image_header = entry->texture;
+    self->color_table_header = entry->color_table;
+    if (GC_FALLS_THROUGH(self->image_header->min_lod == self->image_header->max_lod))
+        mipmap = 0;
+    else
+        mipmap = 1;
+    if (GC_FALLS_THROUGH(self->color_table_header == NULL)) {
+        GXInitTexObj(self, self->image_header->data, self->image_header->width, self->image_header->height,
+                     self->image_header->format, self->image_header->wrap_s, self->image_header->wrap_t, mipmap);
+    } else {
+        GXInitTlutObj(GC_ADDRESS_OF(self->gx_color_table), self->color_table_header->data,
+                      self->color_table_header->format, self->color_table_header->entry_count);
+        GXInitTexObjCI(self, self->image_header->data, self->image_header->width, self->image_header->height,
+                       self->image_header->format, self->image_header->wrap_s, self->image_header->wrap_t, mipmap,
+                       color_table_id);
+        self->color_table_id = color_table_id;
+    }
+    GXInitTexObjLOD(self, self->image_header->min_filter, self->image_header->mag_filter,
+                    (f32)self->image_header->min_lod, (f32)self->image_header->max_lod, self->image_header->lod_bias, 0,
+                    self->image_header->edge_lod, 0);
     self->reset_word = 0;
     PSMTXIdentity(&self->matrices[0]);
     PSMTXIdentity(&self->matrices[1]);

@@ -12,7 +12,8 @@ Columns (tab-separated; header line first, `#` lines are comments):
   id        C++ identifier of the global in decompiled code (enum value of `global_id`), or "-" for a row that is
             only documented and checked (a constant written as a literal in the code has no identifier)
   name      descriptive or CodeWarrior-style name (free text without tabs)
-  <version columns of [decomp.columns]>   guest address in that version, or "-" when not established there. A global
+  <version columns of [decomp.columns]>   guest address in that version, or "-" when not established there (an empty
+            cell is refused). A global
             of a REL module is "<module>:<8 hex digits>", its offset in the module's section that the `section` column
             names (the same module in every version): the module is only placed when it is loaded, at the address
             tools/build.py rel_layout gives it (guest_rows turns the cell into that address)
@@ -47,7 +48,11 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
      by [decomp.dol_sections]; the BSS range minus the data sections inside it, in address order, named by
      [decomp] dol_bss_sections). The section names are checked against the small-data bases of the boot code
      (tools/dol2elf.py find_sda_bases): r13 - 0x8000 must be the start of .sdata and r2 - 0x8000 that of .sdata2;
-  3. the contents, compared with the reference version, by kind (above);
+  3. the contents, compared with the reference version, by kind (above). A row whose reference address is "-" says
+     that only the other version has the data: nothing to compare it with, so its neighbours are checked instead
+     (_check_only_here). Between the nearest rows of the section that have both addresses (else the ends of the
+     section), the version must be longer by exactly the sizes of such rows, and, outside the BSS, the bytes around them
+     must be those of the reference, as in a row of kind data;
   4. for every function of used_by: its original code in that version references an address inside the row
      (r13/r2 + displacement, an absolute address built by lis then a D-form instruction, as the code scanner below
      finds them), and the references fall at the same instruction offsets in every version (so the two addresses
@@ -69,7 +74,8 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
   A row with an address that fails a check refuses the version; a row without an address in a version ("-") is
   absent there (address 0 in the array: gc::global faults if it is used). tools/build.py also refuses a version where
   an enabled function of the functions table lists, in used_by, a row absent there, or where a built source names an
-  identifier absent there.
+  identifier absent there, unless the name is only in lines that `#if VERSION == N` (exactly this form, with its #else
+  and #endif) leaves out of that version (source_identifiers).
 
 Usage: py -3 tools/decomp_globals.py <game> check [--version ID ...]
        py -3 tools/decomp_globals.py <game> propose <function> [...]   (name of the functions table or reference
@@ -270,6 +276,8 @@ def read_table(game_cfg: dict) -> list[Row]:
         addresses: dict[str, int | RelPlace | None] = {}
         for version, column in columns.items():
             value = r[column].strip()
+            if not value:
+                errors.append(f"{path.name}:{n}: {column} is empty: write - for a version without an address")
             try:
                 addresses[version] = None if value in ABSENT else parse_address(value)
             except ValueError:
@@ -712,27 +720,66 @@ def _check_contents(row: Row, version: str, lays: dict[str, Layout], rows: list[
                     addr: dict[str, int]) -> str | None:
     """Rule 3 for `version` against the reference version (None: identical or explained word by word)."""
     ref = fns.ref
-    if version == ref or row.kind in CODE_KINDS or lays[version].sections[row.section][2] is None:
+    if version == ref or row.kind in CODE_KINDS:
         return None  # a callback or a function is checked by the transposition (code may differ by relocations)
     a, b = row.addresses[ref], row.addresses[version]
     if a is None:
-        return f"no {ref} address to compare the contents with"
-    x, y = lays[ref].read(a, row.size), lays[version].read(b, row.size)
+        return _check_only_here(row, version, lays, rows, fns)
+    if lays[version].sections[row.section][2] is None:
+        return None
+    return _compare(row.kind, row.section, a, b, row.size, version, lays, rows, fns)
+
+
+def _check_only_here(row: Row, version: str, lays: dict[str, Layout], rows: list[Row], fns: Functions) -> str | None:
+    """Rule 3 for a row that says that the reference version does not have the data ("-"): what is around it must be
+    what the reference has, with nothing in its place."""
+    ref = fns.ref
+    if row.section not in lays[ref].sections:
+        return f"no section {row.section} in {ref} to compare the neighbours with"
+    here = [r for r in rows if r.section == row.section and r.addresses.get(version) is not None]
+    both = [(r.addresses[ref], r.addresses[version], r.id or r.name) for r in here if r.addresses.get(ref) is not None]
+    (ref_lo, ref_hi, blob), (lo, hi, _) = lays[ref].sections[row.section], lays[version].sections[row.section]
+    b = row.addresses[version]
+    a0, b0, before = max((x for x in both if x[1] <= b), key=lambda x: x[1], default=(ref_lo, lo, "the section's start"))
+    a1, b1, after = min((x for x in both if x[1] > b), key=lambda x: x[1], default=(ref_hi, hi, "the section's end"))
+    only = sorted((r.addresses[version], r.size) for r in here
+                  if r.addresses.get(ref) is None and b0 <= r.addresses[version] < b1)
+    if (b1 - b0) - (a1 - a0) != sum(size for _, size in only):
+        return (f"no {ref} address, but its neighbours do not show data that only {version} has: from {before} to {after}, "
+                f"0x{b1 - b0:X} bytes in {version}, 0x{a1 - a0:X} in {ref}, and 0x{sum(z for _, z in only):X} in the rows "
+                f"without a {ref} address")
+    if blob is None:
+        return None
+    for start, size in [*only, (b1, 0)]:  # the bytes before each of these rows, then those after the last one
+        if start < b0:
+            return f"overlaps another row without a {ref} address"
+        why = _compare("data", row.section, a0, b0, start - b0, version, lays, rows, fns)
+        if why:
+            return f"no {ref} address, and its neighbours differ: from {b0:08X} ({ref} {a0:08X}), {why}"
+        a0, b0 = a0 + start - b0, start + size
+    return None
+
+
+def _compare(kind: str, section: str, a: int, b: int, size: int, version: str, lays: dict[str, Layout],
+             rows: list[Row], fns: Functions) -> str | None:
+    """Rule 3: `size` bytes at `a` in the reference version and at `b` in `version`, by kind."""
+    ref = fns.ref
+    x, y = lays[ref].read(a, size), lays[version].read(b, size)
     if x is None or y is None:
         return "contents not readable"
-    if row.kind == "const":
+    if kind == "const":
         if x != y:
-            diff = next(i for i in range(row.size) if x[i] != y[i])
+            diff = next(i for i in range(size) if x[i] != y[i])
             return f"contents differ from {ref} at +0x{diff:X} (kind const: same bytes required)"
         return None
-    if row.size % 4 or a % 4 or b % 4:
+    if size % 4 or a % 4 or b % 4:
         if x != y:
             return f"contents differ from {ref} (unaligned row: compared byte by byte)"
         return None
-    for off in range(0, row.size, 4):
+    for off in range(0, size, 4):
         wa, wb = struct.unpack_from(">I", x, off)[0], struct.unpack_from(">I", y, off)[0]
         sa, sb = lays[ref].section_of(wa), lays[version].section_of(wb)
-        if ":" not in row.section:  # the DOL's data holds no pointer into a module
+        if ":" not in section:  # the DOL's data holds no pointer into a module
             sa, sb = (None if s and ":" in s else s for s in (sa, sb))
         if wa == wb and not (sb and ":" in sb):  # the same number in a module may be two different places
             continue
@@ -750,7 +797,7 @@ def _check_contents(row: Row, version: str, lays: dict[str, Layout], rows: list[
                 return (f"word +0x{off:X}: code pointer {wb:08X} does not pair with {ref} {wa:08X} through the "
                         f"transposition")
             continue
-        if row.kind == "vtable" and off > 0:
+        if kind == "vtable" and off > 0:
             pass  # a data pointer in a vtable slot other than the type descriptor: masked like any data pointer
     return None
 
@@ -895,11 +942,13 @@ def check_build(game_cfg: dict, version: str, disc_root: Path, enabled: list, so
             if users:
                 res.errors.append(f"{row.id or row.name} has no {version} address, but {', '.join(users)} (enabled) "
                                   f"uses it")
-    used = source_identifiers(sources)
-    for ident, files in sorted(used.items()):
+    import build  # noqa: E402  (not at the top: build.py imports this module)
+    needed = source_identifiers(sources, build.decomp_version_number(game_cfg["_dir"].name, version))
+    for ident, files in sorted(needed.items()):
         if ident in res.absent:
             res.errors.append(f"global_id::{ident} (in {', '.join(files)}) has no {version} address")
-        elif ident not in res.addresses and ident not in {r.id for r in rows}:
+    for ident, files in sorted(source_identifiers(sources).items()):  # in every version: a name must be a row
+        if ident not in {r.id for r in rows}:
             res.errors.append(f"global_id::{ident} (in {', '.join(files)}) is not a row of the globals table")
     if res.errors:
         raise SystemExit(f"Globals table refused for {version}:\n  " + "\n  ".join(res.errors))
@@ -909,14 +958,56 @@ def check_build(game_cfg: dict, version: str, disc_root: Path, enabled: list, so
 SOURCE_ID = re.compile(r"\bglobal_id::([A-Za-z_][A-Za-z0-9_]*)")
 
 
-def source_identifiers(sources: list[Path]) -> dict[str, list[str]]:
-    """{identifier: [file names]} of the `global_id::<id>` written in `sources`."""
+VERSION_IF = re.compile(r"\s*#\s*if\s+VERSION\s*==\s*(\d+)\s*")
+DIRECTIVE = re.compile(r"\s*#\s*(\w+)")
+VERSION_CHANGED = re.compile(r"^\s*#\s*(?:define|undef)\s+VERSION\b", re.M)
+
+
+def lines_left_out(text: str, version_number: str) -> set[int]:
+    """Numbers (from 0) of the lines of `text` that `#if VERSION == N`, its #else and its #endif leave out of the version
+    whose VERSION macro is `version_number`. Only this exact form counts: the lines under any other condition (#elif
+    included) are kept, and so is the whole file when its directives are not understood (not balanced, continued on the
+    next line, VERSION changed): the safe side, a name then needs its address."""
+    from decomp_progress import strip_comments  # noqa: E402  (a directive in a comment is not one)
+    code = strip_comments(text)
+    if not version_number or VERSION_CHANGED.search(code):
+        return set()
+    out: set[int] = set()
+    open_ifs: list[bool | None] = []  # for each #if: does it leave out the lines read now? None: not understood
+    lines = code.split("\n")
+    for n, line in enumerate(lines):
+        m = DIRECTIVE.match(line)
+        if m and n and text.split("\n")[n - 1].rstrip().endswith("\\"):
+            return set()
+        word = m.group(1) if m else ""
+        if word in ("if", "ifdef", "ifndef"):
+            v = VERSION_IF.fullmatch(line)
+            open_ifs.append(int(v.group(1)) != int(version_number) if v else None)
+        elif word in ("else", "elif", "elifdef", "elifndef", "endif"):
+            if not open_ifs:
+                return set()
+            state = open_ifs.pop()
+            if word == "else":
+                open_ifs.append(None if state is None else not state)
+            elif word != "endif":
+                open_ifs.append(None)
+        elif any(open_ifs):
+            out.add(n)
+    return set() if open_ifs else out
+
+
+def source_identifiers(sources: list[Path], version_number: str = "") -> dict[str, list[str]]:
+    """{identifier: [file names]} of the `global_id::<id>` written in `sources`; with `version_number` (the VERSION macro
+    of a version), without the lines `#if VERSION == N` leaves out of that version (lines_left_out)."""
     out: dict[str, list[str]] = {}
     for src in sources:
-        for m in SOURCE_ID.finditer(src.read_text(encoding="utf-8")):
-            names = out.setdefault(m.group(1), [])
-            if src.name not in names:
-                names.append(src.name)
+        text = src.read_text(encoding="utf-8")
+        skipped = lines_left_out(text, version_number)
+        for n, line in enumerate(text.split("\n")):
+            for ident in SOURCE_ID.findall(line) if n not in skipped else ():
+                names = out.setdefault(ident, [])
+                if src.name not in names:
+                    names.append(src.name)
     return out
 
 

@@ -53,12 +53,12 @@ PTR(CTexObj) __as__7CTexObjFRC7CTexObj(PTR(CTexObj) self, PTR(const CTexObj) oth
 {
     *GC_PTR_CAST(TextureWords, GC_ADDRESS_OF(self->gx_texture[0])) =
         *GC_PTR_CAST(const TextureWords, GC_ADDRESS_OF(other->gx_texture[0]));
-    self->word_20 = other->word_20;
-    self->word_24 = other->word_24;
-    *GC_PTR_CAST(TexturePair, GC_ADDRESS_OF(self->pair_28[0])) =
-        *GC_PTR_CAST(const TexturePair, GC_ADDRESS_OF(other->pair_28[0]));
-    self->word_30 = other->word_30;
-    self->word_34 = other->word_34;
+    self->image_header = other->image_header;
+    self->color_table_header = other->color_table_header;
+    *GC_PTR_CAST(TexturePair, GC_ADDRESS_OF(self->gx_color_table[0])) =
+        *GC_PTR_CAST(const TexturePair, GC_ADDRESS_OF(other->gx_color_table[0]));
+    self->gx_color_table[2] = other->gx_color_table[2];
+    self->color_table_id = other->color_table_id;
     self->reset_word = other->reset_word;
     *GC_PTR_CAST(TextureMatrices, GC_ADDRESS_OF(self->matrices[0])) =
         *GC_PTR_CAST(const TextureMatrices, GC_ADDRESS_OF(other->matrices[0]));

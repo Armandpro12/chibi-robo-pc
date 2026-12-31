@@ -167,9 +167,12 @@ public:
 struct SpiderVecs {
     CVec vec_a;
     CVec vec_b;
-    BE(u8) fields_not_used_here[0x10];
+    BE(f32) float_20; // these five are reset to 0; roles not known yet
+    BE(f32) float_24;
+    BE(s32) word_28;
+    BE(s32) word_2c;
     CStatus status;
-    BE(u32) fields_not_used_here_b;
+    BE(s32) word_38;
 
     GC_CONSTRUCTOR(SpiderVecs)
     {
@@ -179,15 +182,68 @@ struct SpiderVecs {
     }
 };
 
+// The numbered fields are those the reset gives a value to (the function of its vtable's place 35, and the one it
+// calls); roles not known yet, unless a comment says more.
 class XObjSpiderSmall : public XObj {
 public:
-    BE(u8) fields_not_used_here[0x9B4 - 0x980];
+    BE(f32) float_980;
+    BE(f32) float_984;
+    BE(f32) float_988;
+    BE(f32) float_98c;
+    BE(u8) fields_not_used_here[0x994 - 0x990];
+    BE(f32) float_994;
+    BE(f32) float_998;
+    BE(f32) float_99c;
+    BE(f32) float_9a0;
+    BE(f32) float_9a4;
+    BE(s32) word_9a8; // a state [hypothesis]: word_9bc takes its value before it changes
+    BE(s32) word_9ac;
+    BE(s32) word_9b0;
     CStatus status;
-    BE(u8) fields_not_used_here_b[0x9E8 - 0x9BC];
-    BE(u8) byte_9e8; // role not known yet
-    BE(u8) fields_not_used_here_d[0xA4C - 0x9E9];
+    BE(s32) word_9bc;
+    BE(s32) word_9c0;
+    BE(f32) float_9c4;
+    BE(f32) float_9c8;
+    Vec vec_9cc; // this vector and the numbered ones below are reset to constant vectors
+    Vec vec_9d8;
+    BE(f32) float_9e4;
+    union {
+        BE(s32) word_9e8; // a count [hypothesis]: starts from word_9ec, goes down by one, never under 0
+        // XObjSpider_ClearSharedRecords clears this byte alone, in the objects of the model 0x104, which may be of
+        // another class [hypothesis].
+        BE(u8) byte_9e8;
+    };
+    BE(s32) word_9ec;
+    Vec vec_9f0;
+    Vec vec_9fc;
+    Vec vec_a08;
+    BE(f32) float_a14;
+    BE(f32) float_a18;
+    Vec vec_a1c;
+    BE(f32) float_a28;
+    BE(s32) word_a2c;
+    BE(s32) word_a30;
+    BE(s32) word_a34;
+    BE(u8) fields_not_used_here_b[0xA48 - 0xA38];
+    BE(s32) word_a48;
     SpiderVecs vecs;
-    BE(u8) fields_not_used_here_c[0xAD4 - 0xA88];
+    BE(u8) byte_a88;
+    BE(u8) fields_not_used_here_c[3];
+    BE(f32) float_a8c;
+    BE(f32) float_a90;
+    BE(s32) word_a94;
+    BE(f32) float_a98;
+    Vec vec_a9c;
+    BE(u8) byte_aa8;
+    BE(u8) fields_not_used_here_d[3];
+    BE(s32) word_aac;
+    BE(u8) fields_not_used_here_e[0xAB4 - 0xAB0];
+    BE(s32) word_ab4;
+    BE(s32) word_ab8; // a copy of word_e5d28 of the game's state (main_game.h)
+    BE(s32) word_abc;
+    BE(s32) word_ac0;
+    BE(s32) word_ac4;
+    BE(u8) fields_not_used_here_f[0xAD4 - 0xAC8];
     AnimSfx anim_sfx;
 
     GC_CONSTRUCTOR(XObjSpiderSmall);
@@ -198,9 +254,12 @@ public:
 // [hypothesis]).
 class XObjSpider : public XObj {
 public:
-    BE(u8) fields_not_used_here[0x9B0 - 0x980];
+    BE(u8) fields_not_used_here[0x9A4 - 0x980];
+    BE(s32) word_9a4; // a state [hypothesis]: word_9b8 takes its value before it changes
+    BE(s32) word_9a8;
+    BE(s32) word_9ac;
     CStatus status;
-    BE(u8) fields_not_used_here_b[0x9BC - 0x9B8];
+    BE(s32) word_9b8;
     // version-differs: ct_10_x_obj_spider_fv (the members after this one are 4 bytes further in the European version)
 #if VERSION == 1
     // European version only: the animation frame its code compares with the current one, to see which frames were
@@ -344,17 +403,28 @@ public:
     GAME_DESTRUCTOR(XObjActorJenny)
 };
 
-// A character that holds two other objects.
+// One of the four records of a toy, only reset by the code read so far (every name is [hypothesis]).
+#define TOY_RECORD_COUNT 4
+struct ToyRecord {
+    BE(s16) number; // -1: none
+    BE(u8) fields_not_used_here[2];
+    BE(s32) first_word;
+    BE(s32) second_word;
+    BE(u8) fields_not_used_here_b[0x3C - 0xC];
+};
+
+// A character that holds two other objects. The numbered words are reset to 0; roles not known yet.
 class XObjActorToy : public XObjActor {
 public:
     StateMethod state_method;
     CStatus status_a;
-    BE(u32) padding; // the next object starts on a multiple of 8
+    BE(s32) word_c8c;
     XObj object_a;
     XObj object_b;
-    BE(u32) fields_not_used_here_b;
+    BE(s32) word_1f90;
     CVec vec;
-    BE(u8) fields_not_used_here_c[0x2098 - 0x1FA4];
+    BE(s32) word_1fa4;
+    ToyRecord records[TOY_RECORD_COUNT];
     CStatus status_b;
 
     GC_CONSTRUCTOR(XObjActorToy);
@@ -417,6 +487,7 @@ struct XObjHolder {
 class XObjAttachment : public XObj {
 public:
     BE(s32) value; // role not known yet
+    BE(s32) shown; // cleared when the attachment is hidden
 
     GC_CONSTRUCTOR(XObjAttachment)
     {
@@ -424,6 +495,8 @@ public:
         GC_SET_VTABLE(XObjAttachment_vtable);
     }
     GAME_DESTRUCTOR(XObjAttachment)
+    // Called when the state is reset; what this class does there is to hide the attachment.
+    GC_VIRTUAL(OnReset, 81) void OnReset();
 };
 
 class XObjOX : public XObjAttachment {
@@ -624,5 +697,52 @@ public:
     }
     GAME_DESTRUCTOR(XObjReadAnm)
 };
+
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+static_assert(offsetof(SpiderVecs, float_20) == 0x20 && offsetof(SpiderVecs, float_24) == 0x24 &&
+                  offsetof(SpiderVecs, word_28) == 0x28 && offsetof(SpiderVecs, word_2c) == 0x2C &&
+                  offsetof(SpiderVecs, status) == 0x30 && offsetof(SpiderVecs, word_38) == 0x38,
+              "guest layout of SpiderVecs");
+static_assert(offsetof(XObjSpiderSmall, float_980) == 0x980 && offsetof(XObjSpiderSmall, float_984) == 0x984 &&
+                  offsetof(XObjSpiderSmall, float_988) == 0x988 && offsetof(XObjSpiderSmall, float_98c) == 0x98C &&
+                  offsetof(XObjSpiderSmall, float_994) == 0x994 && offsetof(XObjSpiderSmall, float_998) == 0x998 &&
+                  offsetof(XObjSpiderSmall, float_99c) == 0x99C && offsetof(XObjSpiderSmall, float_9a0) == 0x9A0 &&
+                  offsetof(XObjSpiderSmall, float_9a4) == 0x9A4 && offsetof(XObjSpiderSmall, word_9a8) == 0x9A8 &&
+                  offsetof(XObjSpiderSmall, word_9ac) == 0x9AC && offsetof(XObjSpiderSmall, word_9b0) == 0x9B0 &&
+                  offsetof(XObjSpiderSmall, status) == 0x9B4 && offsetof(XObjSpiderSmall, word_9bc) == 0x9BC &&
+                  offsetof(XObjSpiderSmall, word_9c0) == 0x9C0 && offsetof(XObjSpiderSmall, float_9c4) == 0x9C4 &&
+                  offsetof(XObjSpiderSmall, float_9c8) == 0x9C8 && offsetof(XObjSpiderSmall, vec_9cc) == 0x9CC &&
+                  offsetof(XObjSpiderSmall, vec_9d8) == 0x9D8 && offsetof(XObjSpiderSmall, float_9e4) == 0x9E4 &&
+                  offsetof(XObjSpiderSmall, word_9e8) == 0x9E8 && offsetof(XObjSpiderSmall, byte_9e8) == 0x9E8 &&
+                  offsetof(XObjSpiderSmall, word_9ec) == 0x9EC && offsetof(XObjSpiderSmall, vec_9f0) == 0x9F0 &&
+                  offsetof(XObjSpiderSmall, vec_9fc) == 0x9FC && offsetof(XObjSpiderSmall, vec_a08) == 0xA08 &&
+                  offsetof(XObjSpiderSmall, float_a14) == 0xA14 && offsetof(XObjSpiderSmall, float_a18) == 0xA18 &&
+                  offsetof(XObjSpiderSmall, vec_a1c) == 0xA1C && offsetof(XObjSpiderSmall, float_a28) == 0xA28 &&
+                  offsetof(XObjSpiderSmall, word_a2c) == 0xA2C && offsetof(XObjSpiderSmall, word_a30) == 0xA30 &&
+                  offsetof(XObjSpiderSmall, word_a34) == 0xA34 && offsetof(XObjSpiderSmall, word_a48) == 0xA48 &&
+                  offsetof(XObjSpiderSmall, vecs) == 0xA4C && offsetof(XObjSpiderSmall, byte_a88) == 0xA88 &&
+                  offsetof(XObjSpiderSmall, float_a8c) == 0xA8C && offsetof(XObjSpiderSmall, float_a90) == 0xA90 &&
+                  offsetof(XObjSpiderSmall, word_a94) == 0xA94 && offsetof(XObjSpiderSmall, float_a98) == 0xA98 &&
+                  offsetof(XObjSpiderSmall, vec_a9c) == 0xA9C && offsetof(XObjSpiderSmall, byte_aa8) == 0xAA8 &&
+                  offsetof(XObjSpiderSmall, word_aac) == 0xAAC && offsetof(XObjSpiderSmall, word_ab4) == 0xAB4 &&
+                  offsetof(XObjSpiderSmall, word_ab8) == 0xAB8 && offsetof(XObjSpiderSmall, word_abc) == 0xABC &&
+                  offsetof(XObjSpiderSmall, word_ac0) == 0xAC0 && offsetof(XObjSpiderSmall, word_ac4) == 0xAC4 &&
+                  offsetof(XObjSpiderSmall, anim_sfx) == 0xAD4,
+              "guest layout of XObjSpiderSmall");
+static_assert(offsetof(XObjSpider, word_9a4) == 0x9A4 && offsetof(XObjSpider, word_9a8) == 0x9A8 &&
+                  offsetof(XObjSpider, word_9ac) == 0x9AC && offsetof(XObjSpider, status) == 0x9B0 &&
+                  offsetof(XObjSpider, word_9b8) == 0x9B8,
+              "guest layout of XObjSpider");
+static_assert(offsetof(XObjActorToy, word_c8c) == 0xC8C && offsetof(XObjActorToy, object_a) == 0xC90 &&
+                  offsetof(XObjActorToy, word_1f90) == 0x1F90 && offsetof(XObjActorToy, vec) == 0x1F94 &&
+                  offsetof(XObjActorToy, word_1fa4) == 0x1FA4 && offsetof(XObjActorToy, records) == 0x1FA8 &&
+                  offsetof(XObjActorToy, status_b) == 0x2098,
+              "guest layout of XObjActorToy");
+static_assert(offsetof(XObjAttachment, value) == 0x980 && offsetof(XObjAttachment, shown) == 0x984,
+              "guest layout of XObjAttachment");
+#pragma clang diagnostic pop
+#endif
 
 #endif

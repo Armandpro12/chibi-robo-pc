@@ -25,8 +25,8 @@ MENU_VTABLE(CInterpolationEaseInOut_vtable, global_id::game_vt_23_c_interpolatio
 static_assert(offsetof(MenuSave, word_138) == 0x138 && offsetof(MenuSave, float_144) == 0x144 &&
                   offsetof(MenuSave, word_28c) == 0x28C,
               "guest layout of MenuSave");
-static_assert(offsetof(CTexObj, word_20) == 0x20 && offsetof(CTexObj, pair_28) == 0x28 &&
-                  offsetof(CTexObj, word_30) == 0x30 && offsetof(CTexObj, reset_word) == 0x38 &&
+static_assert(offsetof(CTexObj, image_header) == 0x20 && offsetof(CTexObj, gx_color_table) == 0x28 &&
+                  offsetof(CTexObj, color_table_id) == 0x34 && offsetof(CTexObj, reset_word) == 0x38 &&
                   offsetof(CTexObj, matrices) == 0x3C && offsetof(CTexObj, gc_vtable) == 0xFC &&
                   sizeof(TextureMatrices) == 0xC0,
               "guest layout of CTexObj");

@@ -2,7 +2,7 @@
 // that read it. Only the fields the decompiled code reaches are named, fields_not_used_here holds the bytes between
 // them; field names say what that code does with the field and are [hypothesis].
 //
-// The European version has 4 more bytes before `word_before_flags`, then 4 more before `flags` (which is aligned to 8
+// The European version has 4 more bytes before `current_camera`, then 4 more before `flags` (which is aligned to 8
 // bytes), and 8 bytes less somewhere between `state_word_c` and `word_472c`: from there on, both versions have the
 // same layout. Read in the code of both versions.
 #ifndef GAME_MAIN_GAME_H
@@ -64,12 +64,20 @@ struct MemoryCard {
 
 struct CGame {
 #if VERSION == 1
-    BE(u8) fields_not_used_here[0x1B10];
-    BE(s32) word_before_flags;
-    BE(u32) padding_before_flags;
+    BE(u8) fields_not_used_here[0x48];
 #else
-    BE(u8) fields_not_used_here[0x1B0C];
+    BE(u8) fields_not_used_here[0x44];
+#endif
+    PTR(CCamera) current_camera; // its view_matrix is given to the drawing functions
+    BE(u8) fields_not_used_here_x[0x290 - 0x48]; // offsets of the US version, up to `flags`
+    PTR(struct CGXPixel) pixel_settings; // settings of the graphics processor (system/cgxstate.h); the two next ones
+    PTR(struct CGXTev) tev_settings;     // are not applied when they are null
+    PTR(struct CGXChannels) channel_settings;
+    BE(s32) drawing_shapes; // 1 while shapes are drawn one by one, then 0
+    BE(u8) fields_not_used_here_y[0x1B0C - 0x2A0];
     BE(s32) word_before_flags;
+#if VERSION == 1
+    BE(u32) padding_before_flags;
 #endif
     BE(u64) flags;
     BE(u8) fields_not_used_here_b[0x1CB4 - 0x1B18];
@@ -114,9 +122,13 @@ struct CGame {
     ObjectGroup object_groups[54]; // as many as fit before the next known field: the real number is not known
     BE(u8) fields_not_used_here_r[0x5D080 - (0xA870 + 54 * 0x1804)];
     BE(u32) blocking_word; // the robot's actions wait for it to be zero [hypothesis]
-    BE(u8) fields_not_used_here_k[0xE5D38 - 0x5D084];
+    BE(u8) fields_not_used_here_k[0xE5D28 - 0x5D084];
+    BE(s32) word_e5d28; // copied into the small spiders when they are reset; role not known yet
+    BE(u8) fields_not_used_here_z[0xE5D38 - 0xE5D2C];
     CCamera motion_camera; // GetMotionCamera
-    BE(u8) fields_not_used_here_l[0xE7E20 - (0xE5D38 + 0x194)];
+    BE(u8) fields_not_used_here_l[0xE7DEC - (0xE5D38 + 0x194)];
+    // What the camera can do, by number; as many as fit before the next field: the real number is not known.
+    PTR(CInterfaceCameraAction) camera_actions[13];
     PTR(CLight) lights_in_use; // the list of the lights in use (CGame_SelectLights)
     GameSound sound;
     MemoryCard card;
@@ -128,6 +140,14 @@ struct CGame {
 #if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Winvalid-offsetof"
+static_assert(offsetof(CGame, current_camera) == (VERSION == 1 ? 0x48 : 0x44) &&
+                  offsetof(CGame, pixel_settings) == (VERSION == 1 ? 0x294 : 0x290) &&
+                  offsetof(CGame, tev_settings) == (VERSION == 1 ? 0x298 : 0x294) &&
+                  offsetof(CGame, channel_settings) == (VERSION == 1 ? 0x29C : 0x298) &&
+                  offsetof(CGame, drawing_shapes) == (VERSION == 1 ? 0x2A0 : 0x29C) &&
+                  offsetof(CGame, word_before_flags) == (VERSION == 1 ? 0x1B10 : 0x1B0C) &&
+                  offsetof(CGame, word_e5d28) == 0xE5D28 && offsetof(CGame, camera_actions) == 0xE7DEC,
+              "guest layout of CGame");
 static_assert(offsetof(CGame, flags) == (VERSION == 1 ? 0x1B18 : 0x1B10) &&
                   offsetof(CGame, language) == (VERSION == 1 ? 0x3320 : 0x3318) &&
                   offsetof(CGame, state_word_c) == (VERSION == 1 ? 0x332C : 0x3324) &&

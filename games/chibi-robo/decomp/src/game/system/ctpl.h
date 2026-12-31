@@ -12,16 +12,26 @@
 // The contents of a texture file: a table of textures, each with its color table or none. In the file, a pointer is a
 // distance from the start of the file; CTpl_ReadCheck turns it into an address.
 struct ColorTableHeader {
-    BE(u8) fields_not_used_here[2];
+    BE(u16) entry_count;
     BE(u8) relocated; // 1 once `data` is an address (two textures may share a header)
-    BE(u8) fields_not_used_here_b[5];
+    BE(u8) field_not_used_here;
+    BE(u32) format;
     PTR(char) data;
 };
 struct TextureHeader {
-    BE(u8) fields_not_used_here[8];
+    BE(u16) height;
+    BE(u16) width;
+    BE(u32) format;
     PTR(char) data;
-    BE(u8) fields_not_used_here_b[0x23 - 0xC];
-    BE(u8) relocated; // the same
+    BE(u32) wrap_s;
+    BE(u32) wrap_t;
+    BE(u32) min_filter;
+    BE(u32) mag_filter;
+    BE(f32) lod_bias;
+    BE(u8) edge_lod;
+    BE(u8) min_lod; // the same as max_lod: the texture has only one level
+    BE(u8) max_lod;
+    BE(u8) relocated; // the same as in ColorTableHeader
 };
 struct TextureEntry {
     PTR(TextureHeader) texture;
