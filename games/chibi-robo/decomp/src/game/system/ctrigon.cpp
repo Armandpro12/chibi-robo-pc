@@ -183,8 +183,7 @@ s32 VtxDesc_GetVertexSize(PTR(HSD_VtxDescList) desc, PTR(BE(s32)) position_size,
 // normal points upward (its angle above the horizontal plane is more than 0; less than pi is always true).
 s32 TriangleFilter_Accepts(PTR(TriangleFilter) self)
 {
-    // At the original's place: the calls below get the addresses of its second and third corners.
-    GC_GUEST_LOCAL_AT(TriangleCorners, corners, 0x3C);
+    GC_GUEST_LOCAL(TriangleCorners, corners);
     GC_GUEST_LOCAL(Vec, first_edge);
     GC_GUEST_LOCAL(Vec, second_edge);
     GC_GUEST_LOCAL(Vec, cross);
