@@ -49,8 +49,10 @@ static s32 color_format_path(s32 format) {
 #define FNMSUB(a, c, b) ::gc::fp::fnmsub((a), (c), (b))
 #define FRSQRTE(x) ::gc::fp::frsqrte(x)
 #define FLOAT_WORD(x) ::std::bit_cast<s32>(x)
-#define C_LIBRARY_NAN ::std::bit_cast<f32>(u32{0x7FFFFFFF})
-#define C_LIBRARY_EPSILON 1.1920928955078125e-07f
+constexpr gc::global<BE(f32), global_id::msg_float_nan> float_nan_global{};
+#define C_LIBRARY_NAN (*float_nan_global)
+constexpr gc::global<BE(f32), global_id::c_library_float_epsilon> float_epsilon_global{};
+#define C_LIBRARY_EPSILON (*float_epsilon_global)
 
 // --- functions of other units and libraries (guest code) ------------------------------------------------------------
 // A guest function called with the source's arguments (gcsrc::guest_argument converts each one).

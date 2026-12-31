@@ -117,7 +117,8 @@ static void displayParticleShape(PTR(HSD_Particle) particle, u32 by_sides, f32 x
 }
 
 // The C library's smallest normal float (__float_min, which the original reads in memory).
-#define PSDISP_FLT_MIN 1.1754943508222875e-38f
+constexpr gc::global<BE(f32), global_id::c_library_float_min> float_min_global{};
+#define PSDISP_FLT_MIN (*float_min_global)
 
 #include "psdisp.c"
 

@@ -74,7 +74,7 @@ constexpr gc::global<CGame, global_id::main_game> MainGame_global{};
 // The four corners are passed by value.
 constexpr gc::guest_function<global_id::quad_contains_xz> Quad_ContainsXZ_function{};
 static s32 Quad_ContainsXZ(PTR(const Vec) point, const Vec& a, const Vec& b, const Vec& c, const Vec& d) {
-    return gcsrc::call_guest<u8>(Quad_ContainsXZ_function.address(), point, a, b, c, d);
+    return gcsrc::call_guest<s32>(Quad_ContainsXZ_function.address(), point, a, b, c, d);
 }
 
 // The original's branch of the destructor of the object it copied.

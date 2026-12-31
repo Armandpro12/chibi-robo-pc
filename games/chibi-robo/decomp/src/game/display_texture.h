@@ -9,15 +9,23 @@
 
 #include "main_game.h"
 
-// A copy of a texture: every field but the vtable pointer.
+// A copy of a texture: every field but the vtable pointer, which the original leaves alone.
 #if GC_ORIGINAL_COMPILER
 // The assignment the original compiler adds to the class.
 #define COPY_TEXTURE(texture, source) ((texture) = *(source))
 #else
 static void copy_texture(CTexObj& texture, gc::ptr<const CTexObj> source) {
-    const auto vtable = texture.gc_vtable;
-    texture = *source;
-    texture.gc_vtable = vtable;
+    const CTexObj& from = *source;
+    for (u32 i = 0; i < 8; i++)
+        texture.gx_texture[i] = from.gx_texture[i];
+    texture.image_header = from.image_header;
+    texture.color_table_header = from.color_table_header;
+    for (u32 i = 0; i < 3; i++)
+        texture.gx_color_table[i] = from.gx_color_table[i];
+    texture.color_table_id = from.color_table_id;
+    texture.reset_word = from.reset_word;
+    for (u32 i = 0; i < 4; i++)
+        texture.matrices[i] = from.matrices[i];
     // the original copies the matrices two words at a time
     for (u32 turn = 1; turn <= sizeof(CTexObj::matrices) / 8; turn++)
         (void)GC_TAKEN(turn < sizeof(CTexObj::matrices) / 8);

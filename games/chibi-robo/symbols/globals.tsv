@@ -1330,3 +1330,5 @@ draw_context_draw_texture	DrawContext_DrawTexture	80197800	8019A068	4	.text	func
 draw_context_draw_rectangle	DrawContext_DrawRectangle	80197E90	8019A6F8	4	.text	function	c_scrn_wipe_tile_draw	hypothesis	callee of cscrnwipe.cpp, same place in both versions
 draw_context_draw_quad	DrawContext_DrawQuad	80198614	8019AE7C	4	.text	function	c_scrn_color_draw,c_scrn_wipe_custom_draw,c_scrn_wipe_draw,c_scrn_wipe_tex_draw,c_scrn_wipe_tile_draw	hypothesis	callee of cscrnwipe.cpp, same place in both versions
 draw_context_prepare	DrawContext_Prepare	80199AB0	8019C318	4	.text	function	c_scrn_color_draw,c_scrn_wipe_custom_draw,c_scrn_wipe_draw,c_scrn_wipe_tex_draw,c_scrn_wipe_tile_draw	hypothesis	callee of cscrnwipe.cpp, same place in both versions
+c_library_float_min	__float_min (C library)	8065AB84	80661A1C	4	.sdata	data	display_particle_with_app_srt	hypothesis	variable reached by psdisp.c, same offsets in both versions
+c_library_float_epsilon	__float_epsilon (C library)	8065AB88	80661A20	4	.sdata	data	triangle_filter_accepts	hypothesis	variable reached by ctrigon.cpp, same offsets in both versions
