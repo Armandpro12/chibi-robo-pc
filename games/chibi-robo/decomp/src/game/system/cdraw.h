@@ -9,7 +9,10 @@
 #define GAME_SYSTEM_CDRAW_H
 
 #include "decomp/gcsrc.h"
+// A unit of game/ includes "system/cgxstate.h" before this header: see game.h.
+#ifndef GAME_SYSTEM_CGXSTATE_H
 #include "cgxstate.h"
+#endif
 
 #ifndef VERSION
 #error "VERSION (0 US, 1 PAL) must be defined: the layout of DrawContext depends on it"
@@ -116,11 +119,14 @@ public:
 // The settings the game draws with; the object MainGame (class CGame, main_game.h) starts with them. Only what the
 // code reaches is described. The primitives are named by their order: their classes are not known yet.
 struct DrawContext {
+    BE(u8) fields_not_used_here[0x10]; // the render mode (GXRenderModeObj)
+    BE(u16) vi_height;
+    BE(u8) fields_not_used_here_j[0x3C - 0x12];
+    BE(u32) render_mode; // its number
 #if VERSION == 1
-    BE(u8) fields_not_used_here[0x48];
-#else
-    BE(u8) fields_not_used_here[0x44];
+    BE(f32) vertical_scale; // lines of the render mode for one line of the game
 #endif
+    BE(u8) fields_not_used_here_k[4];
     PTR(CCamera) current_camera;
     BE(u32) word_48; // cleared by DrawContext_Init (offset of the US version); role not known yet
     CGXPixel default_pixel;

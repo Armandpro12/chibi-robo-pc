@@ -66,11 +66,24 @@ struct MemoryCard {
     SaveSlot slots[3]; // [hypothesis on the number]
 };
 
+// A movie of the disc (0xB8 bytes) [hypothesis on the names of its fields].
+struct CMovie {
+    BE(u32) state; // 0: there is nothing to draw
+    BE(u8) fields_not_used_here[0x88 - 4];
+    BE(s32) drawn_in_passes; // not zero: a frame is prepared, then drawn three times
+    BE(u32) frame_width;
+    BE(u32) frame_height;
+    BE(u8) fields_not_used_here_b[0xB4 - 0x94];
+    PTR(const BE(u32)) vtable;
+};
+
 struct CGame {
+    BE(u8) fields_not_used_here[8]; // it starts with the render mode (GXRenderModeObj)
+    BE(u16) xfb_height;
 #if VERSION == 1
-    BE(u8) fields_not_used_here[0x48];
+    BE(u8) fields_not_used_here_ah[0x48 - 0xA];
 #else
-    BE(u8) fields_not_used_here[0x44];
+    BE(u8) fields_not_used_here_ah[0x44 - 0xA];
 #endif
     PTR(CCamera) current_camera; // its view_matrix is given to the drawing functions
     BE(u8) fields_not_used_here_x[0x290 - 0x48]; // offsets of the US version, up to `flags`
@@ -153,6 +166,13 @@ struct CGame {
     BE(u8) fields_not_used_here_s[0xFEE00 - 0xFE864];
     BE(s32) card_free_blocks; // [hypothesis on both names]
     BE(s32) card_free_files;
+    BE(u8) fields_not_used_here_ai[0xFF3A4 - 0xFEE08];
+    CMovie movie;
+    BE(u32) movie_flags; // role of each one not known yet
+    BE(f32) movie_x; // of the movie on the screen; not a number: in the middle
+    BE(f32) movie_y;
+    BE(f32) movie_width; // not a number: the frame's own size
+    BE(f32) movie_height;
 };
 
 #if defined(__clang__)
@@ -182,7 +202,9 @@ static_assert(offsetof(CGame, flags) == (VERSION == 1 ? 0x1B18 : 0x1B10) &&
                   offsetof(CGame, card) == 0xE8400 && offsetof(MemoryCard, result) == 0x38 &&
                   offsetof(MemoryCard, slots) == 0x16200 && offsetof(SaveSlot, word_4) == 4 &&
                   offsetof(SaveSlot, time) == 0x2C && offsetof(SaveSlot, word_7c) == 0x7C &&
-                  sizeof(CGame) == 0xFEE08,
+                  offsetof(CGame, card_free_files) == 0xFEE04 && offsetof(CGame, movie) == 0xFF3A4 &&
+                  offsetof(CMovie, drawn_in_passes) == 0x88 && sizeof(CMovie) == 0xB8 &&
+                  offsetof(CGame, movie_x) == 0xFF460 && sizeof(CGame) == 0xFF470,
               "guest layout of CGame");
 #pragma clang diagnostic pop
 #endif

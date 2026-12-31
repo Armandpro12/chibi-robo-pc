@@ -496,6 +496,10 @@ public:
         GC_CONSTRUCT(CVec, scale);
     }
     GAME_DESTRUCTOR(CCamera)
+    GAME_SLOT(2) GAME_SLOT(3) GAME_SLOT(4) GAME_SLOT(5) GAME_SLOT(6) GAME_SLOT(7) GAME_SLOT(8) GAME_SLOT(9)
+    GAME_SLOTS_OF_TEN(1)
+    GC_VIRTUAL(SetVec94, 20) void SetVec94(f32 x, f32 y, f32 z); // CCamera_SetVec94: vec_a
+    GC_VIRTUAL(SetVecA4, 21) void SetVecA4(f32 x, f32 y, f32 z); // CCamera_SetVecA4: vec_b
 };
 
 // Four 8-bit components, red first (GXColor of the graphics library).
@@ -555,6 +559,10 @@ public:
 
     GC_CONSTRUCTOR(CLight);
     GAME_DESTRUCTOR(CLight)
+    GAME_SLOT(2) GAME_SLOT(3)
+    GC_VIRTUAL(SetPosition, 4) void SetPosition(f32 x, f32 y, f32 z); // CLight_SetPosition
+    GAME_SLOT(5)
+    GC_VIRTUAL(SetInterest, 6) void SetInterest(f32 x, f32 y, f32 z); // CLight_SetInterest
 };
 
 // A texture (0x100 bytes).
@@ -695,7 +703,12 @@ public:
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CInterfaceInterpolation) { GC_SET_VTABLE(CInterfaceInterpolation_vtable); }
-    GAME_DESTRUCTOR(CInterfaceInterpolation)
+    GC_VIRTUAL_DESTRUCTOR(CInterfaceInterpolation)
+    // Starts from a value toward a target, in a time; 0 when the time is not positive.
+    GC_VIRTUAL(Start, 1) s32 Start(f32 value, f32 target, f32 duration);
+    GC_VIRTUAL(Update, 2) u8 Update(f32 elapsed); // one step; 1 when the target is reached
+    GC_VIRTUAL(UpdateSteps, 3) u8 UpdateSteps(u32 steps, f32 elapsed);
+    GC_VIRTUAL(GetValue, 4) f32 GetValue();
 };
 
 class CInterpolationNone : public CInterfaceInterpolation {
@@ -761,7 +774,10 @@ public:
     GAME_DESTRUCTOR(CInterfaceCameraAction)
     GAME_SLOT(2) GAME_SLOT(3) GAME_SLOT(4) GAME_SLOT(5)
     GC_VIRTUAL(NoOp6, 6) void NoOp6(); // CCameraActionAnim_NoOp6; role not known yet
-    GAME_SLOT(7) GAME_SLOT(8) GAME_SLOT(9) GAME_SLOT(10) GAME_SLOT(11)
+    GAME_SLOT(7) GAME_SLOT(8)
+    GC_VIRTUAL(SetVecA, 9) void SetVecA(f32 x, f32 y, f32 z); // CCameraAction_SetVecA
+    GC_VIRTUAL(SetVecB, 10) void SetVecB(f32 x, f32 y, f32 z);
+    GC_VIRTUAL(SetVecC, 11) void SetVecC(f32 x, f32 y, f32 z);
     // These three give the vector's components to the functions of the places 9, 10 and 11 (CCameraAction_SetVecA...).
     GC_VIRTUAL(SetVecAFrom, 12) void SetVecAFrom(PTR(const Vec) vec);
     GC_VIRTUAL(SetVecBFrom, 13) void SetVecBFrom(PTR(const Vec) vec);

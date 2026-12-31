@@ -127,7 +127,8 @@ struct SpinEffect {
 
 // Three numbers of the stage, of two bits each in one byte: 0 when the stage does not say, else the number plus one.
 struct StageData {
-    BE(u8) fields_not_used_here[8];
+    BE(s32) stage; // two options of the command line (CGame_ParseStageData): the stage, then the slot, from 0
+    BE(s32) slot;
     BE(u8) packed_numbers;
 };
 

@@ -9,7 +9,10 @@
 #define GAME_SYSTEM_CGXSTATE_H
 
 #include "decomp/gcsrc.h"
+// A unit of game/ includes "system/ccircle.h" before this header: see game.h.
+#ifndef GAME_SYSTEM_CCIRCLE_H
 #include "ccircle.h"
+#endif
 
 // A colour channel (0x30 bytes).
 struct HSD_Chan {
