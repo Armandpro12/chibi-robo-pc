@@ -15,8 +15,10 @@
 
 namespace game_game {
 
-// Not built here yet: the European address of a function each one calls is not proven (the preparation of the game's
-// state, the search of a stage by its name, the settings the game draws with).
+// Not built here yet. The European address of a function the first two call is not proven (the preparation of the
+// game's state, the search of a stage by its name: tools/decomp_callees.py). The two versions of the third one are not
+// of the same length, and tools/decomp_globals.py refuses the places where it calls CGXPixel_Apply, CGXTev_Apply and
+// CGXChannels_Apply.
 #define GAME_PREPARES_GAME_WORK 0
 #define GAME_PARSES_STAGE_DATA 0
 #define GAME_SETS_UP_DISPLAY 0
