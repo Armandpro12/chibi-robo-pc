@@ -11,6 +11,7 @@
 #define GAME_GLOBALS_H
 
 #include "main_game.h"
+#include "system/loadedmodule.h"
 
 // --- numbers and tables of the files --------------------------------------------------------------------------------
 
@@ -93,7 +94,8 @@ struct ObjectPairs {
 // --- the two objects ------------------------------------------------------------------------------------------------
 
 struct EnvData {
-    BE(u8) fields_not_used_here[0xA];
+    GXColor background_color;
+    BE(u8) fields_not_used_here[0xA - 4];
     BE(s16) slots[1]; // as many as the file holds
 };
 
@@ -132,7 +134,7 @@ public:
     BE(u32) word_1a0;
     BE(u32) word_1a4;
     BE(u32) word_1a8;
-    BE(u8) fields_not_used_here_c[0x1F8 - 0x1AC];
+    BE(u8) loaded_module_start[0x1F8 - 0x1AC]; // a LoadedModule starts here; its last two fields are those of `module`
     CModule module;
     GC_VTABLE_POINTER
 
@@ -156,6 +158,12 @@ public:
 
     GC_CONSTRUCTOR(Globals);
     GAME_DESTRUCTOR(Globals)
+};
+
+// The video state of the HSD library (HSD_VIInfo of sysdolphin/baselib/video.h), up to the field used here.
+struct VideoState {
+    BE(u8) fields_not_used_here[0x48];
+    GXColor clear_color; // what the copy of an image leaves behind it: the background of the next one
 };
 
 #endif // GAME_GLOBALS_H
