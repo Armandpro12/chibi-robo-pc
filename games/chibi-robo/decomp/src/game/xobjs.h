@@ -98,8 +98,12 @@ struct XObjHBoxMember {
 
 class XObjHBox : public XObj {
 public:
-    BE(u8) fields_not_used_here[0x988 - 0x980];
+    BE(s32) word_980; // these four: reset to 0, 0, 0 and 5; roles not known yet
+    BE(f32) float_984;
     XObjHBoxMember member;
+    BE(f32) float_1308;
+    BE(u8) fields_not_used_here[0x1310 - 0x130C];
+    BE(f32) float_1310;
 
     GC_CONSTRUCTOR(XObjHBox);
     GAME_DESTRUCTOR(XObjHBox)
@@ -742,6 +746,10 @@ static_assert(offsetof(XObjActorToy, word_c8c) == 0xC8C && offsetof(XObjActorToy
               "guest layout of XObjActorToy");
 static_assert(offsetof(XObjAttachment, value) == 0x980 && offsetof(XObjAttachment, shown) == 0x984,
               "guest layout of XObjAttachment");
+static_assert(offsetof(XObjHBox, word_980) == 0x980 && offsetof(XObjHBox, float_984) == 0x984 &&
+                  offsetof(XObjHBox, member) == 0x988 && offsetof(XObjHBox, float_1308) == 0x1308 &&
+                  offsetof(XObjHBox, float_1310) == 0x1310,
+              "guest layout of XObjHBox");
 #pragma clang diagnostic pop
 #endif
 
