@@ -2117,7 +2117,7 @@ CMotionControlCamera_GetFovRatio	GGTP01	8014B018	matched	GC/2.7	base+game
 CMotionControlCamera_IsAction	GGTP01	8014BF24	matched	GC/2.7	base+game
 CMotionControlCamera_CallActionSlot6	GGTP01	8014C004	matched	GC/2.7	base+game
 Microphone_MeasureLevel	GGTP01	8000A580	matched	GC/2.7	base+game
-CGame_DrawMovie	GGTP01	8000BE74	58.3%	GC/2.7	base+game
+CGame_DrawMovie	GGTP01	8000BE74	54.5%	GC/2.7	base+game
 CCamera_SetVecA4From	GGTP01	8000F950	matched	GC/2.7	base+game
 CCameraActionArea_PrepareGameWork	GGTP01	80011734	matched	GC/2.7	base+game
 CGame_ParseStageData	GGTP01	8001375C	matched	GC/2.7	base+game
@@ -2134,7 +2134,7 @@ SceneLights_InitSecondSet	GGTP01	8001D284	98.1%	GC/2.7	base+game
 SceneLights_InitMainSet	GGTP01	8001D358	97.4%	GC/2.7	base+game
 DrawContext_SetUpForGame	GGTP01	8001D8C8	55.2%	GC/2.7	base+game
 Microphone_MeasureLevel	GGTE01	8000A560	matched	GC/2.7	base+game
-CGame_DrawMovie	GGTE01	8000BE38	58.3%	GC/2.7	base+game
+CGame_DrawMovie	GGTE01	8000BE38	54.5%	GC/2.7	base+game
 CCamera_SetVecA4From	GGTE01	8000F8F4	matched	GC/2.7	base+game
 CCameraActionArea_PrepareGameWork	GGTE01	8001160C	matched	GC/2.7	base+game
 CGame_ParseStageData	GGTE01	80013580	matched	GC/2.7	base+game

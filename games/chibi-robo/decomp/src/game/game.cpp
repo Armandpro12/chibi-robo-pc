@@ -117,7 +117,7 @@ void Microphone_ReadSamples(s16** samples, s32 count);
 void Microphone_SkipSamples(s32 count);
 s32 CMovie_PrepareFrame(CMovie* movie);
 void CMovie_DrawPreparedFrame(CMovie* movie, f32 x, f32 y, f32 width, f32 height);
-void CMovie_FinishFrame(void);
+void CMovie_FinishFrame(CMovie* movie);
 void CMovie_DrawFrame(CMovie* movie, f32 x, f32 y, f32 width, f32 height);
 void CGXPixel_SetColorUpdate(CGXPixel* self, u8 enable);
 void CGXPixel_SetAlphaUpdate(CGXPixel* self, u8 enable);
@@ -473,7 +473,7 @@ void CGame_DrawMovie(PTR(CGame) game)
                     CMovie_DrawPreparedFrame(GC_ADDRESS_OF(game->movie), x, y, width, height);
                     pass++;
                 } while (GC_TAKEN(pass < 3));
-                CMovie_FinishFrame();
+                CMovie_FinishFrame(GC_ADDRESS_OF(game->movie));
             }
         } else {
             CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_NONE, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);

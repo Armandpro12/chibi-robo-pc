@@ -369,7 +369,8 @@ static inline void ReadCorner(PTR(Vec) place, PTR(CamAreaCorner) corner)
 // Fills `hits` with the sides of the areas that the line from `from` to `to` crosses, seen from above; returns their
 // number, or -1 without a place to write them. `followed`: 0 for all the areas, 1 for those the camera follows. The
 // areas without the flag, those with a distance of their own and those above or under the two points are left out. The
-// action is not used.
+// action is not used. Another value of `followed` leaves the list unset, as in the original (its only known caller
+// gives 1).
 s32 FindBoxHits(PTR(CCameraActionMap) action, PTR(const Vec) from, PTR(const Vec) to, PTR(WallHit) hits, s32 followed)
 {
     PTR(CamAreaRecord) record;
