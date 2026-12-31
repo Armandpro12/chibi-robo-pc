@@ -13,14 +13,10 @@
 
 namespace game_xobj {
 
-// 1 once globals.tsv holds the two drawing functions XObj_DrawShadow calls (draw_context_draw_ellipse and
-// draw_context_draw_colored_vertices): their addresses in the European version are not proven yet.
+// XObj_DrawShadow is not built here yet: the European addresses of two drawing functions it calls are not proven.
 #define XOBJ_DRAWS_SHADOW 0
 
 #include "xobj_guest.h"
-#if XOBJ_DRAWS_SHADOW
-#include "float_guest.h"
-#endif
 #include "xobj.h"
 
 #if defined(__clang__)
@@ -97,23 +93,6 @@ static CVec CVec_Add(gc::ptr<const CVec> vec, const Vec& other) {
     return call_vec_function(CVec_Add_function.address(), vec, other);
 }
 
-#if XOBJ_DRAWS_SHADOW
-constexpr gc::global<const Vec, global_id::xobj_shadow_angles> shadow_angles_global{};
-#define shadow_angles (*shadow_angles_global)
-constexpr gc::global<CGame, global_id::main_game> MainGame_global{};
-#define MainGame (*MainGame_global)
-XOBJ_GUEST(void, CGXPixel_SetBlendMode, global_id::cgx_pixel_set_blend_mode)
-XOBJ_GUEST(void, DrawContext_DrawEllipse, global_id::draw_context_draw_ellipse)
-XOBJ_GUEST(void, DrawContext_DrawColoredVertices, global_id::draw_context_draw_colored_vertices)
-XOBJ_GUEST(f64, sin, global_id::msl_sin)
-XOBJ_GUEST(f64, cos, global_id::msl_cos)
-constexpr gc::guest_function<global_id::c_vec_scale> CVec_Scale_function{};
-static CVec CVec_Scale(const CVec* vec, f32 scale) {
-    GC_GUEST_LOCAL(CVec, result);
-    gcsrc::call_guest<void>(CVec_Scale_function.address(), gc::address_of(result), vec, scale);
-    return result;
-}
-#endif
 
 // CVec_Multiply: its second vector is a pointer here, and the unit's other functions call it as CVec_Add is called.
 CVec CVec_Multiply(gc::ptr<const CVec> vec, gc::ptr<const Vec> other);
@@ -159,9 +138,6 @@ GC_DECOMP_EXPORT(x_obj_update_shape_heights, game_xobj::XObj_UpdateShapeHeights,
 GC_DECOMP_EXPORT(x_obj_disable_shapes, game_xobj::XObj_DisableShapes, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(c_vec_half_angle, game_xobj::CVec_HalfAngle, gc::abi::flag_none);
 GC_DECOMP_EXPORT(x_obj_remove_animation, game_xobj::XObj_RemoveAnimation, gc::abi::flag_none);
-#if XOBJ_DRAWS_SHADOW
-GC_DECOMP_EXPORT(x_obj_draw_shadow, game_xobj::XObj_DrawShadow, gc::abi::flag_path_marked);
-#endif
 GC_DECOMP_EXPORT(x_obj_fade_colors, game_xobj::XObj_FadeColors, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(jobj_set_dst_alpha, game_xobj::JObj_SetDstAlpha, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_reset, game_xobj::XObj_Reset, gc::abi::flag_none);
