@@ -8,6 +8,10 @@
 
 namespace game_xobjspider {
 
+// XObjSpider_ResetState is not built here yet: the European address of XObjSpider_ResetFields, which it
+// calls, is not proven. To build once it is (tools/decomp_callees.py).
+#define SPIDER_RESETS_STATE 0
+
 #include "xobj_guest.h"
 #include "xobjspider.h"
 

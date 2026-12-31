@@ -13,17 +13,19 @@
 
 namespace game_xobjchr {
 
-// The vtables (the game's, in its memory) come before the headers: their inline constructors store them.
-#define GAME_VTABLE(name, id, words) constexpr gc::global<gc::array<BE(u32), words>, id> name{};
-GAME_VTABLE(CVec_vtable, global_id::cvec_vtable, 0x3)
-GAME_VTABLE(CJObj_vtable, global_id::game_vt_5_c_jobj, 0x13)
-GAME_VTABLE(CCamera_vtable, global_id::game_vt_7_c_camera, 0x2B)
-GAME_VTABLE(CInterfaceInterpolation_vtable, global_id::game_vt_23_c_interface_interpolation, 0x7)
-GAME_VTABLE(CInterpolationEaseInOut_vtable, global_id::game_vt_23_c_interpolation_ease_in_out, 0x7)
-#undef GAME_VTABLE
+// Not built here yet: SpiralStreaks_Draw, the European address of CGame_DrawDisc is not proven (to build once
+// it is: tools/decomp_callees.py); SpinEffect_Update, whose two versions are not of the same length: to build once
+// tools/decomp_globals.py compares the places where such a function calls fmod.
+#define CHR_DRAWS_STREAKS 0
+#define CHR_UPDATES_SPIN_EFFECT 0
+
+// The vtables come before the headers: their inline constructors store them.
+#include "xobj_guest.h"
 
 #include "main_game.h"
+#include "xobjs.h"
 #include "xobjchr.h"
+#include "xobjchrmove.h"
 
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -55,6 +57,33 @@ static_assert(sizeof(StreakPoint) == 0x18 && offsetof(StreakPoint, strength) == 
                   offsetof(StreakPoint, angle) == 0x14 && offsetof(SpiralStreaks, streaks) == 4 &&
                   sizeof(Streak) == 0xF0 && sizeof(KeyedValues) == 0x48 && sizeof(JointPath2) == 8,
               "guest layout of the streaks and tables");
+static_assert(offsetof(XObjChr, floor_object) == 0x9D4 && offsetof(XObjChr, target_action) == 0xA44 &&
+                  offsetof(XObjChr, target_action_state) == 0xA48 && offsetof(XObjChr, word_ac4) == 0xAC4 &&
+                  offsetof(XObjChr, object_ae0) == 0xAE0 && offsetof(XObjChr, word_b68) == 0xB68 &&
+                  offsetof(XObjChr, object_b84) == 0xB84 && offsetof(XObjChr, action_object) == 0xBC8 &&
+                  offsetof(XObjChr, items) == 0x9688,
+              "guest layout of the robot's actions and items");
+static_assert(offsetof(XObj, shapes) == 0x24C && offsetof(XObj, enabled_shapes) == 0x250 &&
+                  offsetof(XObj, word_788) == 0x788 && offsetof(XObj, word_78c) == 0x78C &&
+                  offsetof(ObjectShape, second_half) == 2 && offsetof(CGame, object_bc) == 0x96BC &&
+                  offsetof(CGame, object_d0) == 0x96D0 && offsetof(CGame, objects) == 0x9860,
+              "guest layout of what tells the kind of floor");
+static_assert(offsetof(SpinEffect, strength) == 0x24 && offsetof(SpinEffect, angle) == 0x28 &&
+                  offsetof(SpinEffect, phase) == 0x2C && offsetof(StageData, packed_numbers) == 8 &&
+                  sizeof(JointPath5) == 0x14 && offsetof(RobotConstants, part_paths) == 0x75C,
+              "guest layout of the effect, the stage's numbers and the robot's constants");
+static_assert(offsetof(CGame, pixel_settings) == (VERSION == 1 ? 0x294 : 0x290) &&
+                  offsetof(CGame, tev_settings) == (VERSION == 1 ? 0x298 : 0x294) &&
+                  offsetof(CGame, channel_settings) == (VERSION == 1 ? 0x29C : 0x298) &&
+                  offsetof(CGame, drawing_shapes) == (VERSION == 1 ? 0x2A0 : 0x29C) &&
+                  offsetof(StreakPoint, color) == 0x10 && offsetof(RobotConstants, inner_disc_angles) == 0xF44 &&
+                  offsetof(RobotConstants, outer_disc_angles) == 0xF50 &&
+                  offsetof(RobotConstants, halo_angles) == 0xF5C && offsetof(RobotConstants, point_angles) == 0xF68,
+              "guest layout of what draws the streaks");
+static_assert(offsetof(XObjAttachment, shown) == 0x984, "guest layout of XObjAttachment");
+static_assert(offsetof(ChrActionBase, robot) == 0 && offsetof(ChrActionBase, state) == 4 &&
+                  offsetof(ChrActionBase, gc_vtable) == 8,
+              "guest layout of an action");
 static_assert(sizeof(ObjectShape) == 0x20 && offsetof(ObjectShape, offset_x) == 4 &&
                   offsetof(ObjectShape, size_x) == 0x14,
               "guest layout of ObjectShape");
@@ -73,7 +102,17 @@ constexpr gc::global<Vec, global_id::xobjchr_shape_offset_template> shape_offset
 constexpr gc::global<Vec, global_id::xobjchr_shape_size_template> shape_size_template_global{};
 constexpr gc::global<BE(s32), global_id::xobjchr_grandchild_path_first> grandchild_path_first_global{};
 constexpr gc::global<BE(s32), global_id::xobjchr_grandchild_path_second> grandchild_path_second_global{};
+constexpr gc::global<StageData, global_id::xobjchr_stage_data> stageData_global{};
+constexpr gc::global<RobotConstants, global_id::xobjchr_robot_constants> robot_constants_global{};
+constexpr gc::global<JointPath5, global_id::xobjchr_robot_part_path> robot_part_path_global{};
 #define MainGame (*MainGame_global)
+#define stageData (*stageData_global)
+#define robot_constants (*robot_constants_global)
+#define robot_part_path (*robot_part_path_global)
+#if VERSION == 1
+constexpr gc::global<BE(s32), global_id::game_frames_per_second> frames_per_second_global{};
+#define frames_per_second (*frames_per_second_global)
+#endif
 #define shape_offset_template (*shape_offset_template_global)
 #define shape_size_template (*shape_size_template_global)
 #define grandchild_path_first (*grandchild_path_first_global)
@@ -101,6 +140,17 @@ XOBJCHR_GUEST(void, PSVECNormalize, global_id::ps_vec_normalize)
 XOBJCHR_GUEST(f32, PSVECMag, global_id::ps_vec_mag)
 XOBJCHR_GUEST(f32, PSVECDistance, global_id::ps_vec_distance)
 XOBJCHR_GUEST(void, HSD_JObjSetMtxDirtySub, global_id::hsd_jobj_set_mtx_dirty_sub)
+XOBJCHR_GUEST(void, HSD_JObjSetFlagsAll, global_id::hsd_jobj_set_flags_all)
+XOBJCHR_GUEST(void, HSD_JObjClearFlagsAll, global_id::hsd_jobj_clear_flags_all)
+XOBJCHR_GUEST(s32, Globals_IsLoaded, global_id::globals_is_loaded)
+XOBJCHR_GUEST(s32, Globals_GetSection18Value, global_id::globals_get_section18_value)
+XOBJCHR_GUEST(s32, ItemList_Find, global_id::item_list_find)
+XOBJCHR_GUEST(s32, ChrTarget_IsSubtype10, global_id::chr_target_is_subtype10)
+XOBJCHR_GUEST(s32, ChrTarget_IsSubtype15, global_id::chr_target_is_subtype15)
+XOBJCHR_GUEST(s32, ChrTarget_IsSubtype16, global_id::chr_target_is_subtype16)
+XOBJCHR_GUEST(s32, ChrTarget_IsSubtype38, global_id::chr_target_is_subtype38)
+XOBJCHR_GUEST(s32, ChrTarget_RaisesSpeed, global_id::chr_target_raises_speed)
+XOBJCHR_GUEST(s32, XObj_GetFloorKindAt, global_id::x_obj_get_floor_kind_at)
 #undef XOBJCHR_GUEST
 
 // Assertions stop the game.
@@ -122,13 +172,10 @@ static s32 exponent_path(s32 exponent) {
 }
 
 // The condition of a loop the original tests before the first turn (falls through), then at the end of each one
-// (taken), and the bdnz of a loop of a constant count it unrolled.
+// (taken).
 #define COUNTED_LOOP(first_turn, condition) ((first_turn) ? GC_FALLS_THROUGH(condition) : GC_TAKEN(condition))
-static void unrolled_loop_path(u32 turns) {
-    for (u32 turn = 0; turn < turns; turn++)
-        GC_TAKEN(turn + 1 < turns);
-}
-#define UNROLLED_LOOP_PATH(turns) unrolled_loop_path(turns)
+// The same loop with a first turn known at compile time: the original has only the test at the end of each turn.
+#define KNOWN_FIRST_TURN_LOOP(first_turn, condition) ((first_turn) || GC_TAKEN(condition))
 
 // The end of a local CJObj: the destructors of the class and of its members store their vtable pointers. Only the test
 // of the address of the first member is left in the original.
@@ -141,18 +188,35 @@ static void destroy_local_jobj(CJObj* object, CVec* translate) {
         translate->gc_construct_CVec();
 }
 
+// The same end without the test: the original knows that the object is a local one.
+#define DESTROY_LOCAL_JOBJ_UNTESTED(object) destroy_local_jobj_untested(&(object))
+static void destroy_local_jobj_untested(CJObj* object) {
+    object->scale.gc_construct_CVec();
+    object->gc_vtable = gc::ptr_cast<BE(u32)>(CJObj_vtable.address());
+    object->rotate.gc_construct_CVec();
+    object->translate.gc_construct_CVec();
+}
+
 #include "xobjchr.cpp"
 
 #undef FLOAT_WORD
 #undef C_LIBRARY_NAN
 #undef COUNTED_LOOP
+#undef KNOWN_FIRST_TURN_LOOP
 #undef UNROLLED_LOOP_PATH
 #undef DESTROY_LOCAL_JOBJ
+#undef DESTROY_LOCAL_JOBJ_UNTESTED
 #undef MainGame
 #undef shape_offset_template
 #undef shape_size_template
 #undef grandchild_path_first
 #undef grandchild_path_second
+#undef stageData
+#undef robot_constants
+#undef robot_part_path
+#if VERSION == 1
+#undef frames_per_second
+#endif
 
 } // namespace game_xobjchr
 
@@ -240,3 +304,14 @@ GC_DECOMP_EXPORT(c_game_is_flag1_alone_set, game_xobjchr::CGame_IsFlag1AloneSet,
 GC_DECOMP_EXPORT(x_obj_chr_update_sliding_value, game_xobjchr::XObjChr_UpdateSlidingValue, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_chr_reset_sliding_value, game_xobjchr::XObjChr_ResetSlidingValue, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_jobj_get_child_translate_copy, game_xobjchr::CJObj_GetChildTranslateCopy, gc::abi::flag_none);
+GC_DECOMP_EXPORT(keyed_values_read_items, game_xobjchr::KeyedValues_ReadItems, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(keyed_values_read_stage, game_xobjchr::KeyedValues_ReadStage, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(keyed_values_update, game_xobjchr::KeyedValues_Update, gc::abi::flag_none);
+GC_DECOMP_EXPORT(keyed_values_init, game_xobjchr::KeyedValues_Init, gc::abi::flag_none);
+GC_DECOMP_EXPORT(x_obj_chr_get_floor_kind, game_xobjchr::XObjChr_GetFloorKind, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(x_obj_chr_set_part_hidden, game_xobjchr::XObjChr_SetPartHidden, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(x_obj_chr_set_three_parts_hidden, game_xobjchr::XObjChr_SetThreePartsHidden,
+                 gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(x_obj_chr_get_speed_factor, game_xobjchr::XObjChr_GetSpeedFactor, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(x_obj_attachment_hide, game_xobjchr::XObjAttachment_Hide, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(x_action_set_robot, game_xobjchr::XAction_SetRobot, gc::abi::flag_none);

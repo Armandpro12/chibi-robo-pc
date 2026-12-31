@@ -13,13 +13,19 @@
 extern "C" {
 void XObjSpider_ClearSharedRecords(void);
 void XObjSpider_Reset(XObjSpider* object);
+void XObjSpider_ResetState(XObjSpider* object);
 void __sinit_xobjspider_cpp(void);
 
 // The method of the base class (game/xobj.cpp).
 void XObj_Reset(XObj* object);
+
+// Of the unit, not decompiled yet.
+void XObjSpider_ResetFields(XObjSpider* object);
 }
 
 extern CGame MainGame;
+// XObjSpider_ResetState is compiled (see xobjspider_exports.cpp).
+#define SPIDER_RESETS_STATE 1
 extern SpiderTable spider_table;
 
 // What the spiders share: zero-initialised data of the unit.
@@ -42,6 +48,7 @@ extern s32 spider_word;
 #define SPIDER_OBJECT_COUNT 16
 #define SPIDER_OBJECT_ID 0x13C
 #define STATUS_STARTED 1 // [hypothesis on the name]
+#define SPIDER_STATUS_RESET 0x04000000 // [hypothesis on the name]
 
 static inline void ResetSmallSpider(PTR(XObjSpiderSmall) object)
 {
@@ -93,6 +100,19 @@ void XObjSpider_Reset(PTR(XObjSpider) object)
         }
     }
 }
+
+#if SPIDER_RESETS_STATE
+// Slot 35 of the vtable. The word kept in word_9b8 is the one the reset has just given.
+void XObjSpider_ResetState(PTR(XObjSpider) object)
+{
+    XObjSpider_ResetFields(object);
+    object->word_9a8 = 0;
+    object->word_9ac = 0;
+    object->word_9b8 = object->word_9a4;
+    object->word_9a4 = 0;
+    object->status.flags |= SPIDER_STATUS_RESET;
+}
+#endif
 
 // Runs before the game starts: copies the values of the states' methods to the table the object uses. The original,
 // made by the compiler, has one copy for each word, not a loop.

@@ -1,5 +1,5 @@
 // The joint of a game object (game/cxobj.cpp): the methods of CXObj that move, turn and scale it, the ones a cursor
-// replaces, and three small methods of XObj.
+// replaces, and three small methods of XObj; a picture shown over the screen.
 //
 // One source for two compilers: the console's original compiler checks it gives the original code (tools/mwcc_match.py,
 // local only), and clang compiles it into the mixed executable through cxobj_exports.cpp, which binds the unit's data
@@ -24,6 +24,7 @@ void CXObj_SetRotationZ(CXObj* object, f32 angle, s32 force);
 void CXObj_SetTranslateXYZ(CXObj* object, f32 x, f32 y, f32 z, s32 force);
 void CXObj_SetTranslate(CXObj* object, const Vec* translate, s32 force);
 void CXObj_SetRotation(CXObj* object, const Vec* rotate, s32 force);
+void NoticeScreen_Draw(NoticeScreen* screen);
 void VecHistory_Clear(VecHistory* history);
 void CXObj_SetScaleXYZ(CXObj* object, f32 x, f32 y, f32 z, s32 force);
 void CXObj_SetScale(CXObj* object, const Vec* scale, s32 force);
@@ -32,7 +33,33 @@ void CXObj_SetScale(CXObj* object, const Vec* scale, s32 force);
 void HSD_JObjSetMtxDirtySub(HSD_JObj* jobj);
 s32 EulerToQuat(Vec* angles, Quaternion* result);
 void __assert(const char* file, s32 line, const char* expression);
+
+// What NoticeScreen_Draw calls: functions of other units, of the C library and of the SDK.
+void DrawContext_Prepare(CGame* game, s32 first_choice, s32 second_choice);
+void DrawContext_DrawTexture(CGame* game, CTexObj* texture, u32 top_left_color, u32 top_right_color,
+                             u32 bottom_right_color, u32 bottom_left_color, f32 x, f32 y, f32 z, f32 width, f32 height,
+                             f32 angle_x, f32 angle_y, f32 angle_z);
+CTexObj* CTexObj_InitFromEntry(CTexObj* self, TextureEntry* entry, u32 color_table_id);
+void CGXTev_SetPreset(CGXTev* self, s32 preset);
+void CGXPixel_SetZMode(CGXPixel* self, u8 compare, u8 comparison, u8 update);
+void CGXPixel_SetAlphaCompare(CGXPixel* self, u8 comparison0, u8 reference0, u8 operation, u8 comparison1,
+                              u8 reference1);
+void CGXPixel_SetBlendMode(CGXPixel* self, u8 type, u8 source_factor, u8 destination_factor, u8 logic_operation);
+void CGXPixel_SetAlphaUpdate(CGXPixel* self, u8 enable);
+void CGXPixel_SetColorUpdate(CGXPixel* self, u8 enable);
+u16 GXGetTexObjWidth(const CTexObj* texture);
+u16 GXGetTexObjHeight(const CTexObj* texture);
+f64 sin(f64 x);
 }
+
+extern CGame MainGame;
+
+// NoticeScreen_Draw is compiled (see cxobj_exports.cpp).
+#define CXOBJ_DRAWS_NOTICE 1
+// A float to an unsigned word: the original compiler calls its library's __cvt_fp2unsigned.
+#define FLOAT_TO_U32(x) ((u32)(x))
+// The copy of a texture, which the original compiler makes on its own: every field but the vtable pointer.
+#define COPY_TEXTURE(destination, source) ((destination) = *(source))
 
 // Zero-initialised data of the unit.
 extern Vec vec_zero_translate;
@@ -293,6 +320,128 @@ void CXObj_SetRotation(PTR(CXObj) object, PTR(const Vec) rotate, s32 force)
         }
     }
 }
+
+// --- a picture over the screen --------------------------------------------------------------------------------------
+
+#if CXOBJ_DRAWS_NOTICE
+// a / 2 + b, which gcsrc.h has no name for: the original computes it with 0.5 and one rounding (fmadds).
+#if GC_ORIGINAL_COMPILER
+#define CXOBJ_HALF_PLUS(a, b) ((a) / 2.0f + (b))
+#else
+#define CXOBJ_HALF_PLUS(a, b) ::gc::fp::fmadds(GC_FP_MODE, (a), 0.5f, (b))
+#endif
+
+// Values of the graphics library.
+enum {
+    GX_BM_BLEND = 1,
+    GX_BL_SRCALPHA = 4,
+    GX_BL_INVSRCALPHA = 5,
+    GX_LO_SET = 15,
+    GX_LEQUAL = 3,
+    GX_GREATER = 4,
+    GX_ALWAYS = 7,
+    GX_AOP_AND = 0
+};
+// The presets of a combiner stage: the texture times the colour, the colour alone.
+enum { GX_MODULATE = 0, GX_PASSCLR = 4 };
+
+#define SCREEN_CENTRE_X 320.0f
+#define SCREEN_CENTRE_Y 224.0f
+#define WHITE_CLEAR 0xFFFFFF00u // white, whose opacity is added
+#define RED_CLEAR 0xDC000000u
+
+// The constructor of the local texture.
+inline GC_CONSTRUCTOR_OF(CTexObj)
+{
+    GC_SET_VTABLE(CTexObj_vtable);
+}
+
+static inline bool IsNoticeShown(s32 state)
+{
+    bool shown = false;
+    if (GC_FALLS_THROUGH(state >= 1) && GC_FALLS_THROUGH(state < 15))
+        shown = true;
+    return shown;
+}
+
+// Is `state` one of the three states that start at `first`?
+#define IS_NOTICE_STATE(state, first)                                                                                  \
+    (GC_TAKEN((state) == (first)) || GC_TAKEN((state) == (first) + 1) || GC_FALLS_THROUGH((state) == (first) + 2))
+
+// Makes the texture `number` of the screen's file; the next call uses the same object.
+static inline PTR(CTexObj) NoticeTexture(PTR(NoticeScreen) screen, s32 number)
+{
+    return CTexObj_InitFromEntry(GC_ADDRESS_OF(screen->texture), screen->textures->entries + number, 0);
+}
+
+static inline void DrawNotice(CTexObj& texture, u32 color, f32 y, f32 width, f32 height)
+{
+    DrawContext_DrawTexture(GC_ADDRESS_OF(MainGame), GC_ADDRESS_OF(texture), color, color, color, color,
+                            SCREEN_CENTRE_X, y, 0.0f, width, height, 0.0f, 0.0f, 0.0f);
+}
+
+// Draws the picture of the screen's state, more or less clear; the first three states have a second one under it, whose
+// strength follows a sine.
+void NoticeScreen_Draw(PTR(NoticeScreen) screen)
+{
+    if (GC_FALLS_THROUGH(IsNoticeShown(screen->state)) && GC_FALLS_THROUGH(screen->opacity > 0.0f)) {
+        DrawContext_Prepare(GC_ADDRESS_OF(MainGame), 0, 0);
+        CGXPixel_SetColorUpdate(MainGame.pixel_settings, 1);
+        CGXPixel_SetAlphaUpdate(MainGame.pixel_settings, 0);
+        CGXPixel_SetAlphaCompare(MainGame.pixel_settings, GX_GREATER, 0, GX_AOP_AND, GX_LEQUAL, 0xFF);
+        CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+        CGXPixel_SetZMode(MainGame.pixel_settings, 0, GX_ALWAYS, 0);
+        CGXTev_SetPreset(MainGame.tev_settings, GX_MODULATE);
+
+        GC_GUEST_LOCAL(CTexObj, texture);
+        GC_CONSTRUCT(CTexObj, texture);
+        f32 height;
+        f32 second_y;
+        f32 second_width;
+        f32 first_height;
+        if (IS_NOTICE_STATE(screen->state, 3)) {
+            COPY_TEXTURE(texture, NoticeTexture(screen, 3));
+            u16 width = GXGetTexObjWidth(GC_ADDRESS_OF(texture));
+            first_height = (f32)GXGetTexObjHeight(GC_ADDRESS_OF(texture));
+            DrawNotice(texture, FLOAT_TO_U32(GC_FMULS(255.0f, screen->opacity)) | WHITE_CLEAR, SCREEN_CENTRE_Y,
+                       (f32)width, first_height);
+
+            COPY_TEXTURE(texture, NoticeTexture(screen, 4));
+            second_width = (f32)GXGetTexObjWidth(GC_ADDRESS_OF(texture));
+            height = (f32)GXGetTexObjHeight(GC_ADDRESS_OF(texture));
+            second_y = CXOBJ_HALF_PLUS(height, 359.0f);
+            f32 wave = GC_FRSP(sin(screen->angle));
+            f32 strength = wave;
+            if (GC_FALLS_THROUGH(wave < 0.0f))
+                strength = 0.0f;
+            DrawNotice(texture, FLOAT_TO_U32(GC_FMULS(GC_FMULS(255.0f, screen->opacity), strength)) | WHITE_CLEAR,
+                       second_y, second_width, height);
+        }
+        if (IS_NOTICE_STATE(screen->state, 6)) {
+            COPY_TEXTURE(texture, NoticeTexture(screen, 0));
+            u16 width = GXGetTexObjWidth(GC_ADDRESS_OF(texture));
+            height = (f32)GXGetTexObjHeight(GC_ADDRESS_OF(texture));
+            DrawNotice(texture, FLOAT_TO_U32(GC_FMULS(255.0f, screen->opacity)) | RED_CLEAR,
+                       CXOBJ_HALF_PLUS(height, 154.0f), (f32)width, height);
+        }
+        if (IS_NOTICE_STATE(screen->state, 9)) {
+            COPY_TEXTURE(texture, NoticeTexture(screen, 1));
+            u16 width = GXGetTexObjWidth(GC_ADDRESS_OF(texture));
+            u16 whole_height = GXGetTexObjHeight(GC_ADDRESS_OF(texture));
+            DrawNotice(texture, FLOAT_TO_U32(GC_FMULS(255.0f, screen->opacity)) | WHITE_CLEAR, SCREEN_CENTRE_Y,
+                       (f32)width, (f32)whole_height);
+        }
+        if (IS_NOTICE_STATE(screen->state, 12)) {
+            COPY_TEXTURE(texture, NoticeTexture(screen, 2));
+            u16 width = GXGetTexObjWidth(GC_ADDRESS_OF(texture));
+            u16 whole_height = GXGetTexObjHeight(GC_ADDRESS_OF(texture));
+            DrawNotice(texture, FLOAT_TO_U32(GC_FMULS(255.0f, screen->opacity)) | WHITE_CLEAR, SCREEN_CENTRE_Y,
+                       (f32)width, (f32)whole_height);
+        }
+        CGXTev_SetPreset(MainGame.tev_settings, GX_PASSCLR);
+    }
+}
+#endif // CXOBJ_DRAWS_NOTICE
 
 // --- vectors, scale -------------------------------------------------------------------------------------------------
 

@@ -35,6 +35,8 @@ struct SharedFlags {
 // Guest layout: the fields the unit reaches.
 static_assert(offsetof(XObj, flag_number) == 0x260, "guest layout of XObj");
 static_assert(offsetof(XObjFlags, shared_data) == 0x980, "guest layout of XObjFlags");
+static_assert(offsetof(XObjHBox, member) == 0x988 && offsetof(XObj, status) == 0x228,
+              "guest layout of XObjHBox");
 static_assert(offsetof(CEvtFlags, gc_vtable) == 0x200, "guest layout of CEvtFlags");
 static_assert(offsetof(SharedFlags, item_link) == 0x140 && offsetof(SharedFlags, item) == 0x14C &&
                   offsetof(SharedFlags, coin_link) == 0x350 && offsetof(SharedFlags, coin) == 0x35C &&
@@ -50,6 +52,8 @@ constexpr gc::global<SharedFlags, global_id::xobjitem_shared_flag_objects> share
 
 // Functions of other units and libraries (guest code).
 XOBJ_GUEST(s32, Globals_GetSlotShort, global_id::globals_get_slot_short)
+
+XOBJ_GUEST(void, XObj_DrawShadow, global_id::x_obj_draw_shadow)
 
 // The destructor the original compiler makes for the class (not decompiled yet): only its address.
 constexpr gc::guest_function<global_id::dt_9_c_evt_flags_fv_function> destroy_evt_flags{};
@@ -69,4 +73,6 @@ GC_DECOMP_EXPORT(x_obj_dust_get_flag_number, game_xobjitem::XObjDust_GetFlagNumb
 GC_DECOMP_EXPORT(x_obj_coin_get_flag_number, game_xobjitem::XObjCoin_GetFlagNumber, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_item_get_flag_number, game_xobjitem::XObjItem_GetFlagNumber, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_flags_clear_shared_flags, game_xobjitem::XObjFlags_ClearSharedFlags, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(x_obj_h_box_draw_shadow, game_xobjitem::XObjHBox_DrawShadow, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(x_obj_h_box_reset_state, game_xobjitem::XObjHBox_ResetState, gc::abi::flag_none);
 GC_DECOMP_EXPORT(sinit_xobjitem_cpp, game_xobjitem::construct_shared_flags, gc::abi::flag_none);

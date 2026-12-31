@@ -8,6 +8,9 @@
 
 namespace game_cxobj {
 
+// NoticeScreen_Draw is not built here yet: the European addresses of two drawing functions it calls are not proven.
+#define CXOBJ_DRAWS_NOTICE 0
+
 // The vtables (the game's, in its memory) come before the headers: their inline constructors store them.
 #define GAME_VTABLE(name, id, words) constexpr gc::global<gc::array<BE(u32), words>, id> name{};
 GAME_VTABLE(CVec_vtable, global_id::cvec_vtable, 0x3)
@@ -33,6 +36,10 @@ static_assert(offsetof(HSD_JObj, flags) == 0x14 && offsetof(HSD_JObj, rotate) ==
               "guest layout of HSD_JObj");
 static_assert(offsetof(XObj, anm_queue) == 0x80C && offsetof(VecHistory, last) == 0x1F4 && sizeof(VecHistory) == 0x200,
               "guest layout of XObj and VecHistory");
+static_assert(offsetof(NoticeScreen, textures) == 0xD0 && offsetof(NoticeScreen, texture) == 0xF0 &&
+                  offsetof(NoticeScreen, opacity) == 0x1F4 && offsetof(NoticeScreen, angle) == 0x1F8 &&
+                  sizeof(TextureEntry) == 8 && offsetof(TextureTable, entries) == 8,
+              "guest layout of the picture over the screen");
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif

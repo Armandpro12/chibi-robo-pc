@@ -5,7 +5,9 @@
 #ifndef GAME_EVT_H
 #define GAME_EVT_H
 
-#include "game.h"
+#include "globals.h"
+#include "msg.h"
+#include "xobjchr.h"
 
 // What runs an event script: the script's data (CEvt of game.h), after the object it belongs to. The class of the
 // original holds this first word too, so CEvt starts one word later in game.h than in the original [hypothesis].
@@ -23,6 +25,13 @@ struct EvtQueue {
     PTR(XObj) objects[EVT_QUEUE_COUNT];
     BE(s16) first_numbers[EVT_QUEUE_COUNT];
     BE(s16) second_numbers[EVT_QUEUE_COUNT];
+};
+
+// Two rows of words the scripts share, only cleared here [hypothesis on what they are].
+#define EVT_SHARED_WORD_COUNT 10
+struct EvtSharedWords {
+    BE(s32) first_row[EVT_SHARED_WORD_COUNT];
+    BE(s32) second_row[EVT_SHARED_WORD_COUNT];
 };
 
 // Three vectors the camera had [hypothesis, from the class's name].

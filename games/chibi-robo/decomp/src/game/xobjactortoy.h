@@ -16,4 +16,19 @@ struct ActorToyConstants {
     BE(u8) fields_not_used_here_b[0x380 - 0x208];
 };
 
+// The sounds of the animations of the toys, by the number of their model, among other data of the unit.
+struct ToySounds {
+    BE(u8) fields_not_used_here[0x68];
+    AnimSfxLine model_110[1]; // the number of lines is not known
+    BE(u8) fields_not_used_here_b[0x374 - 0x80];
+    AnimSfxLine model_6f[5]; // the numbers of lines: up to the next table [hypothesis]
+    AnimSfxLine model_1fc[8];
+    AnimSfxLine model_26c[2];
+    AnimSfxLine model_159[2];
+    AnimSfxLine model_117[12];
+    AnimSfxLine model_1fb[4];
+    AnimSfxLine model_317[8];
+    AnimSfxLine model_25e[5];
+};
+
 #endif // GAME_XOBJACTORTOY_H
