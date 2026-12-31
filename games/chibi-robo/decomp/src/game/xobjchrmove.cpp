@@ -38,7 +38,8 @@ void CGame_ProjectToScreen(CGame* game, const Vec* position, f32* x, f32* y, s32
 void CGXPixel_SetBlendMode(CGXPixel* self, u8 type, u8 source_factor, u8 destination_factor, u8 logic_operation);
 void CGame_DrawDisc(CGame* game, s32 side_count, u32 centre_color, u32 edge_color, f32 x, f32 y, f32 z, f32 size_x,
                     f32 size_y, f32 angle_x, f32 angle_y, f32 angle_z);
-void CGame_DrawVertices(CGame* game, s32 primitive, const Mtx34* view_matrix, const ColoredVertex* vertices, s32 count);
+void DrawContext_DrawColoredVertices(CGame* game, s32 primitive, const Mtx34* view_matrix,
+                                     const ColoredVertex* vertices, s32 count);
 void PSMTXRotRad(Mtx34* matrix, char axis, f32 angle);
 void PSMTXMultVec(const Mtx34* matrix, const Vec* vec, Vec* result);
 f64 sin(f64 x);
@@ -289,7 +290,7 @@ void ChrGlow_Draw(PTR(ChrGlow) glow, PTR(const Vec) origin, f32 angle)
             step++;
             vertex += 2;
         } while (GC_TAKEN(step < GLOW_STEP_COUNT));
-        CGame_DrawVertices(GC_ADDRESS_OF(MainGame), GX_TRIANGLESTRIP,
+        DrawContext_DrawColoredVertices(GC_ADDRESS_OF(MainGame), GX_TRIANGLESTRIP,
                            GC_ADDRESS_OF(MainGame.current_camera->view_matrix), GC_ADDRESS_OF(band.vertices[0]),
                            2 * GLOW_STEP_COUNT);
     }

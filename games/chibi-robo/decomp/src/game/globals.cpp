@@ -39,10 +39,14 @@ void* Stage_GetFileData(void);
 StageCoord* Stage_GetCoordEntry(s32 index);
 EnvInfo* Stage_GetEnvInfo(void);
 u8 Stage_IsLoaded(void);
+void Stage_SetBackgroundColor(void);
 s32 Globals_CountNamedEntries(void);
 void ObjectPairs_Add(CGame* game, s16 number, s16 object);
 
+void LoadedModule_Report(LoadedModule* self);
+
 extern CGame MainGame;
+extern VideoState hsd_vi;
 }
 
 // Constant tables of the unit, not copied here: too large, or their fields are not known yet.
@@ -351,6 +355,21 @@ PTR(EnvInfo) Stage_GetEnvInfo(void)
 u8 Stage_IsLoaded(void)
 {
     return stage_object.file.buffer != NULL;
+}
+
+static inline void SetClearColor(GXColor color)
+{
+    hsd_vi.clear_color.r = color.r;
+    hsd_vi.clear_color.g = color.g;
+    hsd_vi.clear_color.b = color.b;
+    hsd_vi.clear_color.a = color.a;
+}
+
+// Gives the background the colour the stage asks for, then prints the header of the stage's module.
+void Stage_SetBackgroundColor(void)
+{
+    SetClearColor(stage_object.env_info.data->background_color);
+    LoadedModule_Report(GC_PTR_CAST(LoadedModule, GC_ADDRESS_OF(stage_object.loaded_module_start[0])));
 }
 
 s32 Globals_CountNamedEntries(void)

@@ -49,6 +49,9 @@ static_assert(offsetof(Stage, word_80) == 0x80 && offsetof(Stage, file) == 0x84 
                   offsetof(Stage, coord_info) == 0x178 && offsetof(Stage, entry_offsets) == 0x180 &&
                   offsetof(Stage, word_184) == 0x184 && offsetof(Stage, word_188) == 0x188 &&
                   offsetof(Stage, word_19c) == 0x19C && offsetof(Stage, word_1a8) == 0x1A8 &&
+                  offsetof(Stage, loaded_module_start) == 0x1AC &&
+                  offsetof(LoadedModule, module) == 0x138 && offsetof(LoadedModule, bss) == 0x13C &&
+                  offsetof(VideoState, clear_color) == 0x48 && offsetof(EnvData, background_color) == 0 &&
                   offsetof(Stage, module) == 0x1F8 && offsetof(CModule, word_ec) == 0xEC &&
                   offsetof(CModule, word_f0) == 0xF0 && offsetof(CModule, gc_vtable) == 0xF4 &&
                   offsetof(Stage, gc_vtable) == 0x2F0 && sizeof(Stage) == 0x2F4,
@@ -87,6 +90,8 @@ constexpr gc::global<ObjectPairs, global_id::globals_object_pairs> object_pairs_
 constexpr gc::global<Stage, global_id::globals_stage_object> stage_object_global{};
 constexpr gc::global<Globals, global_id::globals_globals_object> globals_object_global{};
 constexpr gc::global<DestructorLinks, global_id::globals_globals_bss_start> destructor_links_global{};
+constexpr gc::global<VideoState, global_id::hsd_video_hsd_vi> hsd_vi_global{};
+#define hsd_vi (*hsd_vi_global)
 #define MainGame (*MainGame_global)
 #define text_tables (*text_tables_global)
 #define records_a (*records_a_global)
@@ -111,6 +116,11 @@ static void register_global_object(gc::ptr<T> object, u32 destructor, gc::ptr<De
     gcsrc::call_guest<void>(register_global_object_function.address(), object, destructor, link);
 }
 
+constexpr gc::guest_function<global_id::loaded_module_report> LoadedModule_Report_function{};
+static void LoadedModule_Report(gc::ptr<LoadedModule> self) {
+    gcsrc::call_guest<void>(LoadedModule_Report_function.address(), self);
+}
+
 // The condition of a loop the original tests before the first turn (falls through), then at the end of each one
 // (taken).
 #define COUNTED_LOOP(first_turn, condition) ((first_turn) ? GC_FALLS_THROUGH(condition) : GC_TAKEN(condition))
@@ -122,6 +132,7 @@ static void register_global_object(gc::ptr<T> object, u32 destructor, gc::ptr<De
 
 #undef COUNTED_LOOP
 #undef CONSTRUCT_FILE_A
+#undef hsd_vi
 #undef MainGame
 #undef text_tables
 #undef records_a
@@ -166,6 +177,7 @@ GC_DECOMP_EXPORT(stage_get_file_data, game_globals::Stage_GetFileData, gc::abi::
 GC_DECOMP_EXPORT(stage_get_coord_entry, game_globals::Stage_GetCoordEntry, gc::abi::flag_none);
 GC_DECOMP_EXPORT(stage_get_env_info, game_globals::Stage_GetEnvInfo, gc::abi::flag_none);
 GC_DECOMP_EXPORT(stage_is_loaded, game_globals::Stage_IsLoaded, gc::abi::flag_none);
+GC_DECOMP_EXPORT(stage_set_background_color, game_globals::Stage_SetBackgroundColor, gc::abi::flag_none);
 GC_DECOMP_EXPORT(globals_count_named_entries, game_globals::Globals_CountNamedEntries, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(sinit_globals_cpp, game_globals::construct_globals, gc::abi::flag_none);
 GC_DECOMP_EXPORT(object_pairs_add, game_globals::ObjectPairs_Add, gc::abi::flag_path_marked);

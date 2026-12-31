@@ -15,8 +15,8 @@
 namespace game_xobjchrmove {
 
 // ChrAction_Reset, ChrHalos_Draw and ChrGlow_Draw are not built here yet: the European addresses of
-// ScreenRing_SetColors (the first), CGame_DrawDisc (the two others) and CGame_DrawVertices (the last) are not proven.
-// To build once they are (tools/decomp_callees.py).
+// ScreenRing_SetColors (the first), CGame_DrawDisc (the two others) and DrawContext_DrawColoredVertices (the last) are
+// not proven. To build once they are (tools/decomp_callees.py).
 #define CHR_RESETS_ACTION 0
 #define CHR_DRAWS_HALOS 0
 #define CHR_DRAWS_GLOW 0

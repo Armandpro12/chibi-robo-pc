@@ -1,4 +1,4 @@
 # Calls to recompiled functions opened by a proof (tools/decomp_callees.py, which says what is proven and writes this
 # file): the address in the version is deduced (`sized` in <ID>-gaps.tsv). Only the call is open: the function counts as
 # `sized`, neither enabled nor verified. Names, addresses and digests only, no game data.
-name	version	ref_addr	target_addr	ref_sha256	target_sha256	callers	note
+name	version	ref_addr	target_addr	route	sites	ref_sha256	target_sha256	callers	note
