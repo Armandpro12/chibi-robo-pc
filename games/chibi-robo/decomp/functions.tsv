@@ -1074,6 +1074,34 @@ menu_record_state_is_not_one	dol	8003D7C4	8003F1C4	0x18	disabled	-
 menu_record_reset	dol	8003D7DC	8003F1DC	0x44	disabled	-
 menu_pc_init	dol	8004ED74	80050828	0x74	disabled	-
 menu_is_file_flag_set	dol	80051C60	80053714	0x5C	disabled	-
+c_scrn_wipe_custom_draw	dol	80021570	8002193C	0x528	disabled	-
+c_scrn_wipe_tex_draw	dol	80021A98	80021E64	0x644	disabled	-
+c_scrn_wipe_tile_draw	dol	800220DC	800224A8	0x7C0	disabled	-
+c_scrn_wipe_draw	dol	8002289C	80022C68	0x794	disabled	-
+c_scrn_wipe_start	dol	80023438	80023804	0x2B4	disabled	-	0x304
+c_scrn_wipe_start_one_color	dol	800236EC	80023B08	0x1B8	disabled	-	0x1F0
+c_scrn_color_draw	dol	8002390C	80023D60	0x22C	disabled	-
+c_pad_one_init	dol	8019E8BC	801A1134	0x38	disabled	-
+c_camera_set_vec_c4_from	dol	801922F0	80194B58	0x38	disabled	-
+c_interpolation_ease_in_out_update_times	dol	80135314	80137B20	0x84	disabled	-
+c_sprite_init	dol	8019BB04	8019E37C	0x15C	disabled	-
+c_tile_init	dol	8019C100	8019E978	0x158	disabled	-
+primitive_init	dol	8019E2A8	801A0B20	0x120	disabled	-
+pad_set_update	dol	8019E410	801A0C88	0x80	disabled	-
+pad_set_init	dol	8019E490	801A0D08	0xE0	disabled	-
+cx_obj_intp_update_scale	dol	801A12C4	801A3B3C	0x64	disabled	-
+cx_obj_intp_update_translate	dol	801A1328	801A3BA0	0x64	disabled	-
+cx_obj_intp_update_rotation	dol	801A138C	801A3C04	0x64	disabled	-
+cx_obj_set_jobj	dol	801A2F38	801A57B0	0x134	disabled	-
+cx_obj_intp_reset	dol	801A30F4	801A596C	0xE4	disabled	-
+screen_noise_update	dol	801A7C40	801AA4B8	0x21C	disabled	-
+screen_outline_init	dol	801A7E5C	801AA750	0x168	disabled	-
+screen_blur_update	dol	801A87A0	801AB020	0xCC	disabled	-
+screen_blur_init	dol	801A886C	801AB168	0xB8	disabled	-
+triangle_filter_accepts	dol	801A57C0	801A8038	0x324	disabled	-
+tobj_make_texp	dol	801AF8B4	801B21B0	0x660	disabled	-
+display_particle_with_app_srt	dol	801B3EF4	801B67F0	0xA40	disabled	-
+message_text_init	dol	80085B34	80087A30	0x950	disabled	-
 x_obj_attachment_reset_state	dol	800D7CC8	800DA398	0x34	disabled	-
 x_obj_plug_draw_wire	dol	800D8138	800DA808	0x4C	disabled	-
 x_obj_plug_reset	dol	800D9518	800DBBE8	0x53C	disabled	-

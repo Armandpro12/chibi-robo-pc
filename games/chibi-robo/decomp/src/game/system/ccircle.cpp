@@ -10,6 +10,7 @@
 // are the SDK's. Written from the disassembly of both versions (identical code in US and PAL).
 #include "decomp/gcsrc.h"
 #include "ccircle.h"
+#include "primitive_place.h"
 
 #if GC_ORIGINAL_COMPILER
 extern "C" {
@@ -22,9 +23,6 @@ void PrimitiveTransform_Init(PrimitiveTransform* transform, f32 x, f32 y, f32 z,
 // Functions of another unit and of the SDK this unit calls.
 void Mtx_MakeBillboard(Mtx34* source, Mtx34* result);
 void Mtx_MakeTurnedBillboard(Mtx34* source, Mtx34* result, f32 angle);
-void PSMTXTrans(Mtx34* matrix, f32 x, f32 y, f32 z);
-void PSMTXScale(Mtx34* matrix, f32 x, f32 y, f32 z);
-void PSMTXRotRad(Mtx34* matrix, char axis, f32 angle);
 void PSMTXConcat(const Mtx34* left, const Mtx34* right, Mtx34* result);
 void GXLoadPosMtxImm(const Mtx34* matrix, u32 id);
 void GXSetCurrentMtx(u32 id);
@@ -34,40 +32,6 @@ extern Vec circle_default_centre; // zero
 #endif
 
 #define GX_PNMTX0 0 // the GPU's first position matrix
-
-static inline void SetTranslation(PTR(PrimitiveTransform) transform, f32 x, f32 y, f32 z)
-{
-    transform->changed = 1;
-    PSMTXTrans(GC_ADDRESS_OF(transform->translation), x, y, z);
-}
-
-static inline void SetScale(PTR(PrimitiveTransform) transform, f32 x, f32 y, f32 z)
-{
-    transform->changed = 1;
-    PSMTXScale(GC_ADDRESS_OF(transform->scale), x, y, z);
-}
-
-static inline void SetRotation(PTR(PrimitiveTransform) transform, f32 x, f32 y, f32 z)
-{
-    transform->changed = 1;
-    PSMTXRotRad(GC_ADDRESS_OF(transform->rotation_x), 'x', x);
-    PSMTXRotRad(GC_ADDRESS_OF(transform->rotation_y), 'y', y);
-    PSMTXRotRad(GC_ADDRESS_OF(transform->rotation_z), 'z', z);
-}
-
-// Gives a primitive its place, without billboard nor replacement matrix. The product is left as it is, marked as out
-// of date.
-static inline void InitTransform(PTR(PrimitiveTransform) transform, f32 x, f32 y, f32 z, f32 scale_x, f32 scale_y,
-                                 f32 scale_z, f32 angle_x, f32 angle_y, f32 angle_z)
-{
-    SetTranslation(transform, x, y, z);
-    SetScale(transform, scale_x, scale_y, scale_z);
-    SetRotation(transform, angle_x, angle_y, angle_z);
-    transform->billboard = 0;
-    transform->changed = 1;
-    transform->rotation_order = ROTATION_ORDER_ZXY;
-    transform->replacement = NULL;
-}
 
 // Gives the circle its place (the angles are in radians) and puts the centre of its drawing at the origin.
 void CCircle_Init(PTR(CircleObject) self, f32 x, f32 y, f32 z, f32 scale_x, f32 scale_y, f32 scale_z, f32 angle_x,

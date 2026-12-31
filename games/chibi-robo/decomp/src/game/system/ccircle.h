@@ -6,7 +6,7 @@
 #ifndef GAME_SYSTEM_CCIRCLE_H
 #define GAME_SYSTEM_CCIRCLE_H
 
-// A unit of game/ includes "game.h" before this header: see game.h.
+// Before game.h: this folder's units include cfile.h first (see game.h); a unit of game/ has it already.
 #ifndef GAME_GAME_H
 #include "cfile.h"
 #include "../game.h"

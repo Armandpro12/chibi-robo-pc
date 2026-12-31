@@ -45,7 +45,7 @@ static_assert(offsetof(HSD_GeneratorProgram, texture_group) == 2 &&
                   offsetof(HSD_GeneratorProgram, commands) == 0x3C,
               "field offsets of the program of a generator read in the original code");
 static_assert(offsetof(HSD_ParticleTextureGroup, flags) == 0x16 && offsetof(HSD_psAppSRT, cleared_word) == 4 &&
-                  offsetof(HSD_psAppSRT, second_cleared_byte) == 0x72,
+                  offsetof(HSD_psAppSRT, uses_followed_mtx) == 0x72,
               "field offsets of a group of textures and of a transform read in the original code");
 
 // The tables of the banks (particle.c), in the original's order.

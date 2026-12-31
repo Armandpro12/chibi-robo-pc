@@ -322,7 +322,7 @@ PTR(HSD_Generator) psCreateGeneratorFromBank(s32 link_no, s32 bank, s32 index)
             generator->type |= GENERATOR_TYPE_OWN_TRANSFORM;
             psAddGeneratorAppSRT_begin(generator, 0);
             if (GC_FALLS_THROUGH(generator->appsrt != NULL)) {
-                generator->appsrt->second_cleared_byte = 1;
+                generator->appsrt->uses_followed_mtx = 1;
                 generator->appsrt->cleared_word = ADDRESS_OF_GENERATOR(generator);
             }
         }

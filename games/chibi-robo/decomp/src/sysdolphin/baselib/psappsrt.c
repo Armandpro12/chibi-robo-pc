@@ -59,13 +59,13 @@ static inline PTR(HSD_psAppSRT) take_appsrt(u8 flag, u16 id)
         ps_appsrt_free = appsrt->next;
         appsrt->next = NULL;
         appsrt->used_count = 1;
-        appsrt->cleared_byte = 0;
+        appsrt->matrix_pass = 0;
         appsrt->flag = flag;
         appsrt->translation.x = appsrt->translation.y = appsrt->translation.z = 0.0f;
         appsrt->rotation.x = appsrt->rotation.y = appsrt->rotation.z = 0.0f;
         appsrt->scale.x = appsrt->scale.y = appsrt->scale.z = 1.0f;
         appsrt->second_cleared_word = 0;
-        appsrt->second_cleared_byte = 0;
+        appsrt->uses_followed_mtx = 0;
         appsrt->cleared_word = 0;
         appsrt->generator_id = id;
         ps_appsrt_count++;

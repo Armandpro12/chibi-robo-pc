@@ -29,7 +29,8 @@ GAME_VTABLE(CInterpolationEaseInOut_vtable, global_id::game_vt_23_c_interpolatio
 #pragma clang diagnostic ignored "-Winvalid-offsetof"
 #endif
 // Guest layout: the fields the unit reaches.
-static_assert(offsetof(EaseInOutState, value) == 4 && offsetof(EaseInOutState, target) == 8 &&
+static_assert(offsetof(EaseInOutState, gc_vtable) == 0 && offsetof(EaseInOutState, value) == 4 &&
+                  offsetof(EaseInOutState, target) == 8 &&
                   offsetof(EaseInOutState, remaining_time) == 0xC && offsetof(EaseInOutState, duration) == 0x10 &&
                   offsetof(EaseInOutState, speed) == 0x14 && offsetof(EaseInOutState, acceleration) == 0x18,
               "guest layout of CInterpolationEaseInOut");
@@ -45,5 +46,7 @@ GC_DECOMP_EXPORT(c_interpolation_ease_in_out_get_value,
                  game_cinterpolation::CInterpolationEaseInOut_GetValue, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_interpolation_ease_in_out_update,
                  game_cinterpolation::CInterpolationEaseInOut_Update, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(c_interpolation_ease_in_out_update_times,
+                 game_cinterpolation::CInterpolationEaseInOut_UpdateTimes, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(c_interpolation_ease_in_out_start,
                  game_cinterpolation::CInterpolationEaseInOut_Start, gc::abi::flag_path_marked);

@@ -97,9 +97,10 @@ void* __va_arg(va_list list, u8 type);
  * GC_VA_LIST(list), GC_VA_START(list, last), GC_VA_ARG(list, type), GC_VA_END(list): here `...`, va_list, va_start,
  * va_arg, va_end. GC_GUEST_LOCAL(type, name): a local whose address the function gives to other code (a plain local
  * here; an object of guest memory in the clang companion). GC_GUEST_LOCAL_AT(type, name, below_entry): the same, its
- * first byte `below_entry` bytes under the r1 the function is entered with, as in the original's frame (frame size less
- * the local's offset: `stwu r1, -0x50(r1)`, `addi r3, r1, 8`: 0x48). For a local copied with bytes nobody wrote
- * (padding): the original copies what the stack held there. */
+ * first byte `below_entry` bytes under the current r1, which is the r1 the function is entered with as long as no other
+ * guest frame is open: as in the original's frame (frame size less the local's offset: `stwu r1, -0x50(r1)`,
+ * `addi r3, r1, 8`: 0x48). For a local copied with bytes nobody wrote (padding): the original copies what the stack held
+ * there. */
 #define GC_VARIADIC ...
 #define GC_VA_LIST(list) va_list list
 #define GC_VA_START(list, last) va_start(list, last)

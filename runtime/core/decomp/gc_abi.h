@@ -847,8 +847,9 @@ public:
     // Guest address of a slot of `size` bytes left as the stack holds it (a local of the decompiled code that lives in
     // guest memory for as long as the frame is open: gcsrc.h GC_GUEST_LOCAL, GC_VA_LIST); never copied either way.
     u32 reserve(u32 size);
-    // The same, `below_entry` bytes under the entry r1 (its first byte), where the original's own frame keeps the
-    // local: what the stack held there before the call is then the original's too. First slot of its frame only.
+    // The same, `below_entry` bytes under the current r1 (its first byte). That is the r1 the function was entered with
+    // as long as no other guest frame is open: the place is then where the original's own frame keeps the local, and what
+    // the stack held there before the call is the original's too. First slot of its frame only.
     u32 reserve_at(u32 size, u32 below_entry);
     // Opens the frame (nothing without a slot).
     void enter() noexcept;
