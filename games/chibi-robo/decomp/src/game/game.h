@@ -169,6 +169,14 @@ public:
 #else
     void gc_construct_CJObj_from_joint(PTR(HSD_JObj) joint); // the same stores (xobjchr.cpp)
 #endif
+    // The table of a CJObj has 17 places. These three are CJObj_SetTranslate, CJObj_SetScale and CJObj_SetRotation.
+    GAME_SLOT(2) GAME_SLOT(3) GAME_SLOT(4) GAME_SLOT(5) GAME_SLOT(6) GAME_SLOT(7) GAME_SLOT(8) GAME_SLOT(9)
+    GC_VIRTUAL(SetJointTranslate, 10) void SetJointTranslate(PTR(const Vec) translate, s32 force);
+    GAME_SLOT(11)
+    GC_VIRTUAL(SetJointScale, 12) void SetJointScale(PTR(const Vec) scale, s32 force);
+    GAME_SLOT(13)
+    GC_VIRTUAL(SetJointRotation, 14) void SetJointRotation(PTR(const Vec) rotate, s32 force);
+    GAME_SLOT(15) GAME_SLOT(16)
 };
 
 // An archive and what is taken from one of its scenes (CJArchive_SetScene). Its constructor stores the vtable only.
@@ -190,7 +198,10 @@ public:
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CJArchive);
-    GAME_DESTRUCTOR(CJArchive)
+#if GC_ORIGINAL_COMPILER
+    virtual ~CJArchive() {}
+#endif
+    GC_VIRTUAL(Reset, 1) void Reset(); // forgets the archive and what was taken from it [hypothesis on the name]
 };
 
 class CJAnim : public CJArchive {
@@ -203,8 +214,9 @@ public:
 // translation, rotation and scale? [hypothesis]).
 class CXObj : public CJObj {
 public:
-    BE(u32) word_38; // role not known yet
-    BE(u8) fields_not_used_here[0x48 - 0x3C];
+    BE(u32) word_38; // roles not known yet
+    BE(u32) word_3c; // 0 at first (CXObjIntp_Reset)
+    BE(u8) fields_not_used_here[0x48 - 0x40];
     CJArchive archive;
     CObjVec group1_object_vec;
     CVec group1_vec_a;
@@ -231,7 +243,8 @@ struct JointValue {
 class CXObjIntp : public CXObj {
 public:
     BE(s32) animation; // the number of an animation [hypothesis]
-    BE(u8) fields_not_used_here[0x164 - 0x15C];
+    BE(f32) float_15c;    // 0 at first (CXObjIntp_Reset); roles not known yet
+    BE(f32) float_160;
     BE(u32) second_color; // red, green, blue in its three high bytes (XObj_FadeColors), the last one 0
     BE(u32) first_color;
     BE(s32) has_joint_values; // not zero once a value has been added
@@ -412,10 +425,9 @@ public:
 
     GC_CONSTRUCTOR(XObj);
     GAME_DESTRUCTOR(XObj)
-    // Virtual functions of the object and of its bases, whose own ones are not told apart here. The table of an XObj
-    // has 81 places: the next one, 81, is the first of a class derived from it.
-    GAME_SLOT(2) GAME_SLOT(3) GAME_SLOT(4) GAME_SLOT(5) GAME_SLOT(6) GAME_SLOT(7) GAME_SLOT(8) GAME_SLOT(9)
-    GAME_SLOTS_OF_TEN(1)
+    // Virtual functions of the object and of its bases, whose own ones are not told apart here, except the first 17,
+    // CJObj's. The table of an XObj has 81 places: the next one, 81, is the first of a class derived from it.
+    GAME_SLOT(17) GAME_SLOT(18) GAME_SLOT(19)
     GAME_SLOT(20) GAME_SLOT(21) GAME_SLOT(22)
     GC_VIRTUAL(SetTranslate, 23) void SetTranslate(PTR(const Vec) translate, s32 force); // CXObj_SetTranslate
     GAME_SLOT(24) GAME_SLOT(25) GAME_SLOT(26) GAME_SLOT(27) GAME_SLOT(28) GAME_SLOT(29)
@@ -496,6 +508,10 @@ public:
         GC_CONSTRUCT(CVec, scale);
     }
     GAME_DESTRUCTOR(CCamera)
+    GAME_SLOT(2) GAME_SLOT(3) GAME_SLOT(4) GAME_SLOT(5) GAME_SLOT(6) GAME_SLOT(7) GAME_SLOT(8) GAME_SLOT(9)
+    GAME_SLOTS_OF_TEN(1)
+    GAME_SLOT(20) GAME_SLOT(21) GAME_SLOT(22)
+    GC_VIRTUAL(SetVecC4, 23) void SetVecC4(f32 x, f32 y, f32 z); // CCamera_SetVecC4
 };
 
 // Four 8-bit components, red first (GXColor of the graphics library).

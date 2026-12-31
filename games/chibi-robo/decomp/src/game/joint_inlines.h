@@ -8,7 +8,10 @@
 #ifndef GAME_JOINT_INLINES_H
 #define GAME_JOINT_INLINES_H
 
+// A unit of game/system/ includes "../game.h" before this header (see game.h for the reason).
+#ifndef GAME_GAME_H
 #include "game.h"
+#endif
 
 #if GC_ORIGINAL_COMPILER
 #define COUNTED_LOOP(first_turn, condition) (condition)

@@ -26,8 +26,8 @@ struct PadStatus {
 // The directions that repeat while they are held: up, down, left, right.
 enum { REPEATED_DIRECTION_COUNT = 4 };
 
-// Where its vtable pointer is does not appear in this unit: only the fields its methods reach are described. Each set
-// of buttons is kept twice: as read, and with the stick directions added to the direction buttons (`..._merged`).
+// One controller (0x54 bytes). Each set of buttons is kept twice: as read, and with the stick directions added to the
+// direction buttons (`..._merged`).
 class CPadOne {
 public:
     BE(u8) port; // the controller's number
@@ -48,6 +48,15 @@ public:
     BE(f32) analog_l;
     BE(f32) analog_r;
     BE(u32) can_rumble;
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CPadOne); // in cprimitive.cpp
+#if GC_ORIGINAL_COMPILER
+    virtual ~CPadOne() {}
+#endif
+    GC_VIRTUAL(Init, 1) void Init(u8 port);       // CPadOne_Init
+    GC_VIRTUAL(Reset, 2) void Reset();            // CPadOne_Reset
+    GC_VIRTUAL(Update, 3) void Update(s32 frames); // CPadOne_Update
 };
 
 #endif

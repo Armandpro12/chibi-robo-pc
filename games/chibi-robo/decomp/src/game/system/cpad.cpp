@@ -31,6 +31,7 @@ extern "C" {
 extern PadStatus HSD_PadGameStatus[4];
 void CPadOne_Update(CPadOne* self, s32 frames);
 void CPadOne_Reset(CPadOne* self);
+void CPadOne_Init(CPadOne* self, u8 port);
 }
 
 // The buttons of each repeated direction, whichever way it is given (the game's own copy under clang).
@@ -102,4 +103,12 @@ void CPadOne_Reset(PTR(CPadOne) self)
     self->stick_x = self->stick_y = 0.0f;
     self->sub_stick_x = self->sub_stick_y = 0.0f;
     self->analog_l = self->analog_r = 0.0f;
+}
+
+// Gives the controller its number; nothing is held.
+void CPadOne_Init(PTR(CPadOne) self, u8 port)
+{
+    self->port = port;
+    self->can_rumble = 0;
+    GC_VIRTUAL_CALL(self, Reset)();
 }

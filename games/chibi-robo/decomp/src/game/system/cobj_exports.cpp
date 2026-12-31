@@ -31,12 +31,18 @@ static_assert(offsetof(HSD_JObj, next) == 8 && offsetof(HSD_JObj, child) == 0x10
                   offsetof(HSD_JObj, translate) == 0x38,
               "guest layout of HSD_JObj");
 static_assert(offsetof(CXObj, jobj) == 0 && offsetof(CXObj, translate) == 4 && offsetof(CXObj, rotate) == 0x14 &&
-                  offsetof(CXObj, scale) == 0x24 && offsetof(CXObj, archive) == 0x48 &&
+                  offsetof(CXObj, scale) == 0x24 && offsetof(CXObj, gc_vtable) == 0x34 &&
+                  offsetof(CXObj, word_38) == 0x38 && offsetof(CXObj, word_3c) == 0x3C &&
+                  offsetof(CXObj, group1_vec_a) == 0xD8 && offsetof(CXObj, group1_vec_b) == 0xE8 &&
+                  offsetof(CXObj, group3_vec_a) == 0x138 && offsetof(CXObj, group3_vec_b) == 0x148 &&
+                  offsetof(CXObj, archive) == 0x48 &&
                   offsetof(CXObj, group1_object_vec) == 0xC8 && offsetof(CXObj, group2_object_vec) == 0xF8 &&
                   offsetof(CXObj, group2_vec_a) == 0x108 && offsetof(CXObj, group2_vec_b) == 0x118 &&
                   offsetof(CXObj, group3_object_vec) == 0x128,
               "guest layout of CXObj");
-static_assert(offsetof(CXObjIntp, animation) == 0x158 && offsetof(CXObjIntp, has_joint_values) == 0x16C &&
+static_assert(offsetof(CXObjIntp, animation) == 0x158 && offsetof(CXObjIntp, float_15c) == 0x15C &&
+                  offsetof(CXObjIntp, float_160) == 0x160 && offsetof(CXObjIntp, second_color) == 0x164 &&
+                  offsetof(CXObjIntp, first_color) == 0x168 && offsetof(CXObjIntp, has_joint_values) == 0x16C &&
                   offsetof(CXObjIntp, joint_values) == 0x170 && sizeof(JointValue) == 0xC &&
                   offsetof(CXObjIntp, interpolated) == 0x1E8,
               "guest layout of CXObjIntp");
@@ -47,7 +53,8 @@ static_assert(offsetof(CJArchive, archive) == 0 && offsetof(CJArchive, joint) ==
                   offsetof(CJArchive, animation_count) == 0x50 &&
                   offsetof(CJArchive, camera_animation_count) == 0x54 &&
                   offsetof(CJArchive, light_animation_counts) == 0x58 &&
-                  offsetof(CJArchive, fog_animation_count) == 0x78 && sizeof(CJArchive) == 0x80,
+                  offsetof(CJArchive, fog_animation_count) == 0x78 && offsetof(CJArchive, gc_vtable) == 0x7C &&
+                  sizeof(CJArchive) == 0x80,
               "guest layout of CJArchive");
 static_assert(offsetof(MovingVec, target) == 0x10 && offsetof(MovingVec, speed) == 0x20, "guest layout of MovingVec");
 static_assert(offsetof(JointTurn, kind) == 2 && offsetof(JointTurn, step) == 0xC &&
@@ -71,15 +78,15 @@ constexpr gc::global<HSD_MObjInfo, global_id::hsd_mobj_info> hsdMObj_global{};
 
 // Texts of the unit (GC_TEXT names).
 template <std::size_t N, auto Id> using text = gc::global<gc::array<BE(u8), N>, Id>;
-constexpr text<0xa, global_id::cobj_translate> cobj_translate{};
+constexpr text<0xa, global_id::cobj_translate> jobj_h_translate{};
 constexpr text<0xd, global_id::cobj_halt> cobj_halt{};
 constexpr text<0x9, global_id::cobj_cobj_cpp> cobj_cobj_cpp{};
 constexpr text<0xd, global_id::cobj_x_cobj_class> cobj_x_cobj_class{};
 constexpr text<0x5, global_id::cobj_init> init_function_name{};
-constexpr text<0x7, global_id::cobj_file_jobj_h> cobj_file_jobj_h{};
-constexpr text<0x5, global_id::cobj_jobj> cobj_jobj{};
-constexpr text<0x6, global_id::cobj_scale> cobj_scale{};
-constexpr text<0x7, global_id::cobj_rotate> cobj_rotate{};
+constexpr text<0x7, global_id::cobj_file_jobj_h> jobj_h_file{};
+constexpr text<0x5, global_id::cobj_jobj> jobj_h_jobj{};
+constexpr text<0x6, global_id::cobj_scale> jobj_h_scale{};
+constexpr text<0x7, global_id::cobj_rotate> jobj_h_rotate{};
 constexpr text<0x5, global_id::cobj_s_s> cobj_s_s{};
 constexpr text<0x7, global_id::cobj_x_cobj> cobj_x_cobj{};
 constexpr text<0x1, global_id::cobj_system_cobj_panic_prefix> system_cobj_panic_prefix{};
@@ -98,6 +105,7 @@ COBJ_GUEST(void, OSReport, global_id::os_report)
 COBJ_GUEST(void, OSPanic, global_id::os_panic)
 COBJ_GUEST(void, PSMTXMultVecArray, global_id::ps_mtx_mult_vec_array)
 COBJ_GUEST(void, JObj_ResetTree, global_id::jobj_reset_tree)
+COBJ_GUEST(void, CXObj_ReadJointGroups, global_id::cx_obj_read_joint_groups)
 COBJ_GUEST(void, HSD_PObjClearFlags, global_id::hsd_pobj_clear_flags)
 COBJ_GUEST(void, HSD_PObjSetFlags, global_id::hsd_pobj_set_flags)
 COBJ_GUEST(void, HSD_MObjSetFlags, global_id::hsd_mobj_set_flags)
@@ -165,6 +173,11 @@ static s32 axis_path(s32 axis) {
     return axis;
 }
 
+// Defined after the functions that call them.
+u8 CXObj_UpdateScale(PTR(CXObj) object, u32 frames);
+u8 CXObj_UpdateTranslate(PTR(CXObj) object, u32 frames);
+u8 CXObj_UpdateRotation(PTR(CXObj) object, u32 frames);
+
 #include "cobj.cpp"
 
 #undef MOVE_TOWARD
@@ -183,6 +196,9 @@ static s32 axis_path(s32 axis) {
 
 GC_DECOMP_EXPORT(joint_turn_update, game_cobj::JointTurn_Update, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(joint_turn_init, game_cobj::JointTurn_Init, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cx_obj_intp_update_scale, game_cobj::CXObjIntp_UpdateScale, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cx_obj_intp_update_translate, game_cobj::CXObjIntp_UpdateTranslate, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cx_obj_intp_update_rotation, game_cobj::CXObjIntp_UpdateRotation, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cx_obj_intp_reset_joints, game_cobj::CXObjIntp_ResetJoints, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cx_obj_intp_add_joint_value, game_cobj::CXObjIntp_AddJointValue, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cx_obj_remove_animation, game_cobj::CXObj_RemoveAnimation, gc::abi::flag_none);
@@ -190,6 +206,8 @@ GC_DECOMP_EXPORT(cx_obj_turn_to_y, game_cobj::CXObj_TurnToY, gc::abi::flag_path_
 GC_DECOMP_EXPORT(cx_obj_update_scale, game_cobj::CXObj_UpdateScale, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cx_obj_update_translate, game_cobj::CXObj_UpdateTranslate, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(cx_obj_update_rotation, game_cobj::CXObj_UpdateRotation, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cx_obj_set_jobj, game_cobj::CXObj_SetJObj, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cx_obj_intp_reset, game_cobj::CXObjIntp_Reset, gc::abi::flag_none);
 GC_DECOMP_EXPORT(x_cobj_info_init, game_cobj::XCObjInfoInit, gc::abi::flag_none);
 GC_DECOMP_EXPORT(cobj_vec_update, game_cobj::CObjVec_Update, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(jobj_clear_pobj_flags, game_cobj::JObj_ClearPObjFlags, gc::abi::flag_path_marked);

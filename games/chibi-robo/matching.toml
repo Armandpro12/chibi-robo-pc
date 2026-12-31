@@ -1282,11 +1282,11 @@ compiler = "GC/2.7"
 flags = ["base", "game"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80135118, 0x801353E4], GGTP01 = [0x80137924, 0x80137BF0] }
-functions = { CInterpolationEaseInOut_GetValue = [0x80135278, 0x80137A84], CInterpolationEaseInOut_Update = [0x80135280, 0x80137A8C], CInterpolationEaseInOut_Start = [0x80135398, 0x80137BA4] }
+functions = { CInterpolationEaseInOut_GetValue = [0x80135278, 0x80137A84], CInterpolationEaseInOut_Update = [0x80135280, 0x80137A8C], CInterpolationEaseInOut_UpdateTimes = [0x80135314, 0x80137B20], CInterpolationEaseInOut_Start = [0x80135398, 0x80137BA4] }
 # Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
 externals = {  }
 # Functions of the unit not decompiled yet (bounds only).
-undecompiled = [[0x80135118, 0x80137924], [0x80135120, 0x8013792C], [0x8013519C, 0x801379A8], [0x80135220, 0x80137A2C], [0x80135314, 0x80137B20]]
+undecompiled = [[0x80135118, 0x80137924], [0x80135120, 0x8013792C], [0x8013519C, 0x801379A8], [0x80135220, 0x80137A2C]]
 # Where the original placed the texts of these functions -> [GGTE01, GGTP01].
 sections = { ".sdata2" = [0x8065E8D0, 0x806659E0] }
 
@@ -1362,11 +1362,11 @@ compiler = "GC/2.7"
 flags = ["base", "system"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x8019E5DC, 0x8019F40C], GGTP01 = [0x801A0E54, 0x801A1C84] }
-functions = { CPadOne_Update = [0x8019E5DC, 0x801A0E54], CPadOne_Reset = [0x8019E864, 0x801A10DC] }
+functions = { CPadOne_Update = [0x8019E5DC, 0x801A0E54], CPadOne_Reset = [0x8019E864, 0x801A10DC], CPadOne_Init = [0x8019E8BC, 0x801A1134] }
 # Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
 externals = { HSD_PadGameStatus = [0x8064C664, 0x806534E4], repeated_directions = [0x8020EC98, 0x802153A0] }
 # Functions of the unit not decompiled yet (bounds only).
-undecompiled = [[0x8019E8BC, 0x801A1134], [0x8019E8F4, 0x801A116C], [0x8019EC40, 0x801A14B8], [0x8019F378, 0x801A1BF0]]
+undecompiled = [[0x8019E8F4, 0x801A116C], [0x8019EC40, 0x801A14B8], [0x8019F378, 0x801A1BF0]]
 # Where the original placed the texts of these functions -> [GGTE01, GGTP01].
 sections = { ".rodata" = [0x8020EC98, 0x802153A0], ".sdata2" = [0x8065F67C, 0x806667C4] }
 
@@ -1424,13 +1424,13 @@ compiler = "GC/2.7"
 flags = ["base", "system"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801A4684, 0x801A5DF4], GGTP01 = [0x801A6EFC, 0x801A866C] }
-functions = { VtxDesc_GetVertexSize = [0x801A4F28, 0x801A77A0] }
+functions = { VtxDesc_GetVertexSize = [0x801A4F28, 0x801A77A0], TriangleFilter_Accepts = [0x801A57C0, 0x801A8038] }
 # Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
-externals = {  }
+externals = { PSVECCrossProduct = [0x8016C71C, 0x8016EFCC], PSVECMag = [0x8016C6B8, 0x8016EF68], PSVECSubtract = [0x8016C61C, 0x8016EECC], Triangle_GetNormal = [0x8018EE60, 0x801916C8], __float_epsilon = [0x8065AB88, 0x80661A20], __float_nan = [0x8065AB80, 0x80661A18], __vt__4CVec = [0x80210314, 0x80216A20], atan2 = [0x8015CAE4, 0x8015F394] }
 # Functions of the unit not decompiled yet (bounds only).
-undecompiled = [[0x801A4684, 0x801A6EFC], [0x801A488C, 0x801A7104], [0x801A4A74, 0x801A72EC], [0x801A4CA0, 0x801A7518], [0x801A4E88, 0x801A7700], [0x801A4E98, 0x801A7710], [0x801A4EA8, 0x801A7720], [0x801A4EB8, 0x801A7730], [0x801A4EC8, 0x801A7740], [0x801A4ED8, 0x801A7750], [0x801A4EE8, 0x801A7760], [0x801A4EF8, 0x801A7770], [0x801A4F08, 0x801A7780], [0x801A4F18, 0x801A7790], [0x801A50B8, 0x801A7930], [0x801A57C0, 0x801A8038], [0x801A5AE4, 0x801A835C], [0x801A5B2C, 0x801A83A4], [0x801A5DB8, 0x801A8630]]
+undecompiled = [[0x801A4684, 0x801A6EFC], [0x801A488C, 0x801A7104], [0x801A4A74, 0x801A72EC], [0x801A4CA0, 0x801A7518], [0x801A4E88, 0x801A7700], [0x801A4E98, 0x801A7710], [0x801A4EA8, 0x801A7720], [0x801A4EB8, 0x801A7730], [0x801A4EC8, 0x801A7740], [0x801A4ED8, 0x801A7750], [0x801A4EE8, 0x801A7760], [0x801A4EF8, 0x801A7770], [0x801A4F08, 0x801A7780], [0x801A4F18, 0x801A7790], [0x801A50B8, 0x801A7930], [0x801A5AE4, 0x801A835C], [0x801A5B2C, 0x801A83A4], [0x801A5DB8, 0x801A8630]]
 # Where the original placed the texts of these functions -> [GGTE01, GGTP01].
-sections = { ".data" = [0x802589C8, 0x8025F4E8] }
+sections = { ".data" = [0x80210314, 0x80216A20], ".sdata" = [0x8065AB80, 0x80661A18], ".sdata2" = [0x8065F768, 0x806668B0] }
 
 [[unit]]
 name = "game/system/cprimitive.cpp"
@@ -1440,13 +1440,13 @@ compiler = "GC/2.7"
 flags = ["base", "system"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x8019E2A8, 0x8019E5DC], GGTP01 = [0x801A0B20, 0x801A0E54] }
-functions = { __ct__4CPadFUc = [0x8019E3C8, 0x801A0C40], Pad_RenewCallback = [0x8019E3F0, 0x801A0C68], __ct__7CPadOneFv = [0x8019E5CC, 0x801A0E44] }
+functions = { Primitive_Init = [0x8019E2A8, 0x801A0B20], __ct__4CPadFUc = [0x8019E3C8, 0x801A0C40], Pad_RenewCallback = [0x8019E3F0, 0x801A0C68], PadSet_Update = [0x8019E410, 0x801A0C88], PadSet_Init = [0x8019E490, 0x801A0D08], __ct__7CPadOneFv = [0x8019E5CC, 0x801A0E44] }
 # Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
-externals = { CurrentPad = [0x8065B858, 0x806626F8], HSD_PadRenewRawStatus = [0x801CC0F8, 0x801CE9F4], __vt__4CPad = [0x80210790, 0x80216E98], __vt__7CPadOne = [0x80237A70, 0x8023E590] }
+externals = { CurrentPad = [0x8065B858, 0x806626F8], HSD_PadInit = [0x801CD714, 0x801D0010], HSD_PadRenewGameStatus = [0x801CD4DC, 0x801CFDD8], HSD_PadRenewMasterStatus = [0x801CD060, 0x801CF95C], HSD_PadRenewRawStatus = [0x801CC0F8, 0x801CE9F4], HSD_PadSetQueueType = [0x801CC0A0, 0x801CE99C], PSMTXRotRad = [0x8016BB9C, 0x8016E44C], PSMTXScale = [0x8016BE10, 0x8016E6C0], PSMTXTrans = [0x8016BDDC, 0x8016E68C], __vt__4CPad = [0x80210790, 0x80216E98], __vt__7CPadOne = [0x80237A70, 0x8023E590], pad_library_data = [0x8064C520, 0x806533A0] }
 # Functions of the unit not decompiled yet (bounds only).
-undecompiled = [[0x8019E2A8, 0x801A0B20], [0x8019E410, 0x801A0C88], [0x8019E490, 0x801A0D08], [0x8019E570, 0x801A0DE8]]
+undecompiled = [[0x8019E570, 0x801A0DE8]]
 # Where the original placed the texts of these functions -> [GGTE01, GGTP01].
-sections = { ".data" = [0x80210790, 0x80216E98] }
+sections = { ".data" = [0x80210790, 0x80216E98], ".sdata2" = [0x8065F678, 0x806667C0] }
 
 [[unit]]
 name = "game/system/ccircle.cpp"
@@ -1504,11 +1504,11 @@ compiler = "GC/2.7"
 flags = ["base", "system"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x801A0774, 0x801A4684], GGTP01 = [0x801A2FEC, 0x801A6EFC] }
-functions = { JointTurn_Update = [0x801A0774, 0x801A2FEC], JointTurn_Init = [0x801A0A58, 0x801A32D0], CXObjIntp_ResetJoints = [0x801A0BCC, 0x801A3444], CXObjIntp_AddJointValue = [0x801A16B0, 0x801A3F28], CXObj_RemoveAnimation = [0x801A1DE4, 0x801A465C], CXObj_TurnToY = [0x801A2030, 0x801A48A8], CXObj_UpdateScale = [0x801A22A4, 0x801A4B1C], CXObj_UpdateTranslate = [0x801A25DC, 0x801A4E54], CXObj_UpdateRotation = [0x801A2918, 0x801A5190], XCObjInfoInit = [0x801A3414, 0x801A5C8C], CObjVec_Update = [0x801A346C, 0x801A5CE4], JObj_ClearPObjFlags = [0x801A3668, 0x801A5EE0], JObj_SetPObjFlags = [0x801A36E8, 0x801A5F60], JObj_ClearMObjFlags = [0x801A3768, 0x801A5FE0], JObj_SetMObjFlags = [0x801A37E8, 0x801A6060], CJArchive_FindAnimJoint = [0x801A39D0, 0x801A6248], CJArchive_SetScene = [0x801A3A84, 0x801A62FC], CountOne = [0x801A4308, 0x801A6B80], TriangleRef_GetVertices = [0x801A45F8, 0x801A6E70] }
+functions = { JointTurn_Update = [0x801A0774, 0x801A2FEC], JointTurn_Init = [0x801A0A58, 0x801A32D0], CXObjIntp_ResetJoints = [0x801A0BCC, 0x801A3444], CXObjIntp_UpdateScale = [0x801A12C4, 0x801A3B3C], CXObjIntp_UpdateTranslate = [0x801A1328, 0x801A3BA0], CXObjIntp_UpdateRotation = [0x801A138C, 0x801A3C04], CXObjIntp_AddJointValue = [0x801A16B0, 0x801A3F28], CXObj_RemoveAnimation = [0x801A1DE4, 0x801A465C], CXObj_TurnToY = [0x801A2030, 0x801A48A8], CXObj_UpdateScale = [0x801A22A4, 0x801A4B1C], CXObj_UpdateTranslate = [0x801A25DC, 0x801A4E54], CXObj_UpdateRotation = [0x801A2918, 0x801A5190], CXObj_SetJObj = [0x801A2F38, 0x801A57B0], CXObjIntp_Reset = [0x801A30F4, 0x801A596C], XCObjInfoInit = [0x801A3414, 0x801A5C8C], CObjVec_Update = [0x801A346C, 0x801A5CE4], JObj_ClearPObjFlags = [0x801A3668, 0x801A5EE0], JObj_SetPObjFlags = [0x801A36E8, 0x801A5F60], JObj_ClearMObjFlags = [0x801A3768, 0x801A5FE0], JObj_SetMObjFlags = [0x801A37E8, 0x801A6060], CJArchive_FindAnimJoint = [0x801A39D0, 0x801A6248], CJArchive_SetScene = [0x801A3A84, 0x801A62FC], CountOne = [0x801A4308, 0x801A6B80], TriangleRef_GetVertices = [0x801A45F8, 0x801A6E70] }
 # Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
-externals = { EulerToQuat = [0x801D3E04, 0x801D6700], HSD_ArchiveGetPublic = [0x801D44CC, 0x801D6DC8], HSD_ArchiveGetPublicAddress = [0x801D4504, 0x801D6E00], HSD_JObjGetDObj = [0x801C7014, 0x801C9910], HSD_JObjRemoveAnimAll = [0x801C4704, 0x801C7000], HSD_JObjSetMtxDirtySub = [0x801C89A8, 0x801CB2A4], HSD_MObjClearFlags = [0x801B8E8C, 0x801BB788], HSD_MObjSetFlags = [0x801B8E74, 0x801BB770], HSD_PObjClearFlags = [0x801AEB70, 0x801B146C], HSD_PObjSetFlags = [0x801AEB88, 0x801B1484], JObj_ResetTree = [0x8018F9B4, 0x8019221C], PSMTXMultVecArray = [0x8016C314, 0x8016EBC4], XCObjMakeTExp = [0x801A326C, 0x801A5AE4], atan2 = [0x8015CAE4, 0x8015F394], hsdMObj = [0x80259550, 0x80260070], system_cobj_panic_prefix = [0x8065F740, 0x80666888], x_cobj_info = [0x80258818, 0x8025F338] }
+externals = { CXObj_ReadJointGroups = [0x800D40EC, 0x800D67BC], EulerToQuat = [0x801D3E04, 0x801D6700], HSD_ArchiveGetPublic = [0x801D44CC, 0x801D6DC8], HSD_ArchiveGetPublicAddress = [0x801D4504, 0x801D6E00], HSD_JObjGetDObj = [0x801C7014, 0x801C9910], HSD_JObjRemoveAnimAll = [0x801C4704, 0x801C7000], HSD_JObjSetMtxDirtySub = [0x801C89A8, 0x801CB2A4], HSD_MObjClearFlags = [0x801B8E8C, 0x801BB788], HSD_MObjSetFlags = [0x801B8E74, 0x801BB770], HSD_PObjClearFlags = [0x801AEB70, 0x801B146C], HSD_PObjSetFlags = [0x801AEB88, 0x801B1484], JObj_ResetTree = [0x8018F9B4, 0x8019221C], PSMTXMultVecArray = [0x8016C314, 0x8016EBC4], XCObjMakeTExp = [0x801A326C, 0x801A5AE4], atan2 = [0x8015CAE4, 0x8015F394], hsdMObj = [0x80259550, 0x80260070], system_cobj_panic_prefix = [0x8065F740, 0x80666888], x_cobj_info = [0x80258818, 0x8025F338] }
 # Functions of the unit not decompiled yet (bounds only).
-undecompiled = [[0x801A0EE8, 0x801A3760], [0x801A1020, 0x801A3898], [0x801A12C4, 0x801A3B3C], [0x801A1328, 0x801A3BA0], [0x801A138C, 0x801A3C04], [0x801A13F0, 0x801A3C68], [0x801A1498, 0x801A3D10], [0x801A163C, 0x801A3EB4], [0x801A16FC, 0x801A3F74], [0x801A1DD0, 0x801A4648], [0x801A1E10, 0x801A4688], [0x801A211C, 0x801A4994], [0x801A2D04, 0x801A557C], [0x801A2D68, 0x801A55E0], [0x801A2F38, 0x801A57B0], [0x801A306C, 0x801A58E4], [0x801A30F4, 0x801A596C], [0x801A31D8, 0x801A5A50], [0x801A31E0, 0x801A5A58], [0x801A326C, 0x801A5AE4], [0x801A3868, 0x801A60E0], [0x801A391C, 0x801A6194], [0x801A3E14, 0x801A668C], [0x801A3F18, 0x801A6790], [0x801A415C, 0x801A69D4], [0x801A4318, 0x801A6B90], [0x801A43B4, 0x801A6C2C], [0x801A43B8, 0x801A6C30], [0x801A4428, 0x801A6CA0]]
+undecompiled = [[0x801A0EE8, 0x801A3760], [0x801A1020, 0x801A3898], [0x801A13F0, 0x801A3C68], [0x801A1498, 0x801A3D10], [0x801A163C, 0x801A3EB4], [0x801A16FC, 0x801A3F74], [0x801A1DD0, 0x801A4648], [0x801A1E10, 0x801A4688], [0x801A211C, 0x801A4994], [0x801A2D04, 0x801A557C], [0x801A2D68, 0x801A55E0], [0x801A306C, 0x801A58E4], [0x801A31D8, 0x801A5A50], [0x801A31E0, 0x801A5A58], [0x801A326C, 0x801A5AE4], [0x801A3868, 0x801A60E0], [0x801A391C, 0x801A6194], [0x801A3E14, 0x801A668C], [0x801A3F18, 0x801A6790], [0x801A415C, 0x801A69D4], [0x801A4318, 0x801A6B90], [0x801A43B4, 0x801A6C2C], [0x801A43B8, 0x801A6C30], [0x801A4428, 0x801A6CA0]]
 # Where the original placed the texts of these functions -> [GGTE01, GGTP01].
 sections = { ".data" = [0x80258818, 0x8025F338], ".rodata" = [0x8020F088, 0x80215790], ".sdata" = [0x8065ADB8, 0x80661C50], ".sdata2" = [0x8065F6F8, 0x80666840] }
 
@@ -1536,13 +1536,13 @@ compiler = "GC/2.7"
 flags = ["base", "system"]
 # Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
 text = { GGTE01 = [0x80192214, 0x801935C4], GGTP01 = [0x80194A7C, 0x80195E2C] }
-functions = { CStack_Allocate = [0x80192214, 0x80194A7C], CCamera_SetVecC4 = [0x80192328, 0x80194B90], CCamera_UpdateDistance = [0x80192598, 0x80194E00], CCamera_UpdateAngles = [0x8019265C, 0x80194EC4], CCamera_UpdateEyeFromAngles = [0x801929AC, 0x80195214], CCamera_SetScissorFromMode = [0x80192A8C, 0x801952F4], CCamera_SetViewportFromMode = [0x80192AD0, 0x80195338], CCamera_Detach = [0x80192DCC, 0x80195634] }
+functions = { CStack_Allocate = [0x80192214, 0x80194A7C], CCamera_SetVecC4From = [0x801922F0, 0x80194B58], CCamera_SetVecC4 = [0x80192328, 0x80194B90], CCamera_UpdateDistance = [0x80192598, 0x80194E00], CCamera_UpdateAngles = [0x8019265C, 0x80194EC4], CCamera_UpdateEyeFromAngles = [0x801929AC, 0x80195214], CCamera_SetScissorFromMode = [0x80192A8C, 0x801952F4], CCamera_SetViewportFromMode = [0x80192AD0, 0x80195338], CCamera_Detach = [0x80192DCC, 0x80195634] }
 # Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
-externals = { __float_nan = [0x8065AB80, 0x80661A18], HSD_CObjSetScissor = [0x801C15B0, 0x801C3EAC], HSD_CObjSetViewportf = [0x801C1674, 0x801C3F70], OSAllocFromHeap = [0x801626A0, 0x80164F50], OSFreeToHeap = [0x8016279C, 0x8016504C], PSVECDistance = [0x8016C878, 0x8016F128], atan2 = [0x8015CAE4, 0x8015F394], cos = [0x8015C3EC, 0x8015EC9C], gFileHeap = [0x8065ABB8, 0x80661A50], scissor_template_left = [0x80660298, 0x806673E0], scissor_template_top = [0x8066029C, 0x806673E4], sin = [0x8015C954, 0x8015F204], viewport_template = [0x8020E7D8, 0x80214EE0] }
+externals = { HSD_CObjSetScissor = [0x801C15B0, 0x801C3EAC], HSD_CObjSetViewportf = [0x801C1674, 0x801C3F70], OSAllocFromHeap = [0x801626A0, 0x80164F50], OSFreeToHeap = [0x8016279C, 0x8016504C], PSVECDistance = [0x8016C878, 0x8016F128], __float_nan = [0x8065AB80, 0x80661A18], atan2 = [0x8015CAE4, 0x8015F394], cos = [0x8015C3EC, 0x8015EC9C], gFileHeap = [0x8065ABB8, 0x80661A50], scissor_template_left = [0x80660298, 0x806673E0], scissor_template_top = [0x8066029C, 0x806673E4], sin = [0x8015C954, 0x8015F204], viewport_template = [0x8020E7D8, 0x80214EE0] }
 # Functions of the unit not decompiled yet (bounds only).
-undecompiled = [[0x80192290, 0x80194AF8], [0x801922B0, 0x80194B18], [0x801922D0, 0x80194B38], [0x801922F0, 0x80194B58], [0x80192338, 0x80194BA0], [0x80192340, 0x80194BA8], [0x80192390, 0x80194BF8], [0x801923B0, 0x80194C18], [0x801925D0, 0x80194E38], [0x801928C4, 0x8019512C], [0x80192C1C, 0x80195484], [0x80192CC0, 0x80195528], [0x80192FA0, 0x80195808], [0x80193190, 0x801959F8], [0x801932F4, 0x80195B5C], [0x80193468, 0x80195CD0]]
+undecompiled = [[0x80192290, 0x80194AF8], [0x801922B0, 0x80194B18], [0x801922D0, 0x80194B38], [0x80192338, 0x80194BA0], [0x80192340, 0x80194BA8], [0x80192390, 0x80194BF8], [0x801923B0, 0x80194C18], [0x801925D0, 0x80194E38], [0x801928C4, 0x8019512C], [0x80192C1C, 0x80195484], [0x80192CC0, 0x80195528], [0x80192FA0, 0x80195808], [0x80193190, 0x801959F8], [0x801932F4, 0x80195B5C], [0x80193468, 0x80195CD0]]
 # Where the original placed the texts of these functions -> [GGTE01, GGTP01].
-sections = { ".sbss2" = [0x80660298, 0x806673E0], ".rodata" = [0x8020E7D8, 0x80214EE0], ".sdata" = [0x8065AB80, 0x80661A18], ".sdata2" = [0x8065F508, 0x80666650] }
+sections = { ".rodata" = [0x8020E7D8, 0x80214EE0], ".sbss2" = [0x80660298, 0x806673E0], ".sdata" = [0x8065AB80, 0x80661A18], ".sdata2" = [0x8065F508, 0x80666650] }
 
 [[unit]]
 name = "game/system/cgxstate.cpp"
@@ -1746,3 +1746,97 @@ externals = {  }
 undecompiled = [[0x80060118, 0x80061E00]]
 # Where the original placed the texts of these functions -> [GGTE01, GGTP01].
 sections = { ".sdata2" = [0x8065C480, 0x80663320] }
+
+[[unit]]
+name = "game/system/csprite.cpp"
+source = "games/chibi-robo/decomp/src/game/system/csprite.cpp"
+includes = ["runtime/core"]
+compiler = "GC/2.7"
+flags = ["base", "system"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x8019BB04, 0x8019C100], GGTP01 = [0x8019E37C, 0x8019E978] }
+functions = { CSprite_Init = [0x8019BB04, 0x8019E37C] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { PSMTXRotRad = [0x8016BB9C, 0x8016E44C], PSMTXScale = [0x8016BE10, 0x8016E6C0], PSMTXTrans = [0x8016BDDC, 0x8016E68C], sprite_default_centre = [0x8020EC80, 0x80215388] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x8019BC60, 0x8019E4D8], [0x8019BF04, 0x8019E77C]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".rodata" = [0x8020EC80, 0x80215388] }
+
+[[unit]]
+name = "game/system/ctile.cpp"
+source = "games/chibi-robo/decomp/src/game/system/ctile.cpp"
+includes = ["runtime/core"]
+compiler = "GC/2.7"
+flags = ["base", "system"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x8019C100, 0x8019C74C], GGTP01 = [0x8019E978, 0x8019EFC4] }
+functions = { CTile_Init = [0x8019C100, 0x8019E978] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { PSMTXRotRad = [0x8016BB9C, 0x8016E44C], PSMTXScale = [0x8016BE10, 0x8016E6C0], PSMTXTrans = [0x8016BDDC, 0x8016E68C], tile_default_centre = [0x8020EC04, 0x8021530C] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x8019C258, 0x8019EAD0], [0x8019C54C, 0x8019EDC4]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".rodata" = [0x8020EC04, 0x8021530C] }
+
+[[unit]]
+name = "game/system/screentex.cpp"
+source = "games/chibi-robo/decomp/src/game/system/screentex.cpp"
+includes = ["runtime/core"]
+compiler = "GC/2.7"
+flags = ["base", "system"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801A66A4, 0x801A7E5C], GGTP01 = [0x801A8F1C, 0x801AA6D4] }
+functions = { ScreenNoise_Update = [0x801A7C40, 0x801AA4B8] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { rand = [0x80158A14, 0x8015B2C4] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801A66A4, 0x801A8F1C]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".sdata2" = [0x8065F810, 0x80666958] }
+
+[[unit]]
+name = "game/system/screentex8.cpp"
+source = "games/chibi-robo/decomp/src/game/system/screentex8.cpp"
+includes = ["runtime/core"]
+compiler = "GC/2.7"
+flags = ["base", "system"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801A7E5C, 0x801A886C], GGTP01 = [0x801AA750, 0x801AB0EC] }
+functions = { ScreenOutline_Init = [0x801A7E5C, 0x801AA750], ScreenBlur_Update = [0x801A87A0, 0x801AB020] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { HeapAllocNamed = [0x80191E04, 0x8019466C], outline_first_color = [0x8065F7BC, 0x80666904], outline_fourth_color = [0x806602D4, 0x8066741C], outline_second_color = [0x8065F7C0, 0x80666908], outline_third_color = [0x8065F7C4, 0x8066690C] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x801A7FC4, 0x801AA8B8], [0x801A82F0, 0x801AABE4], [0x801A839C, 0x801AAC5C]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".rodata" = [0x8020F150, 0x80215858], ".sdata2" = [0x8065F7BC, 0x80666904] }
+
+[[unit]]
+name = "game/system/screentex16.cpp"
+source = "games/chibi-robo/decomp/src/game/system/screentex16.cpp"
+includes = ["runtime/core"]
+compiler = "GC/2.7"
+flags = ["base", "system"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x801A886C, 0x801A8924], GGTP01 = [0x801AB168, 0x801AB220] }
+functions = { ScreenBlur_Init = [0x801A886C, 0x801AB168] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { HeapAllocNamed = [0x80191E04, 0x8019466C] }
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".sdata2" = [0x8065F7DC, 0x80666924] }
+
+[[unit]]
+name = "game/msgdraw.cpp"
+source = "games/chibi-robo/decomp/src/game/msgdraw.cpp"
+includes = ["runtime/core"]
+compiler = "GC/2.7"
+flags = ["base", "game"]
+# Bounds read from the order of the unit's code and data in both versions; only the functions decompiled so far are listed.
+text = { GGTE01 = [0x80084C78, 0x80086F24], GGTP01 = [0x80086ADC, 0x80088E80] }
+functions = { MessageText_Init = [0x80085B34, 0x80087A30] }
+# Names of the source that are not in the version's map -> [GGTE01, GGTP01] [hypothesis on the names].
+externals = { CTexObj_InitFromEntry = [0x801A0554, 0x801A2DCC], MainGame = [0x8025C400, 0x80263000], PSMTXScale = [0x8016BE10, 0x8016E6C0], PSMTXTrans = [0x8016BDDC, 0x8016E68C], __float_nan = [0x8065AB80, 0x80661A18], message_window_color = [0x80225450, 0x8022BE50], message_window_first_offset = [0x80208ED0, 0x8020F858] }
+# Functions of the unit not decompiled yet (bounds only).
+undecompiled = [[0x80084C78, 0x80086ADC], [0x80084DC0, 0x80086C24], [0x80085444, 0x80087340], [0x80086484, 0x80088380], [0x800869AC, 0x800888A8]]
+# Where the original placed the texts of these functions -> [GGTE01, GGTP01].
+sections = { ".rodata" = [0x8020917C, 0x8020FB04], ".sdata2" = [0x8065D048, 0x80664160] }

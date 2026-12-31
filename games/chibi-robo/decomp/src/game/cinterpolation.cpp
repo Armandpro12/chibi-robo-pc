@@ -14,6 +14,7 @@
 extern "C" {
 f32 CInterpolationEaseInOut_GetValue(EaseInOutState* interpolation);
 s32 CInterpolationEaseInOut_Update(EaseInOutState* interpolation, f32 elapsed_time);
+u8 CInterpolationEaseInOut_UpdateTimes(EaseInOutState* interpolation, u32 count, f32 elapsed_time);
 s32 CInterpolationEaseInOut_Start(EaseInOutState* interpolation, f32 value, f32 target, f32 duration);
 }
 #endif
@@ -53,6 +54,20 @@ s32 CInterpolationEaseInOut_Update(PTR(EaseInOutState) interpolation, f32 elapse
     else
         interpolation->value = INTERPOLATION_FMADDS(interpolation->speed, elapsed_time, interpolation->value);
     return interpolation->remaining_time <= 0.0f;
+}
+
+// Moves the value `count` times by `elapsed_time`, or until the time is over. Returns 1 if it is over, else 0.
+u8 CInterpolationEaseInOut_UpdateTimes(PTR(EaseInOutState) interpolation, u32 count, f32 elapsed_time)
+{
+    u8 is_over = 0;
+    u32 i;
+
+    for (i = 0; GC_TAKEN(i < count); i++) {
+        is_over = GC_VIRTUAL_CALL(interpolation, Update)(elapsed_time);
+        if (GC_TAKEN(is_over == 1))
+            break;
+    }
+    return is_over;
 }
 
 // Starts from `value`, without speed, toward `target`. Returns 0, with nothing changed, if `duration` is not positive,
