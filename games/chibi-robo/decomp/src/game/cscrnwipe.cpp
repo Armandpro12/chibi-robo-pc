@@ -77,8 +77,8 @@ extern s32 frames_per_second;
 #endif
 }
 
-// The wipes are drawn (see cscrnwipe_exports.cpp).
-#define CSCRNWIPE_DRAWS 1
+// The two functions cscrnwipe_exports.cpp leaves out are compiled.
+#define CSCRNWIPE_DRAWS_ELLIPSES 1
 // The bdnz of a copy the original compiler makes with a loop (marked by the companion).
 #define COPY_LOOP_PATH(turns) ((void)0)
 // A float to an unsigned word: the original compiler calls its library's __cvt_fp2unsigned.
@@ -189,7 +189,6 @@ static inline bool SizeIsStill(PTR(CScrnWipe) wipe)
     return GC_FALLS_THROUGH(0.0f == wipe->size_speed.x) && GC_FALLS_THROUGH(0.0f == wipe->size_speed.y);
 }
 
-#if CSCRNWIPE_DRAWS
 // --- drawing of the wipes -------------------------------------------------------------------------------------------
 
 #define SCREEN_WIDTH 640.0f
@@ -286,6 +285,7 @@ static inline void EndMask(PTR(CGame) game)
     CGXPixel_SetZMode(game->pixel_settings, 1, GX_ALWAYS, 1);
 }
 
+#if CSCRNWIPE_DRAWS_ELLIPSES
 // How much larger than the wipe's size the ellipses of a column are: they grow towards the middle of the screen.
 static inline f32 DotGrowth(s32 column, f32 column_count)
 {
@@ -318,6 +318,7 @@ void CScrnWipeCustom_Draw(PTR(CScrnWipeCustom) wipe, PTR(CGame) game, s32 writes
         EndWipe(game, shapes, wipe, writes_depth);
     }
 }
+#endif
 
 // Slot 3 of the vtable: the shape is the wipe's texture.
 void CScrnWipeTex_Draw(PTR(CScrnWipeTex) wipe, PTR(CGame) game, s32 writes_depth)
@@ -424,6 +425,7 @@ void CScrnWipeTile_Draw(PTR(CScrnWipeTile) wipe, PTR(CGame) game, s32 writes_dep
     }
 }
 
+#if CSCRNWIPE_DRAWS_ELLIPSES
 #define ELLIPSE_EDGE_WIDTH 32.0f
 #define ELLIPSE_SIDE_ANGLE 0.09817477f // 2 * pi / ELLIPSE_SIDE_COUNT
 
@@ -561,7 +563,6 @@ void CScrnWipe_Clear(PTR(CScrnWipe) wipe)
     ClearWipe(wipe);
 }
 
-#if CSCRNWIPE_DRAWS
 static inline bool HasColor(PTR(CScrnColor) color)
 {
     return GC_TAKEN(0.0f != color->value_a.red) || GC_TAKEN(0.0f != color->value_a.green) ||
@@ -585,7 +586,6 @@ void CScrnColor_Draw(PTR(CScrnColor) color, PTR(CGame) game)
         DrawCorners(game, word, corners);
     }
 }
-#endif
 
 void CScrnColor_Update(PTR(CScrnColor) color, u32 frames)
 {

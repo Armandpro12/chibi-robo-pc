@@ -87,3 +87,20 @@ hsd_tev_stage_to_num	2b	-
 hsd_tex_coord_id_to_num	2b	-
 hsd_state_register_tex_gen	2b	-
 hsd_state_assign_tev	2b	-
+draw_context_draw_vertex_arrays	12	fields of DrawContext 4 bytes further in GGTP01 (VERSION in cdraw.h)
+draw_context_init	12	fields of DrawContext 4 bytes further in GGTP01 (VERSION in cdraw.h)
+draw_context_init_channel	12	fields of DrawContext 4 bytes further in GGTP01 (VERSION in cdraw.h)
+draw_context_init_pixel	12	fields of DrawContext 4 bytes further in GGTP01 (VERSION in cdraw.h)
+draw_context_init_tev	12	fields of DrawContext 4 bytes further in GGTP01 (VERSION in cdraw.h)
+draw_context_set_scale	12	fields of DrawContext 4 bytes further in GGTP01 (VERSION in cdraw.h)
+c_scrn_wipe_start	12	the number of frames in a second is read from a variable in GGTP01 (VERSION in cscrnwipe.cpp)
+c_scrn_wipe_start_one_color	12	the number of frames in a second is read from a variable in GGTP01 (VERSION in cscrnwipe.cpp)
+c_scrn_color_draw	12	fields of CGame 4 bytes further in GGTP01 (VERSION in main_game.h)
+c_scrn_wipe_custom_draw	12	fields of CGame 4 bytes further in GGTP01 (VERSION in main_game.h)
+c_scrn_wipe_draw	12	fields of CGame 4 bytes further in GGTP01 (VERSION in main_game.h)
+c_scrn_wipe_tex_draw	12	fields of CGame 4 bytes further in GGTP01 (VERSION in main_game.h)
+c_scrn_wipe_tile_draw	12	fields of CGame 4 bytes further in GGTP01 (VERSION in main_game.h)
+menu_draw_frame	12	fields of CGame 4 bytes further in GGTP01 (VERSION in main_game.h)
+menu_draw_number	12	fields of CGame 4 bytes further in GGTP01 (VERSION in main_game.h)
+menu_draw_time	12	fields of CGame 4 bytes further in GGTP01 (VERSION in main_game.h)
+x_obj_draw_shadow	12	fields of CGame 4 bytes further in GGTP01 (VERSION in main_game.h)

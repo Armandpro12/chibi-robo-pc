@@ -8,9 +8,6 @@
 
 namespace game_cdraw {
 
-// DrawContext_DrawVertexArrays is not built here yet: the European address of a function it calls is not proven.
-#define CDRAW_DRAWS_VERTEX_ARRAYS 0
-
 // The vtables that the inline constructors of game.h store.
 #define CDRAW_VTABLE(name, id, words) constexpr gc::global<gc::array<BE(u32), words>, id> name{};
 CDRAW_VTABLE(CVec_vtable, global_id::cvec_vtable, 0x3)
@@ -137,6 +134,19 @@ CDRAW_GUEST(void, GXSetPixelFmt, global_id::gx_set_pixel_fmt)
 CDRAW_GUEST(void, GXSetClipMode, global_id::gx_set_clip_mode)
 CDRAW_GUEST(void, HSD_ZListSetSortModes, global_id::hsd_zlist_set_sort_modes)
 CDRAW_GUEST(void, HSD_SetRenderPixelFormat, global_id::hsd_set_render_pixel_format)
+CDRAW_GUEST(void, Draw_SetVertexFormat, global_id::draw_set_vertex_format)
+CDRAW_GUEST(void, PrimitiveTransform_Init, global_id::primitive_transform_init)
+CDRAW_GUEST(void, Primitive_DrawLitVertexArrays, global_id::primitive_draw_lit_vertex_arrays)
+CDRAW_GUEST(void, Primitive_DrawVertexArrays, global_id::primitive_draw_vertex_arrays)
+CDRAW_GUEST(void, HSD_StateInvalidate, global_id::hsd_state_invalidate)
+CDRAW_GUEST(void, HSD_StateSetPointSize, global_id::hsd_state_set_point_size)
+CDRAW_GUEST(void, HSD_StateSetCullMode, global_id::hsd_state_set_cull_mode)
+CDRAW_GUEST(void, HSD_StateSetLineWidth, global_id::hsd_state_set_line_width)
+CDRAW_GUEST(void, HSD_SetupPEMode, global_id::hsd_setup_pe_mode)
+CDRAW_GUEST(void, HSD_SetupChannelAll, global_id::hsd_setup_channel_all)
+CDRAW_GUEST(void, HSD_SetupTevStageAll, global_id::hsd_setup_tev_stage_all)
+CDRAW_GUEST(void, GXSetNumTexGens, global_id::gx_set_num_tex_gens)
+CDRAW_GUEST(void, GXSetTexCoordGen2, global_id::gx_set_tex_coord_gen2)
 #undef CDRAW_GUEST
 
 // The structures passed by value go to the call's guest frame, except the two bytes of PixelDstAlpha, which are not
@@ -227,6 +237,7 @@ GC_DECOMP_EXPORT(ct_13_sprite_and_tile_fv,
                  gcsrc::constructor_entry<&game_cdraw::SpriteAndTile::gc_construct_SpriteAndTile>::call,
                  gc::abi::flag_none);
 GC_DECOMP_EXPORT(draw_context_set_scale, game_cdraw::DrawContext_SetScale, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(draw_context_draw_vertex_arrays, game_cdraw::DrawContext_DrawVertexArrays, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(draw_context_init_channel, game_cdraw::DrawContext_InitChannel, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(draw_context_init_tev, game_cdraw::DrawContext_InitTev, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(draw_context_init_pixel, game_cdraw::DrawContext_InitPixel, gc::abi::flag_path_marked);

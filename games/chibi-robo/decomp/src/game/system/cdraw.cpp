@@ -96,8 +96,6 @@ extern const GXColor draw_alpha1_material;
 #define INLINED_VALUE(type) type
 // The call of DrawContext_InitChannel, which makes these copies.
 #define CALL_INIT_CHANNEL DrawContext_InitChannel
-// DrawContext_DrawVertexArrays is compiled (see cdraw_exports.cpp).
-#define CDRAW_DRAWS_VERTEX_ARRAYS 1
 #endif
 
 // Values of the graphics library.
@@ -158,7 +156,6 @@ void DrawContext_SetScale(PTR(DrawContext) self, f32 scale)
         self->second_scale = scale;
 }
 
-#if CDRAW_DRAWS_VERTEX_ARRAYS
 // Gives the library the settings of the pixel engine that have changed.
 static inline void ApplyPixel(PTR(CGXPixel) pixel)
 {
@@ -234,7 +231,6 @@ void DrawContext_DrawVertexArrays(PTR(DrawContext) self, u32 primitive, PTR(Mtx3
     else
         Primitive_DrawVertexArrays(GC_ADDRESS_OF(self->vertex_arrays), view, positions, colors, count, primitive);
 }
-#endif
 
 // A colour read as one word, from its address.
 #define COLOR_WORD(address) (*GC_PTR_CAST(const BE(u32), address))

@@ -12,8 +12,8 @@
 #include "menu.h"
 
 #if GC_ORIGINAL_COMPILER
-// The functions menu_exports.cpp leaves out are compiled.
-#define MENU_DRAWS 1
+// The function menu_exports.cpp leaves out is compiled.
+#define MENU_DRAWS_FRAME 1
 
 extern "C" {
 void MenuStageSelect_Init(MenuStageSelect* self);
@@ -104,7 +104,6 @@ s32 Menu_IndexOfLatest(s64 first, s64 second, s64 third)
 
 // --- what the menus draw --------------------------------------------------------------------------------------------
 
-#if MENU_DRAWS
 #include "display_texture.h"
 
 // The constructor of the local textures.
@@ -122,6 +121,7 @@ enum { GX_MODULATE = 0, GX_PASSCLR = 4 };
 #define DIGIT_TOP_CLEAR 0xEFEBC500u
 #define DIGIT_BOTTOM_CLEAR 0xEDA83600u
 
+#if MENU_DRAWS_FRAME
 static inline void SetFrameVertex(FrameVertices& frame, const FramePositions& first_positions, s32 i, f32 x, f32 y,
                                   u32 color)
 {
@@ -206,6 +206,7 @@ void Menu_DrawFrame(f32 opacity)
     DrawFrameLine(WHITE_CLEAR, line_color, far_left, left, bottom);
     DrawFrameLine(line_color, WHITE_CLEAR, right, far_right, bottom);
 }
+#endif
 
 // The textures of the display's file, by number.
 enum {
@@ -412,7 +413,6 @@ void Menu_DrawNumber(s32 icon, s32 number, f32 x, f32 y, f32 opacity, f32 slide)
         CGXTev_SetPreset(MainGame.tev_settings, GX_PASSCLR);
     }
 }
-#endif
 
 // Slot 2 of the vtable: the state of any menu when it opens [hypothesis], then the word of this one.
 void MenuSave_Reset(PTR(MenuSave) self)
