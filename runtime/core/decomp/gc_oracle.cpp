@@ -225,9 +225,9 @@ struct function_state {
     // reference of the comparison is the recompiled original.
     u64 fmadds_dolphin_divergent = 0;
     // Compared calls (real and synthetic): what was accepted in the original's frame with less than a comparison by value
-    // (gc_oracle_compare.h frame_pairs): words compared as pointers, objects known only by a pointer to them.
-    // Information only.
-    u64 frame_pointer_words = 0, frame_objects_by_pointer = 0;
+    // (gc_oracle_compare.h frame_pairs): words compared as pointers, objects known only by a pointer to them,
+    // arguments that point inside an object. Information only.
+    u64 frame_pointer_words = 0, frame_objects_by_pointer = 0, frame_arguments_inside = 0;
     // Calls made to a callee whose stack arguments are not known: a word left out is not seen (gc_oracle_stack.h).
     u64 stack_words_unchecked = 0;
     u64 stored = 0;        // cases written
@@ -1174,6 +1174,7 @@ void report_at_exit() {
                      "\"path_mismatches\":%llu,\"synthetic_path_checked\":%llu,\"synthetic_path_mismatches\":%llu,"
                      "\"prefix_checked\":%llu,\"prefix_mismatches\":%llu,"
                      "\"frame_pointer_words\":%llu,\"frame_objects_by_pointer\":%llu,"
+                     "\"frame_arguments_inside\":%llu,"
                      "\"stack_words_unchecked\":%llu,",
                      f.name, s_version, static_cast<unsigned>(f.address), static_cast<unsigned>(f.size),
                      static_cast<unsigned long long>(f.calls), static_cast<unsigned long long>(f.compared),
@@ -1206,6 +1207,7 @@ void report_at_exit() {
                      static_cast<unsigned long long>(f.prefix_mismatches),
                      static_cast<unsigned long long>(f.frame_pointer_words),
                      static_cast<unsigned long long>(f.frame_objects_by_pointer),
+                     static_cast<unsigned long long>(f.frame_arguments_inside),
                      static_cast<unsigned long long>(f.stack_words_unchecked));
         print_block_list(s_out, "blocks", f.blocks, nullptr);
         print_u64_list(s_out, "block_hits", f.block_hits);
@@ -1719,6 +1721,7 @@ bool compare_call(GcrtCpu* g, function_state& f, void (*invoke)(const registers&
     f.fmadds_dolphin_divergent += fmadds_divergent;
     f.frame_pointer_words += s_frame_pairs.pointer_words;
     f.frame_objects_by_pointer += s_frame_pairs.by_pointer;
+    f.frame_arguments_inside += s_frame_pairs.inside;
     for (std::size_t i = 0; i < f.call_blocks.size(); i++) {
         f.block_hits[i] += f.call_blocks[i];
         if (synthetic)
@@ -2158,9 +2161,11 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
     // Then the pointers inside a slot, once the objects given by their first byte are paired.
     for (const oracle::frame_pointee& p : k.pointees) {
         const u32 value = values[p.reg];
-        if (!((argument_gprs >> p.reg) & 1u) || guest_frame::slot_size(value) || (value & 0xC0000000u) != 0x80000000u)
+        if (!((argument_gprs >> p.reg) & 1u) || guest_frame::slot_size(value))
             continue;
-        if (const oracle::pointee_pair* object = s_frame_pairs.given_inside(p.address, oracle::canonical_address(value)))
+        if (value != oracle::canonical_address(value) || original_values[p.reg] != p.address)
+            continue; // not two cached-memory addresses (as frame_pairs::translate)
+        if (const oracle::pointee_pair* object = s_frame_pairs.given_inside(p.address, value, k.frame.start))
             arguments[p.reg] = *object;
     }
     for (unsigned r = 3; r < argument_count; r++) {

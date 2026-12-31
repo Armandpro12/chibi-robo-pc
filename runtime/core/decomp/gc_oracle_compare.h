@@ -230,7 +230,7 @@ template <class ReadWord> inline fpu_switch pending_fpu_switch(bool fpu_on, Read
 // address a callee gets, as a pointer into its own frame; the decompiled version as a pointer to a slot of a guest
 // frame. The two addresses differ by construction, so such an argument is compared by the bytes it points to, over the
 // whole slot. A pointer past the first byte of a slot (an element of an array, a field) counts as one to that object
-// only if an argument gave its first byte before, or gives it at this call (frame_pairs::given_inside). At each call of the original with such an argument ([r1 at the call, entry r1)), the original's frame is
+// only if an argument gave its first byte before (the slot being still open), or gives it at this call (frame_pairs::given_inside). At each call of the original with such an argument ([r1 at the call, entry r1)), the original's frame is
 // kept, with the bytes the original (or a callee before) wrote during this run marked `defined`: only those are
 // compared (a local the callee only writes holds stack garbage on both sides), and of those not the ones the callee
 // wrote before it read them (`first`): what they held says nothing to it, and both sides hold its value afterwards.
@@ -301,6 +301,7 @@ public:
     u64 pointer_words = 0; // words of an argument's object compared as pointers (compare_pointee)
     u64 by_pointer = 0;    // objects paired by a pointer to them and never an argument while paired: neither their
                            // contents nor the offset of that first pointer are checked
+    u64 inside = 0;        // arguments that point inside an object, past its first byte (given_inside)
     u32 call = 0;          // the call being compared (its number), for pointee_pair::used
     void clear() noexcept { *this = {}; }
     // Keeps the pairs for which `open(pair)` is true.
@@ -349,11 +350,15 @@ public:
     // the pair already known, by an argument that gave the object's first byte, if the two pointers are at the same place
     // of it. The offset is never taken at its word: with no such pair, or another offset, the two addresses are the
     // difference. An integer of the original equal to such an address is taken for a pointer, as in compare_pointee: a
-    // decompiled version that passes exactly its translation is accepted. Marks the object as given to the callee of
-    // this call.
-    const pointee_pair* given_inside(u32 original, u32 decompiled) {
+    // decompiled version that passes exactly its translation is accepted. A pair holds as long as its slot is open, even
+    // if the original has given the place to another local since: the contents, compared as for any argument, tell then.
+    // `low`: the lowest address of the frame at this call (frame_snapshot::start), under which nothing is kept. Counts
+    // the argument (`inside`), and marks the object as given to the callee of this call.
+    const pointee_pair* given_inside(u32 original, u32 decompiled, u32 low) {
         for (pointee_pair& k : pairs_)
-            if (k.argument && holds(k, original) && original - k.original == decompiled - k.decompiled) {
+            if (k.argument && k.original >= low && holds(k, original) &&
+                original - k.original == decompiled - k.decompiled) {
+                inside++;
                 k.used = call;
                 k.reached = call + 1u;
                 return &k;

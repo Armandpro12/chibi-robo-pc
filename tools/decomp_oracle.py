@@ -707,7 +707,7 @@ def cmd_hash(args) -> int:
 
 # --- report and promotion --------------------------------------------------------------------------------------------
 
-FRAME_COUNTERS = ("frame_pointer_words", "frame_objects_by_pointer")
+FRAME_COUNTERS = ("frame_pointer_words", "frame_objects_by_pointer", "frame_arguments_inside")
 
 
 def new_aggregate(rec: dict) -> dict:
@@ -1686,9 +1686,10 @@ def cmd_report(args) -> int:
                           f"outside the DOL): a word left out there is not seen, to be read in the source: "
                           f"{a['stack_words_unchecked']}")
                 if a["frame_counters_unknown"] or any(a[k] for k in FRAME_COUNTERS):
-                    words, objects = (a[k] for k in FRAME_COUNTERS)
+                    words, objects, inside = (a[k] for k in FRAME_COUNTERS)
                     known = (f"{words} words compared as pointers (translated), {objects} objects known only by a "
-                             f"pointer to them (contents and first offset not checked)")
+                             f"pointer to them (contents and first offset not checked), {inside} arguments that "
+                             f"point inside an object given by its first byte (same place required)")
                     old = a["frame_counters_unknown"]
                     print(f"{'':44}original's stack frame, information only: "
                           + (f"unknown in {old} of {a['runs']} runs (oracle executable older than these counters)"
