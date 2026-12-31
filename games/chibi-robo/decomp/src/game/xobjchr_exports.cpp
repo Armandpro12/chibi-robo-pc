@@ -14,10 +14,9 @@
 namespace game_xobjchr {
 
 // Not built here yet: SpiralStreaks_Draw, the European address of CGame_DrawDisc is not proven (to build once
-// it is: tools/decomp_callees.py); SpinEffect_Update, whose two versions are not of the same length: to build once
-// tools/decomp_globals.py compares the places where such a function calls fmod.
+// it is: tools/decomp_callees.py).
 #define CHR_DRAWS_STREAKS 0
-#define CHR_UPDATES_SPIN_EFFECT 0
+#define CHR_UPDATES_SPIN_EFFECT 1
 
 // The vtables come before the headers: their inline constructors store them.
 #include "xobj_guest.h"
@@ -152,6 +151,10 @@ XOBJCHR_GUEST(s32, ChrTarget_IsSubtype38, global_id::chr_target_is_subtype38)
 XOBJCHR_GUEST(s32, ChrTarget_RaisesSpeed, global_id::chr_target_raises_speed)
 XOBJCHR_GUEST(s32, XObj_GetFloorKindAt, global_id::x_obj_get_floor_kind_at)
 #undef XOBJCHR_GUEST
+constexpr gc::guest_function<global_id::msl_fmod> fmod_function{};
+static f64 fmod(f64 value, f64 divisor) {
+    return gcsrc::call_guest<f64>(fmod_function.address(), value, divisor);
+}
 
 // Assertions stop the game.
 constexpr gc::guest_function<global_id::msl_assert> msl_assert{};
@@ -308,6 +311,7 @@ GC_DECOMP_EXPORT(keyed_values_read_items, game_xobjchr::KeyedValues_ReadItems, g
 GC_DECOMP_EXPORT(keyed_values_read_stage, game_xobjchr::KeyedValues_ReadStage, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(keyed_values_update, game_xobjchr::KeyedValues_Update, gc::abi::flag_none);
 GC_DECOMP_EXPORT(keyed_values_init, game_xobjchr::KeyedValues_Init, gc::abi::flag_none);
+GC_DECOMP_EXPORT(spin_effect_update, game_xobjchr::SpinEffect_Update, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_chr_get_floor_kind, game_xobjchr::XObjChr_GetFloorKind, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_chr_set_part_hidden, game_xobjchr::XObjChr_SetPartHidden, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_chr_set_three_parts_hidden, game_xobjchr::XObjChr_SetThreePartsHidden,

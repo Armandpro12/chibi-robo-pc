@@ -1088,7 +1088,7 @@ keyed_values_read_items	dol	8009C398	8009E754	0x548	unverified	-
 keyed_values_read_stage	dol	8009C8E0	8009EC9C	0x5C0	unverified	-
 keyed_values_update	dol	8009CEA0	8009F25C	0x34	unverified	-
 keyed_values_init	dol	8009CED4	8009F290	0x60	unverified	-
-spin_effect_update	dol	8009D600	8009F9BC	0x178	disabled	-	0x1E8
+spin_effect_update	dol	8009D600	8009F9BC	0x178	unverified	-	0x1E8
 x_obj_chr_get_floor_kind	dol	8009DAA8	8009FED8	0x1DC	unverified	-
 x_obj_chr_set_part_hidden	dol	800A2E88	800A52B8	0x264	unverified	-
 x_obj_chr_set_three_parts_hidden	dol	800A30EC	800A551C	0x5FC	unverified	-
@@ -1143,3 +1143,20 @@ c_camera_action_map_set_angles_from_target	dol	8013A8D4	8013D094	0x288	disabled	
 c_camera_action_map_find_area	dol	8013BB00	8013E2E4	0x1E4	unverified	-
 find_box_hits	dol	8013D804	8013FFE8	0x468	unverified	-
 notice_screen_draw	dol	80026CB0	80027150	0x878	disabled	-
+microphone_measure_level	dol	8000A560	8000A580	0x118	unverified	-
+c_game_draw_movie	dol	8000BE38	8000BE74	0x560	unverified	-
+c_camera_set_vec_a4_from	dol	8000F8F4	8000F950	0x38	disabled	-
+c_camera_action_area_prepare_game_work	dol	8001160C	80011734	0x28	disabled	-
+c_game_parse_stage_data	dol	80013580	8001375C	0xCC	disabled	-
+fb_subwin_update	dol	800148C0	80014A9C	0xA4	unverified	-	0xF0
+c_camera_set_vec94_from	dol	800150D8	80015328	0x38	disabled	-
+c_camera_action_set_vec_a_from	dol	80015DF0	800160B0	0x38	disabled	-
+c_camera_action_set_vec_b_from	dol	80015E38	800160F8	0x38	disabled	-
+c_camera_action_set_vec_c_from	dol	80015E80	80016140	0x38	disabled	-
+c_vector_ease_in_out_interpolation_start	dol	80016264	80016524	0xD8	disabled	-
+c_vector_ease_in_out_interpolation_update_steps	dol	8001633C	800165FC	0xE0	disabled	-
+c_vector_ease_in_out_interpolation_get_value	dol	800164D0	80016790	0xBC	disabled	-
+c_interpolation_ease_out_divide_update_steps	dol	80016BC8	80016E88	0x84	disabled	-
+scene_lights_init_second_set	dol	8001CEFC	8001D284	0xD4	disabled	-
+scene_lights_init_main_set	dol	8001CFD0	8001D358	0x1D0	disabled	-
+draw_context_set_up_for_game	dol	8001D51C	8001D8C8	0x384	disabled	-	0x3BC
