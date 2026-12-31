@@ -58,8 +58,11 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
   4. for every function of used_by: its original code in that version references an address inside the row
      (r13/r2 + displacement, an absolute address built by lis then a D-form instruction, as the code scanner below
      finds them), and the references fall at the same instruction offsets in every version (so the two addresses
-     are the same global of the same function, the displacements compared per version); for a row of kind
-     function, the references are the branches (bl, b, bc with or without link) whose target is the row's address;
+     are the same global of the same function, the displacements compared per version). A function whose size in the
+     version is declared different (`pal_size` and the like, [decomp.size_columns]) cannot have the same offsets: its
+     references must be as many, in the same order, at the same offset in the global, and each one must be aligned with
+     its counterpart, in a run of equal instructions of the two codes, addresses masked (aligned_references). For a
+     row of kind function, the references are the branches (bl, b, bc with or without link) whose target is the row's address;
   5. every row, with or without used_by, must be referenced by the original at its start: some instruction of that
      version's code forms or branches to the row's START address, or a data word holds it (referenced_addresses; issue
      #86). An address
@@ -541,6 +544,22 @@ def branch_references(lay: Layout, address: int, size: int) -> list[Ref]:
     return out
 
 
+def aligned_references(ours: list[int], theirs: list[int], start: int, there: int, mine: list[tuple[int, int]],
+                       reference: list[tuple[int, int]]) -> bool:
+    """Rule 4 between two codes of different lengths (`ours` at `start`, `theirs` at `there`): are their references,
+    lists of (instruction offset, offset in the global), the same ones? As many, in the same order, at the same offset in the
+    global, each one facing its counterpart in an equal run of the two masked codes (difflib). A run of one
+    instruction proves nothing: a masked call is equal to any other call."""
+    import difflib
+    import symbols as sy  # noqa: E402
+    if [at for _, at in mine] != [at for _, at in reference]:
+        return False
+    a, b = sy.masked(theirs, there, 4 * len(theirs)), sy.masked(ours, start, 4 * len(ours))
+    facing = {4 * (x + i): 4 * (y + i) for x, y, n in difflib.SequenceMatcher(None, a, b, autojunk=False)
+              .get_matching_blocks() if n > 1 for i in range(n)}
+    return all(facing.get(old) == new for (new, _), (old, _) in zip(mine, reference))
+
+
 CALL_CLOBBERED = (0, *range(3, 13))  # the volatile registers of the PowerPC EABI (r2 and r13 are the bases)
 BLR = 0x4E800020
 
@@ -907,12 +926,16 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                     ref_refs = [r for r in scan(lays[ref], *there) if ra <= r.address < ra + row.size]
                     mine = [(r.offset, r.address - a) for r in refs]
                     theirs = [(r.offset, r.address - ra) for r in ref_refs]
-                    if mine != theirs:
+                    f = fns.table.get(user)
+                    resized = f is not None and f.size_in(version) != f.size_in(ref)
+                    if mine != theirs and not (resized and aligned_references(
+                            _words(lay.text, *here), _words(lays[ref].text, *there), here[0], there[0], mine, theirs)):
                         reasons.append(f"used_by {user}: the references differ from {ref} (instruction offset, "
                                        f"offset in the global: {version} {mine}, {ref} {theirs})")
                         continue
                     notes.append(f"{where}: {user} {version} {', '.join(r.text for r in refs)} = {ref} "
-                                 f"{', '.join(r.text for r in ref_refs)} (same instruction offsets)")
+                                 f"{', '.join(r.text for r in ref_refs)} "
+                                 f"({'same instruction offsets' if mine == theirs else 'aligned instructions'})")
         if not reasons:
             module = source.module
             if module not in referenced:

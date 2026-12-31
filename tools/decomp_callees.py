@@ -7,7 +7,9 @@ reason. An accepted pair can be recorded in the proof file; decomp_globals.py th
 pair again. The proof opens the call and nothing else: the callee stays `sized` in every count, neither enabled nor
 verified, and a wrong target seen by the oracle withdraws the pair (delete its line).
 
-A pair is accepted when all of this holds:
+There are two routes; the proof file says which one a pair took, and the pair is examined again by that one.
+
+Route `body`: the two codes are the same. A pair is accepted when all of this holds:
   level     the gap file gives this target address to this reference address, at level `sized`, and the pair is not in
             [decomp.callees_closed] (reference addresses, by version: pairs that a review keeps closed)
   callers   in every reference function of the DOL that calls the callee and whose own pair is `strong` or `graph`, the
@@ -36,12 +38,32 @@ call drops the volatile registers, memory and the stack are not followed. An arg
 call of the function in every caller kept by the `callers` rule gives it, in both versions (the same rule gives a caller
 its own arguments); a caller with the same code that gives another constant drops it.
 
+Route `callers`: the two codes really differ, and the callers alone give the address. All of this is required, `level` above
+included (a pair of [decomp.callees_closed] stays closed):
+  sites     every function of the DOL that calls the reference address, or whose counterpart calls the target address, is
+            compared with its counterpart when both make the same number of calls (direct ones, tail calls and calls
+            through a pointer), call by call: a call to one address must face a call to the other one, both ways. One
+            contradiction refuses. At least MIN_SITES sites, counted in callers whose own address is established, one of
+            them in a `strong` or `graph` caller. A caller whose own address is only deduced can refuse, never counts
+  others    a caller that makes another number of calls is listed, and its counterpart must call the target address; a
+            caller without a counterpart refuses, since it cannot show that call
+  interface both codes read the same argument registers and the same words of stack arguments, and their callers read the
+            same results (tools/decomp_interface.py, which says what it cannot see)
+  matched   (condition 4) at least one caller is written and `matched` in both versions in the table of byte matching
+            (decomp/matching.tsv, tools/mwcc_match.py diff --record), its unit naming the callee with exactly these two
+            addresses in matching.toml. The table is read as recorded: record it again after a change of source. Until such a caller
+            exists the pair is refused with "condition 4 not met yet". There is no circle: mwcc_match.py takes the
+            address from matching.toml, so a caller can be matched while its call is still closed here
+A caller opened by this route becomes `verified` only if the oracle of the version really ran and compared that call, not
+a synthetic case alone. Nothing enforces it here: `check` names these callers, for the report of the batch.
+
 What an accepted pair does not say: that the callee behaves the same (its writable data and its callees are not
 compared), that a data address without a row in the globals table is the right one (counted in the note), nor what the
-callers that are not kept, or that call through a pointer, give as arguments.
+callers that are not kept, or that call through a pointer, give as arguments. Calls from a REL module are not read. By the
+route `callers`, the differences between the two bodies are not examined at all.
 
 Proof file ([decomp] callee_proofs, relative to games/<game>/, in Git): header COLUMNS, one line per pair and version:
-addresses, SHA-256 of each code, callers used, note. No byte and no instruction of the game. A digest that no longer
+addresses, route, number of call sites that prove the address, SHA-256 of each code, callers used, note. No byte and no instruction of the game. A digest that no longer
 matches closes the call again.
 
 Usage: py -3 tools/decomp_callees.py <game> examine [<reference address> ...] [--version ID]   (default: every sized
@@ -64,11 +86,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import decomp_common as dc  # noqa: E402
 import decomp_globals as dg  # noqa: E402
+import decomp_interface as di  # noqa: E402
 import decomp_proof as dp  # noqa: E402
 import toolchain as tc  # noqa: E402
 
 LEVEL = "sized"
-COLUMNS = ["name", "version", "ref_addr", "target_addr", "ref_sha256", "target_sha256", "callers", "note"]
+BODY, CALLERS = ROUTES = ("body", "callers")
+MIN_SITES = 2
+COLUMNS = ["name", "version", "ref_addr", "target_addr", "route", "sites", "ref_sha256", "target_sha256", "callers",
+           "note"]
 LAYOUT_COLUMNS = ["global", "version", "ref_start", "ref_end", "shift", "reason"]
 FILE_HEADER = """\
 # Calls to recompiled functions opened by a proof (tools/decomp_callees.py, which says what is proven and writes this
@@ -84,6 +110,8 @@ MASK = 0xFFFFFFFF
 class Verdict:
     ref: int
     target: int
+    route: str = BODY
+    sites: int = 0                                    # calls that prove the address
     reasons: list[str] = field(default_factory=list)  # empty: accepted
     callers: list[int] = field(default_factory=list)  # strong or graph callers whose aligned calls all agree
     listed: list[str] = field(default_factory=list)   # branch targets without an established pair
@@ -129,6 +157,8 @@ def read_proofs(game_cfg: dict) -> dict[tuple[str, int], dict[str, str]]:
             int(row["target_addr"], 16)
         except ValueError:
             raise SystemExit(f"{where}: unreadable address")
+        if row["route"] not in ROUTES:
+            raise SystemExit(f"{where}: route {row['route']!r} unknown ({', '.join(ROUTES)})")
         if key in out:
             raise SystemExit(f"{where}: {row['version']} {row['ref_addr']} listed twice")
         out[key] = row
@@ -151,6 +181,31 @@ def read_shifts(game_cfg: dict, version: str) -> dict[str, list[tuple[int, int, 
         if any(start < e and s < end for s, e, _ in out[row["global"]]):
             raise SystemExit(f"{where}: overlaps another range of {row['global']}")
         out[row["global"]].append((start, end, shift))
+    return out
+
+
+def read_matched(game_cfg: dict, ref: str, version: str) -> dict[tuple[int, int], set[tuple[int, int]]]:
+    """{addresses of a function byte-matched in both versions: address pairs that its unit names} (DOL units), addresses
+    being (reference version, version): decomp/matching.tsv and matching.toml."""
+    import mwcc_match as mm  # noqa: E402
+    if not (game_cfg["_dir"] / "matching.toml").is_file():
+        return {}
+    cfg = mm.load(game_cfg["_dir"].name, str(game_cfg["_dir"] / "matching.toml"))
+    status: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    path = game_cfg["_dir"] / "decomp" / "matching.tsv"
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+        cells = line.split("\t")
+        if not line.startswith("#") and len(cells) > 3:
+            status[cells[1], cells[2], cells[0]].add(cells[3])
+    out: dict[tuple[int, int], set[tuple[int, int]]] = defaultdict(set)
+    for unit in mm.dol_units(cfg):
+        places = [mm.locations(cfg, unit, v) for v in (ref, version)]
+        ours, theirs = ({**p["externals"], **p["functions"]} for p in places)
+        named = {(a, theirs[n]) for n, a in ours.items()}
+        for symbol, a in places[0]["functions"].items():
+            b = places[1]["functions"][symbol]
+            if a and b and all(status.get((v, f"{x:08X}", symbol)) == {"matched"} for v, x in ((ref, a), (version, b))):
+                out[a, b] |= named
     return out
 
 
@@ -211,12 +266,26 @@ def address_flow(words: list[int], start: int, entry: dict[int, int]) -> list[di
     return [b or {} for b in before]
 
 
+def calls_in_order(words: list[int], start: int) -> list[int | None]:
+    """Target of each call of a function, None through a pointer: bl, blrl, bctrl, and the branches out of the function."""
+    out: list[int | None] = []
+    for i, w in enumerate(words):
+        op = w >> 26
+        if op in (16, 18):
+            target = dg._branch_target(w, start + 4 * i)
+            if w & 1 or not start <= target < start + 4 * len(words):
+                out.append(target)
+        elif op == 19 and (w >> 1) & 0x3FF in (16, 528) and w & 1:
+            out.append(None)
+    return out
+
+
 class Examiner:
     """Pairs of functions between the reference version and `version`."""
 
     def __init__(self, game_cfg: dict, version: str, lays: dict[str, dg.Layout], fns: dg.Functions,
                  rows: list[dg.Row]):
-        self.version, self.ref, self.lays, self.fns = version, fns.ref, lays, fns
+        self.game_cfg, self.version, self.ref, self.lays, self.fns = game_cfg, version, fns.ref, lays, fns
         self.known = fns.known(version)
         self.closed = {int(a, 16) for a in game_cfg.get("decomp", {}).get("callees_closed", {}).get(version, [])}
         rows = [r for r in rows if isinstance(r.addresses.get(self.ref), int)
@@ -232,6 +301,9 @@ class Examiner:
         self._callers: dict[int, set[int]] | None = None
         self._kept: dict[tuple[int, int], Verdict] = {}
         self._arguments: dict[tuple[int, int], tuple[dict[int, int], dict[int, int]]] = {}
+        self._calls: dict[int, tuple[list, list | None, bool, bool]] | None = None
+        self._programs: dict[str, di.Program] = {}
+        self._matched: dict[tuple[int, int], set[tuple[int, int]]] | None = None
 
     def words(self, version: str, address: int, size: int) -> list[int] | None:
         return dg._words(self.lays[version].text, address, size)
@@ -287,6 +359,7 @@ class Examiner:
             unaligned += len(calls) - agreeing
             if place[2] and agreeing:
                 v.callers.append(caller)
+                v.sites += agreeing
         if not v.callers:
             v.reasons.append("no strong or graph caller proves the address")
         v.notes.append(f"{len(v.callers)} callers agree, {unaligned} calls not aligned, {skipped} callers not established")
@@ -441,21 +514,121 @@ class Examiner:
                              f"table gives to {r.address:08X}")
         return int(row is None and other is None and not same_field and not (r.how == "r2" and r.width))
 
-    def examine(self, ref: int, target: int) -> Verdict:
-        kept = self.check_callers(ref, target)
-        v = Verdict(ref, target, list(kept.reasons), kept.callers, notes=list(kept.notes))
+    # route `callers`
+
+    def calls(self) -> dict[int, tuple[list, list | None, bool, bool]]:
+        """{reference function of the DOL: (its calls in order, those of its counterpart or None without one, is its
+        address in the version established, is it strong or graph)}."""
+        if self._calls is None:
+            self._calls = {}
+            for t in self.known.trans.values():
+                ours = self.words(self.ref, t.ref, t.ref_size) if t.ref_size else None
+                if ours is None:
+                    continue
+                target, how = dc.paired_address(t.ref, self.known.trans, self.known.gaps_by_ref)
+                size = self.size(self.version, target) if target else None
+                theirs = self.words(self.version, target, size) if size else None
+                gap = self.known.gaps_by_ref.get(t.ref)
+                self._calls[t.ref] = (calls_in_order(ours, t.ref), calls_in_order(theirs, target) if theirs else None,
+                                      not dc.is_gated(how), gap is not None and gap.level in dc.ESTABLISHED_LEVELS)
+        return self._calls
+
+    def size(self, version: str, address: int) -> int | None:
+        sizes = {s for s in self.fns.known(version).sizes.get(("dol", address), {}).values() if s}
+        return sizes.pop() if len(sizes) == 1 else None
+
+    def interface(self, version: str, address: int) -> di.Interface:
+        if version not in self._programs:
+            sizes = {a: self.size(version, a) for module, a in self.fns.known(version).sizes if module == "dol"}
+            self._programs[version] = di.Program(self.lays[version], {a: s for a, s in sizes.items() if s})
+        return self._programs[version].interface(address)
+
+    def matched(self) -> dict[tuple[int, int], set[tuple[int, int]]]:
+        if self._matched is None:
+            self._matched = read_matched(self.game_cfg, self.ref, self.version)
+        return self._matched
+
+    def check_sites(self, v: Verdict) -> None:
+        """Rules `sites` and `others`."""
+        strong = deduced = 0
+        others = []
+        for caller, (ours, theirs, established, kept) in sorted(self.calls().items()):
+            if caller == v.ref or not (v.ref in ours or (theirs and v.target in theirs)):
+                continue
+            if theirs is None:
+                v.reasons.append(f"caller {caller:08X} has no counterpart to show the call")
+            elif len(ours) != len(theirs):
+                found = ours.count(v.ref), theirs.count(v.target)
+                others.append(f"{caller:08X} ({len(ours)} and {len(theirs)} calls, {found[0]} and {found[1]} to the pair)")
+                if not found[1]:
+                    v.reasons.append(f"caller {caller:08X}, not comparable, never calls {v.target:08X} in {self.version}")
+            else:
+                wrong = [(a, b) for a, b in zip(ours, theirs) if (a == v.ref) != (b == v.target)]
+                if wrong:
+                    v.reasons.append(f"caller {caller:08X} contradicts the address: "
+                                     + " faces ".join(f"{x:08X}" if x is not None else "a pointer" for x in wrong[0]))
+                elif not established:
+                    deduced += ours.count(v.ref)
+                else:
+                    v.sites += ours.count(v.ref)
+                    v.callers.append(caller)
+                    strong += ours.count(v.ref) if kept else 0
+        if v.sites < MIN_SITES:
+            v.reasons.append(f"{v.sites} comparable call sites, {MIN_SITES} needed")
+        if not strong:
+            v.reasons.append("no comparable call site in a strong or graph caller")
+        v.notes.append(f"{v.sites} sites in {len(v.callers)} callers, {strong} of them in strong or graph callers, "
+                       f"{deduced} more in callers of a deduced address")
+        v.notes.append(f"callers not comparable: {', '.join(others) or 'none'}")
+
+    def check_interface(self, v: Verdict) -> None:
+        ours, theirs = self.interface(self.ref, v.ref), self.interface(self.version, v.target)
+        shown = [f"reads {' '.join(di.names(i.reads)) or 'nothing'}, perhaps {' '.join(di.names(i.possible)) or 'nothing'}, "
+                 f"stack {'not followed' if i.stack is None else ' '.join(f'+0x{o:X}' for o, _ in sorted(i.stack)) or 'none'}, "
+                 f"results {' '.join(di.names(i.results)) or 'none'}" for i in (ours, theirs)]
+        if ours != theirs:
+            v.reasons.append(f"different interfaces: {self.ref} {shown[0]}; {self.version} {shown[1]}")
+        elif ours.stack is None:
+            v.reasons.append("stack arguments not followed")
+        v.notes.append(shown[0])
+
+    def check_matched(self, v: Verdict) -> None:
+        found = [a for (a, b), named in sorted(self.matched().items()) if (v.ref, v.target) in named and a != v.ref
+                 and a in self.calls() and v.ref in self.calls()[a][0] and v.target in (self.calls()[a][1] or [])
+                 and dc.paired_address(a, self.known.trans, self.known.gaps_by_ref)[0] == b]
+        if not found:
+            v.reasons.append("condition 4 not met yet: no written caller is matched in both versions with this address")
+        v.notes.append(f"matched callers: {', '.join(f'{a:08X}' for a in found) or 'none'}")
+
+    # verdict
+
+    def examine(self, ref: int, target: int, route: str = BODY) -> Verdict:
+        v = Verdict(ref, target, route)
         gap = self.known.gaps_by_ref.get(ref)
-        if ref in self.closed:
-            v.reasons.insert(0, "closed by [decomp.callees_closed]")
         if gap is None or gap.level != LEVEL or gap.target != target:
-            v.reasons.insert(0, f"not the {LEVEL} address that the gap file gives to {ref:08X}")
-        sizes = {s for s in self.known.sizes.get(("dol", target), {}).values() if s}
-        t = self.known.trans.get(ref)
-        if t is None or len(sizes) != 1:
-            v.reasons.append("size not established by the symbol sources")
+            v.reasons.append(f"not the {LEVEL} address that the gap file gives to {ref:08X}")
+        if ref in self.closed:
+            v.reasons.append("closed by [decomp.callees_closed]")
+        if route == BODY:
+            kept = self.check_callers(ref, target)
+            v.reasons, v.callers, v.sites, v.notes = v.reasons + kept.reasons, kept.callers, kept.sites, list(kept.notes)
         else:
-            self.check_body(v, t.ref_size, sizes.pop())
+            self.check_sites(v)
+            self.check_matched(v)
+        t, size = self.known.trans.get(ref), self.size(self.version, target)
+        if t is None or not t.ref_size or size is None:
+            v.reasons.append("size not established by the symbol sources")
+        elif route == BODY:
+            self.check_body(v, t.ref_size, size)
+        else:
+            v.digests = digest(self.words(self.ref, ref, t.ref_size)), digest(self.words(self.version, target, size))
+            self.check_interface(v)
         return v
+
+    def users(self, ref: int) -> list[str]:
+        """Functions of the table that call `ref`, with their status."""
+        return [f"{f.name} ({f.status})" for f in self.fns.table.values()
+                if f.module == "dol" and ref in self.calls().get(f.addresses.get(self.ref), ([],))[0]]
 
     def opened(self, proofs: dict, ref: int, target: int) -> bool:
         """Is the call open: a line of the proof file for this pair, whose digests are those of both codes today, and a
@@ -463,7 +636,7 @@ class Examiner:
         row = proofs.get((self.version, ref))
         if row is None or int(row["target_addr"], 16) != target:
             return False
-        v = self.examine(ref, target)
+        v = self.examine(ref, target, row["route"])
         return v.accepted and v.digests == (row["ref_sha256"], row["target_sha256"])
 
 
@@ -490,7 +663,7 @@ def write_proofs(game_cfg: dict, proofs: dict) -> None:
 
 def proof_line(ex: Examiner, v: Verdict) -> dict[str, str]:
     return dict(zip(COLUMNS, (ex.known.trans[v.ref].name or f"fn_{v.ref:08X}", ex.version, f"{v.ref:08X}",
-                              f"{v.target:08X}", *v.digests, ",".join(f"{c:08X}" for c in v.callers), v.note)))
+                              f"{v.target:08X}", v.route, str(v.sites), *v.digests, ",".join(f"{c:08X}" for c in v.callers), v.note)))
 
 
 def main() -> int:
@@ -519,25 +692,33 @@ def main() -> int:
                 if vid == version:
                     valid = ex.opened(proofs, ref, int(row["target_addr"], 16))
                     failed |= not valid
-                    print(f"{version} {ref:08X} {'valid' if valid else 'NOT VALID: the call is closed'}")
+                    print(f"{version} {ref:08X} {row['route']} {'valid' if valid else 'NOT VALID: the call is closed'}")
+                    if row["route"] == CALLERS:
+                        print(f"  verified only if the {version} oracle ran and compared this call: "
+                              f"{', '.join(ex.users(ref)) or 'no caller in the functions table'}")
             continue
         pairs = [int(a, 16) for a in args.addresses] or [r for r, g in sorted(ex.known.gaps_by_ref.items())
                                                          if g.level == LEVEL]
-        accepted = same = 0
+        accepted: Counter[str] = Counter()
+        same = 0
         for ref in pairs:
             gap = ex.known.gaps_by_ref.get(ref)
             if gap is None:
                 print(f"{version} {ref:08X} refused: not in the gap file")
                 continue
-            v = ex.examine(ref, gap.target)
-            accepted += v.accepted
-            same += v.accepted and not v.shifted
-            print(f"{version} {ref:08X} {v.target:08X} {'ACCEPTED' if v.accepted else 'refused'}: "
-                  f"{'; '.join([*v.reasons, v.note])}")
-            if args.action == "record" and v.accepted:
-                proofs[version, ref] = proof_line(ex, v)
-        failed |= accepted != len(pairs)
-        print(f"{version}: {accepted} accepted ({same} without the layout table), {len(pairs) - accepted} refused")
+            for route in ROUTES:
+                v = ex.examine(ref, gap.target, route)
+                print(f"{version} {ref:08X} {v.target:08X} {route} {'ACCEPTED' if v.accepted else 'refused'}: "
+                      f"{'; '.join([*v.reasons, v.note])}")
+                if v.accepted:
+                    accepted[route] += 1
+                    same += route == BODY and not v.shifted
+                    if args.action == "record":
+                        proofs[version, ref] = proof_line(ex, v)
+                    break
+        failed |= accepted.total() != len(pairs)
+        print(f"{version}: {accepted[BODY]} accepted by the body ({same} without the layout table), {accepted[CALLERS]} by "
+              f"the callers, {len(pairs) - accepted.total()} refused")
     if args.action == "record":
         write_proofs(game_cfg, proofs)
     return 1 if failed else 0
