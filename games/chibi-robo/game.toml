@@ -95,6 +95,10 @@ coverage_hooks = "tests/decomp/cov/hooks-{id}.txt"
 # tests/, local file, never in Git; a missing file reads as unknown, never as fresh).
 version_parity = "decomp/version_parity.tsv"
 proof_digests = "tests/{slug}/oracle/proof-digests.tsv"
+# tools/decomp_callees.py (relative to games/<game>/, in Git): the calls to recompiled functions of a deduced address
+# (level `sized`) that a proof opens, and the objects whose layout differs between the versions.
+callee_proofs = "symbols/callee-proofs.tsv"
+layout_shifts = "symbols/layout-shifts.tsv"
 # Statuses of the table (compared whole, case-insensitive, surrounding brackets ignored; never by prefix):
 #   verified   = replaces its recompiled version and passed the oracle: the only status counted as decompiled
 #   unverified = replaces its recompiled version, not yet checked by the oracle: shown as "replaced, not
@@ -147,6 +151,11 @@ size = "r7"
 [decomp.columns]
 GGTE01 = "us_addr"
 GGTP01 = "pal_addr"
+
+# Pairs of level `sized` that tools/decomp_callees.py never opens (reference addresses): their callees or data references
+# differ between the versions, so the size of the version is not established (RESEARCH.md).
+[decomp.callees_closed]
+GGTP01 = ["8001F97C", "800902A4", "801070A4", "801361C4", "80136A54", "80137EB8", "8013801C"]
 
 # tools/decomp_progress.py --routes: coverage runs of each version (cov.tsv of the coverage probe), globs relative to
 # --root, local files. A pattern that matches nothing is refused: it would read as "never reached".

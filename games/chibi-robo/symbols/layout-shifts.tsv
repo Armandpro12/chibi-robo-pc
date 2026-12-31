@@ -1,0 +1,6 @@
+# Objects whose layout differs between the versions (tools/decomp_callees.py, which says how the table is used): for a
+# range of field offsets of the reference version (hexadecimal, end excluded), the difference expected in the version
+# (decimal). Offsets only, no game data.
+global	version	ref_start	ref_end	shift	reason
+main_game	GGTP01	0	44	0	CGame, before current_camera: the word that the European version adds is somewhere before it, so a field that moves here is refused
+main_game	GGTP01	44	1B10	4	CGame, from current_camera to word_before_flags: static_assert "guest layout of CGame" in decomp/src/game/main_game.h

@@ -33,6 +33,8 @@ Columns (tab-separated; header line first, `#` lines are comments):
                       checked as a callback; its used_by functions reference it by a branch (bl or b) to its start
                       (size: 4, its first instruction). Lot 2 (D2-7a): the first decompiled functions that call
                       recompiled or native code need its address in each version, never written in the code.
+                      A deduced address (level `sized` of <ID>-gaps.tsv) is refused, unless tools/decomp_callees.py
+                      has a proof for that pair, examined again here; `check` counts these rows apart.
   used_by   functions whose ORIGINAL code references the global: names of the functions table, or reference-version
             addresses (hexadecimal) of functions known to the symbol sources; "," separated; "-" for none (only
             rule 5 then ties the row to the original).
@@ -692,6 +694,7 @@ class Result:
     absent: set[str]                          # ids without an address in this version
     errors: list[str]
     notes: list[str]
+    by_proof: list[str] = field(default_factory=list)  # callees of a deduced address, open by tools/decomp_callees.py
 
 
 def _pairs(fns: Functions, version: str, code: int | RelPlace) -> tuple[int | RelPlace, str] | None:
@@ -827,6 +830,23 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
     absent: set[str] = set()
     placed: list[tuple[int, int, Row]] = []
     referenced: dict[str | None, set[int]] = {}  # rule 5, by module, computed for the first row that needs it
+    by_proof: list[str] = []
+    examiner = None
+
+    def proven(there: int | RelPlace | None, here: int | RelPlace) -> bool:
+        """Is the call to this deduced address open (tools/decomp_callees.py)?"""
+        nonlocal examiner
+        import decomp_callees as callees  # noqa: E402  (not at the top: it imports this module)
+        if version == ref or not isinstance(there, int) or not isinstance(here, int):
+            return False
+        proofs = callees.read_proofs(game_cfg)
+        if (version, there) not in proofs:
+            return False
+        if not compare:
+            return callees.opened_without_reference(proofs, version, lay, fns.known(version), there, here)
+        examiner = examiner or callees.Examiner(game_cfg, version, lays, fns, table)
+        return examiner.opened(proofs, there, here)
+
     for source, row in zip(table, rows):
         where = f"{row.id or row.name} (line {row.line})"
         cell, a = source.addresses.get(version), row.addresses.get(version)
@@ -855,7 +875,9 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                 reasons.append(f"kind {row.kind} in the BSS section {row.section}")
         if not reasons and row.kind in CODE_KINDS:
             paired = _pairs(fns, version, cell)
-            if paired is None:
+            if paired is None and row.kind == "function" and proven(source.addresses.get(ref), cell):
+                by_proof.append(row.id or row.name)
+            elif paired is None:
                 reasons.append(f"{shown(cell)} is not an established function start of {version}")
             elif version != ref and paired[0] != source.addresses.get(ref):
                 reasons.append(f"{shown(cell)} is the {version} address of {ref} {shown(paired[0])}, not of "
@@ -912,7 +934,7 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
         if b0 < a1:
             errors.append(f"{r0.id or r0.name} and {r1.id or r1.name} overlap in {version} ({a0:08X}-{a1:08X}, "
                           f"{b0:08X})")
-    return Result(version, addresses, absent, errors, notes)
+    return Result(version, addresses, absent, errors, notes, by_proof)
 
 
 def check_build(game_cfg: dict, version: str, disc_root: Path, enabled: list, sources: list[Path]) -> Result:
@@ -1149,6 +1171,9 @@ def main() -> int:
         res = check_version(game_cfg, v, _disc_root(game_cfg, v) / game_cfg["code"]["dol"],
                             None if v == fns.ref else ref_dol, rows, fns)
         print(f"{v}: {len(res.addresses)} identifiers placed, {len(res.absent)} absent, {len(res.errors)} refused")
+        if v != fns.ref:
+            print(f"  {len(res.by_proof)} calls to a deduced address open by a proof"
+                  + (f" (still `sized`): {', '.join(res.by_proof)}" if res.by_proof else ""))
         for e in res.errors:
             print(f"  REFUSED {e}")
         if args.verbose:
