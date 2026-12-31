@@ -17,9 +17,11 @@ s32 XObjCoin_GetFlagNumber(XObjCoin* object);
 s32 XObjItem_GetFlagNumber(XObjItem* object);
 void XObjFlags_ClearSharedFlags(XObjFlags* object);
 void XObjHBox_DrawShadow(XObjHBox* object, const Vec* position, f32 strength);
+void XObjHBox_Reset(XObjHBox* object);
 void XObjHBox_ResetState(XObjHBox* object);
 
-// The method of the base class (game/xobj.cpp).
+// The methods of the base class (game/xobj.cpp).
+void XObj_Reset(XObj* object);
 void XObj_DrawShadow(XObj* object, const Vec* position, f32 strength);
 
 // A function of another unit (game/globals.cpp), which returns a s16; the original uses its result as a whole word.
@@ -78,6 +80,17 @@ void XObjHBox_DrawShadow(PTR(XObjHBox) object, PTR(const Vec) position, f32 stre
 {
     if (GC_FALLS_THROUGH((object->member.object.status.flags & BOX_CONTENT_HAS_SHADOW) != 0))
         XObj_DrawShadow(object, position, strength);
+}
+
+// Slot 36 of the vtable: the first state of the whole box and of the object inside.
+void XObjHBox_Reset(PTR(XObjHBox) object)
+{
+    XObj_Reset(object);
+    object->word_980 = 0;
+    object->float_984 = 0.0f;
+    GC_VIRTUAL_CALL(GC_ADDRESS_OF(object->member.object), Reset)();
+    object->float_1308 = 0.0f;
+    object->float_1310 = 5.0f;
 }
 
 // Slot 35 of the vtable: the first state of the box is the one of the object inside.

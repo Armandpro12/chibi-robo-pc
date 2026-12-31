@@ -5,7 +5,7 @@
 
 // The single result of b - a * c with one rounding (fnmsubs), as the console computes it: the opposite of a * c - b,
 // and a result that is not a number keeps its sign.
-static f32 single_fnmsubs(f32 a, f32 c, f32 b) {
+[[maybe_unused]] static f32 single_fnmsubs(f32 a, f32 c, f32 b) {
     const f64 opposite = ::std::isnan(b) ? f64{b} : ::gc::fp::fneg(b);
     const f32 difference = ::gc::fp::fmadds(GC_FP_MODE, a, c, opposite);
     return ::std::isnan(difference) ? difference : static_cast<f32>(::gc::fp::fneg(difference));

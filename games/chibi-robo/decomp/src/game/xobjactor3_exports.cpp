@@ -54,13 +54,36 @@ constexpr gc::global<BE(s32), global_id::xobjactor3_actor3_shared_word_b> actor3
 #define actor3_shared_word_b (*actor3_shared_word_b_global)
 #define ZERO_VECTOR(name) Vec name = *actor3_first_vector_global
 
+constexpr gc::global<CGame, global_id::main_game> MainGame_global{};
+#define MainGame (*MainGame_global)
+
 // Functions of other units and libraries (guest code).
+XOBJ_GUEST(void, HudState_TurnPartAOff, global_id::hud_state_turn_part_a_off)
+XOBJ_GUEST(void, HudState_TurnPartAOn, global_id::hud_state_turn_part_a_on)
+XOBJ_GUEST(void, HudState_TurnPartBOff, global_id::hud_state_turn_part_b_off)
+XOBJ_GUEST(void, HudState_TurnPartBOn, global_id::hud_state_turn_part_b_on)
+XOBJ_GUEST(void, HudState_TurnPartCOff, global_id::hud_state_turn_part_c_off)
+XOBJ_GUEST(void, HudState_TurnPartCOn, global_id::hud_state_turn_part_c_on)
+XOBJ_GUEST(void, HudState_SetObjectShown, global_id::hud_state_set_object_shown)
+XOBJ_GUEST(u16, Globals_GetItemFlags, global_id::globals_get_item_flags)
 XOBJ_GUEST(f64, sin, global_id::msl_sin)
 XOBJ_GUEST(void, XObj_Reset, global_id::x_obj_reset)
 XOBJ_GUEST(void, ParticleSet_Init, global_id::particle_set_init)
 
 // The original compiler turns the division into a multiplication by the inverse.
 #define QUARTER(x) GC_FMULS(x, 0.25f)
+
+// The original's branches of the switches on a request, in its order (signed compares).
+static s32 request_path(s32 request) {
+    if (!GC_TAKEN(request == 1) && GC_TAKEN(request >= 1))
+        (void)GC_TAKEN(request >= 3);
+    return request;
+}
+static s32 count_request_path(s32 request) {
+    if (!GC_TAKEN(request == 1))
+        (void)GC_TAKEN(request >= 1);
+    return request;
+}
 
 // Defined after its first call.
 void XObjActor3_ResetFields(PTR(XObjActor3) actor);
@@ -72,6 +95,7 @@ void XObjActor3_ResetFields(PTR(XObjActor3) actor);
 #undef actor3_shared_word_a
 #undef actor3_shared_word_b
 #undef ZERO_VECTOR
+#undef MainGame
 #undef QUARTER
 
 } // namespace game_xobjactor3
@@ -79,5 +103,11 @@ void XObjActor3_ResetFields(PTR(XObjActor3) actor);
 GC_DECOMP_EXPORT(x_obj_actor3_reset_state, game_xobjactor3::XObjActor3_ResetState, gc::abi::flag_none);
 GC_DECOMP_EXPORT(x_obj_actor3_reset, game_xobjactor3::XObjActor3_Reset, gc::abi::flag_none);
 GC_DECOMP_EXPORT(x_obj_actor3_reset_fields, game_xobjactor3::XObjActor3_ResetFields, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(x_obj_actor3_update_display_request, game_xobjactor3::XObjActor3_UpdateDisplayRequest,
+                 gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(x_obj_actor3_update_item_count, game_xobjactor3::XObjActor3_UpdateItemCount,
+                 gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(x_obj_actor3_update_rank_request, game_xobjactor3::XObjActor3_UpdateRankRequest,
+                 gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_actor3_swing, game_xobjactor3::XObjActor3_Swing, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(sinit_xobjactor3_cpp, game_xobjactor3::__sinit_xobjactor3_cpp, gc::abi::flag_none);

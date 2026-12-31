@@ -13,9 +13,12 @@
 
 namespace game_menucursor {
 
-// Not built here yet: HudState_DrawScanLines, the European addresses of the drawing functions it calls are not proven.
-// No other function of the unit calls it.
+// Not built here yet: the European addresses of the drawing functions they call are not proven. No other function of
+// the unit calls them.
+#define MENUCURSOR_DRAWS_INFO_POINT 0
+#define MENUCURSOR_DRAWS_WINDOW 0
 #define MENUCURSOR_DRAWS_SCAN_LINES 0
+#define MENUCURSOR_DRAWS_TIMER 0
 
 // The vtables come before the headers: their inline constructors store them.
 #include "xobj_guest.h"
@@ -24,6 +27,7 @@ constexpr gc::global<gc::array<BE(u32), 0x3>, global_id::menucursor_vt_9_info_po
 #include "main_game.h"
 #include "menucursor.h"
 #include "xobjchr.h"
+#include "float_guest.h"
 
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -72,7 +76,8 @@ static_assert(offsetof(MenucursorConstants, vec_128) == 0x48 && offsetof(Menucur
                   sizeof(MenucursorConstants) == 0x490 && sizeof(WindowFramePart) == 0x20,
               "guest layout of the constants");
 static_assert(offsetof(CGame, object_bc) == 0x96BC && offsetof(XObjChr, items) == 0x9688 && sizeof(ItemEntry) == 4 &&
-                  offsetof(CGame, word_8580) == 0x8580,
+                  offsetof(CGame, display_textures) == 0x3C80 && offsetof(CGame, display_centre_y) == 0x4174 &&
+                  offsetof(CGame, display_height) == 0x417C && offsetof(CGame, word_8580) == 0x8580,
               "guest layout of the game's fields the unit reads");
 static_assert(offsetof(InfoPoint, shown) == 0x74 && offsetof(InfoPoint, state) == 0x78 &&
                   offsetof(InfoPoint, gc_vtable) == 0x84 && sizeof(InfoPoint) == 0x88 &&
@@ -88,7 +93,12 @@ static_assert(offsetof(InfoPoint, shown) == 0x74 && offsetof(InfoPoint, state) =
 constexpr gc::global<MenucursorVariables, global_id::menucursor_menucursor_earlier_variables> variables_global{};
 constexpr gc::global<InfoPoint, global_id::menucursor_info_point_c> info_point_c_global{};
 constexpr gc::global<CGame, global_id::main_game> MainGame_global{};
+constexpr gc::global<const MenucursorConstants, global_id::menucursor_menucursor_constants>
+    menucursor_constants_global{};
+constexpr gc::global<BE(f32), global_id::menucursor_hud_opacity> hud_opacity_global{};
 #define MainGame (*MainGame_global)
+#define menucursor_constants (*menucursor_constants_global)
+#define hud_opacity (*hud_opacity_global)
 #define info_point_a ((*variables_global).point_a)
 #define info_point_a_link ((*variables_global).link_a)
 #define info_point_b ((*variables_global).point_b)
@@ -140,6 +150,15 @@ static s32 day_item_path(s32 item) {
         (void)GC_TAKEN(item == 0x57);
     return item;
 }
+static s32 info_point_kind_path(s32 kind) {
+    if (GC_TAKEN(kind == 0x99))
+        return kind;
+    if (GC_TAKEN(kind >= 0x99))
+        (void)GC_TAKEN(kind >= 0x9B);
+    else
+        (void)GC_TAKEN(kind >= 0x98);
+    return kind;
+}
 // The end of the turn `turn` of a loop of `count` turns the original compiler unrolled by two: a branch every two
 // turns.
 #define UNROLLED_BY_TWO_PATH(turn, count) ((void)((turn) % 2 == 1 && GC_TAKEN((turn) + 1 < (count))))
@@ -153,12 +172,17 @@ static s32 day_item_path(s32 item) {
 #undef info_point_c
 #undef info_point_c_link
 #undef MainGame
+#undef menucursor_constants
+#undef hud_opacity
 
 } // namespace game_menucursor
 
+GC_DECOMP_EXPORT(info_point_reset, game_menucursor::InfoPoint_Reset, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hud_gauge_show, game_menucursor::HudGauge_Show, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hud_clock_show, game_menucursor::HudClock_Show, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hud_panel_show, game_menucursor::HudPanel_Show, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(info_point_set_third_state2, game_menucursor::InfoPoint_SetThirdState2, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hud_state_get_icon_position, game_menucursor::HudState_GetIconPosition, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(info_point_hide_all, game_menucursor::InfoPoint_HideAll, gc::abi::flag_none);
+GC_DECOMP_EXPORT(hud_state_reset, game_menucursor::HudState_Reset, gc::abi::flag_none);
 GC_DECOMP_EXPORT(sinit_menucursor_cpp, game_menucursor::construct_info_points, gc::abi::flag_none);

@@ -2,8 +2,12 @@
 #ifndef GAME_XOBJACTOR3_H
 #define GAME_XOBJACTOR3_H
 
+#include "main_game.h"
 #include "xobjs.h"
 #include "cptcldust.h"
+#include "xobjchr.h"
+
+struct HudState;
 
 // A record of the character: only its first two words are known here (0x68 bytes, the name is [hypothesis]).
 struct Actor3Record {
