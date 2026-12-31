@@ -598,6 +598,14 @@ struct CInterpolationEaseInOutHolder {
 struct ScreenColorValue {
     BE(f32) red, green, blue, alpha;
 
+    void Set(f32 new_red, f32 new_green, f32 new_blue, f32 new_alpha)
+    {
+        red = new_red;
+        green = new_green;
+        blue = new_blue;
+        alpha = new_alpha;
+    }
+
     void Clear()
     {
         red = 0.0f;

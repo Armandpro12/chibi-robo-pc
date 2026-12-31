@@ -1978,3 +1978,17 @@ MenuRecord_StateIsNotOne	GGTP01	8003F1C4	matched	GC/2.7	base+game
 MenuRecord_Reset	GGTP01	8003F1DC	matched	GC/2.7	base+game
 MenuPC_Init	GGTP01	80050828	matched	GC/2.7	base+game
 Menu_IsFileFlagSet	GGTP01	80053714	matched	GC/2.7	base+game
+CScrnWipeCustom_Draw	GGTE01	80021570	97.6%	GC/2.7	base+game
+CScrnWipeTex_Draw	GGTE01	80021A98	matched	GC/2.7	base+game
+CScrnWipeTile_Draw	GGTE01	800220DC	matched	GC/2.7	base+game
+CScrnWipe_Draw	GGTE01	8002289C	96.7%	GC/2.7	base+game
+CScrnWipe_Start	GGTE01	80023438	matched	GC/2.7	base+game
+CScrnWipe_StartOneColor	GGTE01	800236EC	matched	GC/2.7	base+game
+CScrnColor_Draw	GGTE01	8002390C	matched	GC/2.7	base+game
+CScrnWipeCustom_Draw	GGTP01	8002193C	97.6%	GC/2.7	base+game
+CScrnWipeTex_Draw	GGTP01	80021E64	matched	GC/2.7	base+game
+CScrnWipeTile_Draw	GGTP01	800224A8	matched	GC/2.7	base+game
+CScrnWipe_Draw	GGTP01	80022C68	96.7%	GC/2.7	base+game
+CScrnWipe_Start	GGTP01	80023804	matched	GC/2.7	base+game
+CScrnWipe_StartOneColor	GGTP01	80023B08	matched	GC/2.7	base+game
+CScrnColor_Draw	GGTP01	80023D60	matched	GC/2.7	base+game
