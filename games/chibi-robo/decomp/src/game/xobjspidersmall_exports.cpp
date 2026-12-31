@@ -53,6 +53,14 @@ constexpr gc::global<BE(s32), global_id::xobjspidersmall_spider_small_word> spid
 // Function of another unit (guest code).
 XOBJ_GUEST(void, XObjSpider_ClearSharedRecords, global_id::x_obj_spider_clear_shared_records)
 
+// The two halves of a 64-bit set of flags, to write one without the other (SET_LOW_FLAGS of the source).
+struct FlagHalves {
+    BE(u32) high;
+    BE(u32) low;
+};
+static_assert(sizeof(FlagHalves) == sizeof(BE(u64)), "halves of a 64-bit set");
+#define SET_LOW_FLAGS(flags, mask) (reinterpret_cast<FlagHalves&>(flags).low |= (mask))
+
 #include "xobjspidersmall.cpp"
 
 #undef MainGame

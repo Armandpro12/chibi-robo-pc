@@ -31,6 +31,9 @@ extern s32 spider_small_word;
 
 // The bdnz of a loop of a constant count the original compiler unrolled (marked by the companion).
 #define UNROLLED_LOOP_PATH(turns) ((void)0)
+
+// Sets flags of the low half of a 64-bit set: the original compiler then writes only that half back.
+#define SET_LOW_FLAGS(flags, mask) ((flags) |= (mask))
 #endif
 
 // [hypothesis on the names]
@@ -73,8 +76,8 @@ void XObjSpiderSmall_ResetFields(PTR(XObjSpiderSmall) object)
     object->word_a34 = 0;
     object->word_a48 = 0;
     object->float_994 = 1.0f;
-    object->XObj::status.flags |= STATUS_SMALL_SPIDER_A;
-    object->XObj::status.flags |= STATUS_SMALL_SPIDER_B;
+    SET_LOW_FLAGS(object->XObj::status.flags, STATUS_SMALL_SPIDER_A);
+    SET_LOW_FLAGS(object->XObj::status.flags, STATUS_SMALL_SPIDER_B);
     object->vecs.vec_a.Set(0.0f, 0.0f, 0.0f);
     object->vecs.vec_b.Set(0.0f, 0.0f, 0.0f);
     object->vecs.float_20 = 0.0f;
