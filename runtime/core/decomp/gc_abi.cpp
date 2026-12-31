@@ -589,6 +589,17 @@ u32 guest_frame::reserve(u32 size) {
     return low_;
 }
 
+u32 guest_frame::reserve_at(u32 size, u32 below_entry) {
+    if (count_ != 0 || entered_ || below_entry < size || below_entry % 4 != 0)
+        gc::detail::fault("gc_abi: a local placed as in the original's frame must be the frame's only slot, whole under "
+                          "the entry r1",
+                          below_entry, size);
+    entry_r1_ = detail::current_cpu()->state.gpr[1];
+    low_ = entry_r1_ - below_entry;
+    slots_[count_++] = slot{nullptr, nullptr, low_, size};
+    return low_;
+}
+
 void guest_frame::enter() noexcept {
     if (count_ == 0)
         return;

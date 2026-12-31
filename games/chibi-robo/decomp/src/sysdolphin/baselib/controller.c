@@ -128,7 +128,8 @@ static inline void push_queue_entry(PTR(HSD_PadLibraryData) library, PTR(HSD_Pad
 void HSD_PadRenewRawStatus(void)
 {
     PTR(HSD_PadLibraryData) library = GC_ADDRESS_OF(pad_library_data);
-    GC_GUEST_LOCAL(HSD_PadQueueEntry, read);
+    /* the padding byte of each status is never set, and goes into the queue as the stack held it */
+    GC_GUEST_LOCAL_AT(HSD_PadQueueEntry, read, 0x48);
     u32 missing_channels;
     s32 i;
 

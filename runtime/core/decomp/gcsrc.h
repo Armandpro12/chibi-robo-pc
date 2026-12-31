@@ -96,13 +96,17 @@ void* __va_arg(va_list list, u8 type);
 /* A function with variable arguments, written once for both compilers: GC_VARIADIC as its last parameter, then
  * GC_VA_LIST(list), GC_VA_START(list, last), GC_VA_ARG(list, type), GC_VA_END(list): here `...`, va_list, va_start,
  * va_arg, va_end. GC_GUEST_LOCAL(type, name): a local whose address the function gives to other code (a plain local
- * here; an object of guest memory in the clang companion). */
+ * here; an object of guest memory in the clang companion). GC_GUEST_LOCAL_AT(type, name, below_entry): the same, its
+ * first byte `below_entry` bytes under the r1 the function is entered with, as in the original's frame (frame size less
+ * the local's offset: `stwu r1, -0x50(r1)`, `addi r3, r1, 8`: 0x48). For a local copied with bytes nobody wrote
+ * (padding): the original copies what the stack held there. */
 #define GC_VARIADIC ...
 #define GC_VA_LIST(list) va_list list
 #define GC_VA_START(list, last) va_start(list, last)
 #define GC_VA_ARG(list, type) va_arg(list, type)
 #define GC_VA_END(list) va_end(list)
 #define GC_GUEST_LOCAL(type, name) type name
+#define GC_GUEST_LOCAL_AT(type, name, below_entry) type name
 
 /* C++ classes with virtual functions (C++ sources only), in the original compiler's layout: the class is a real C++
  * class here, and the compiler makes its vtable, its type descriptor (RTTI) and the inline destructor from these
@@ -213,6 +217,9 @@ using f64 = double;
 #define GC_VA_END(list) ((void)0)
 #define GC_GUEST_LOCAL(type, name)                                                                                     \
     ::gcsrc::guest_local<type> gc_guest_local_##name;                                                                  \
+    type& name = *gc_guest_local_##name
+#define GC_GUEST_LOCAL_AT(type, name, below_entry)                                                                     \
+    ::gcsrc::guest_local<type> gc_guest_local_##name{::gcsrc::below_entry_r1{below_entry}};                            \
     type& name = *gc_guest_local_##name
 
 /* Classes with virtual functions: a guest view. gc_vtable is the guest address of the vtable (CodeWarrior's layout:
@@ -355,12 +362,19 @@ template <class F> u32 guest_argument(const guest_function_pointer<F>& function)
 /* An object of type T in a guest frame of its own, open from construction to destruction (lowering r1 under the
  * frames already open): code that gets its address (guest code, or decompiled code through the oracle) reads and
  * writes guest memory there, as the original's local in its own frame. Left as the stack holds it, like that local. */
+struct below_entry_r1 {
+    u32 bytes;
+};
 template <class T> class guest_local {
     ::gc::abi::guest_frame frame_;
     T* object_;
 
 public:
     guest_local() : object_(::gc::to_host(::gc::ptr_from_guest_address<T>(frame_.reserve(sizeof(T))))) { frame_.enter(); }
+    explicit guest_local(below_entry_r1 place)
+        : object_(::gc::to_host(::gc::ptr_from_guest_address<T>(frame_.reserve_at(sizeof(T), place.bytes)))) {
+        frame_.enter();
+    }
     guest_local(const guest_local&) = delete;
     guest_local& operator=(const guest_local&) = delete;
     T& operator*() const { return *object_; }

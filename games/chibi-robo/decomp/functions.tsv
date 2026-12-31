@@ -997,8 +997,8 @@ c_mem_card_probe	dol	801A9A34	801AC330	0x6C	unverified	-
 c_mem_card_init	dol	801A9AA0	801AC39C	0x34	unverified	-
 start_record_init	dol	801A9F30	801AC82C	0x4C	unverified	-
 hsd_fog_apply	dol	801D37E0	801D60DC	0x2BC	unverified	-
-# hsd_pad_renew_raw_status: disabled for now: at every call, in both versions, byte 0x0B of each pad status (padding,
-# never set) comes from another place of the stack than in the original. No other difference.
+# hsd_pad_renew_raw_status: disabled until a run of the oracle: byte 0x0B of each pad status (padding, never set) came
+# from another place of the stack than in the original, in both versions; the local is now placed as the original's.
 hsd_pad_renew_raw_status	dol	801CC0F8	801CE9F4	0x2AC	disabled	-
 hsd_pad_rumble_interpret	dol	801CDF3C	801D0838	0x128	unverified	-
 hsd_robj_resolve_refs_all	dol	801D1DF4	801D46F0	0x114	unverified	-
