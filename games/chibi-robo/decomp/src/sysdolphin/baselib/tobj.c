@@ -1,6 +1,7 @@
 /* HSD texture objects (sysdolphin/baselib/tobj.c): the textures of a material, in a list. So far: allocation and
  * release, the texture maps and coordinates they get, their animations (values, requests, removal), their matrix, the
- * generation of their coordinates, the TEV stages of the bump and shadow textures, and the texture class.
+ * generation of their coordinates, their TEV expressions, the TEV stages of the bump and shadow textures, and the
+ * texture class.
  *
  * One source for two compilers (option A, decisions.md 2026-12-13): the console's original compiler checks it gives
  * the original code (tools/mwcc_match.py, local only), and clang compiles it into the mixed executable through
@@ -110,12 +111,25 @@ s32 TObjLoad(HSD_TObj* tobj, HSD_TObjDesc* desc);
 void TObjMakeTExp(HSD_TObj* tobj, u32 lightmap, u32 done, HSD_TExp** colour, HSD_TExp** alpha, HSD_TExp** list);
 void TObjUpdateFunc(void* object, s32 type, HSD_ObjData* value);
 
+/* A function of the unit that is not written yet: the inputs `colour` and `alpha` of a texture with TEV settings. */
+void TObjMakeTevInputs(u32 lightmap, HSD_TObj* tobj, HSD_TExp** colour, HSD_TExp** alpha, HSD_TExp** list,
+                       s32 alpha_done);
+
 /* Functions of other units and libraries this unit calls. */
 void HSD_AObjReqAnim(HSD_AObj* aobj, f32 frame);
 void HSD_AObjRemove(HSD_AObj* aobj);
 s32 HSD_LObjGetLightMaskDiffuse(void);
 u32 HSD_StateAssignTev(void);
 void HSD_SetupTevStage(HSD_TevDesc* desc);
+HSD_TExp* HSD_TExpTev(HSD_TExp** list);
+HSD_TExp* HSD_TExpCnst(void* value, s32 input, s32 type, HSD_TExp** list);
+void HSD_TExpOrder(HSD_TExp* texp, HSD_TObj* tobj, s32 channel);
+void HSD_TExpColorOp(HSD_TExp* texp, s32 op, s32 bias, s32 scale, u8 clamp);
+void HSD_TExpColorIn(HSD_TExp* texp, s32 sel_a, HSD_TExp* exp_a, s32 sel_b, HSD_TExp* exp_b, s32 sel_c,
+                     HSD_TExp* exp_c, s32 sel_d, HSD_TExp* exp_d);
+void HSD_TExpAlphaOp(HSD_TExp* texp, s32 op, s32 bias, s32 scale, u8 clamp);
+void HSD_TExpAlphaIn(HSD_TExp* texp, s32 sel_a, HSD_TExp* exp_a, s32 sel_b, HSD_TExp* exp_b, s32 sel_c,
+                     HSD_TExp* exp_c, s32 sel_d, HSD_TExp* exp_d);
 void HSD_Free(void* block);
 void* hsdAllocMemPiece(s32 size);
 void hsdFreeMemPiece(void* piece, s32 size);
@@ -406,6 +420,123 @@ u32 HSD_TObjAssignResources(PTR(HSD_TObj) tobj)
         toon->coord = texture_coordinate(coord_count++);
     }
     return coord_count;
+}
+
+/* Adds to the TEV expressions of a material the stage of one of its textures (the texture class's `make_texp`): the
+ * colour and the alpha so far (`colour`, `alpha`), mixed with the texture's as its flags say, become the stage's.
+ * `lightmap` is the kind of light being drawn and `done` the kinds already drawn: a texture that served for one of
+ * them leaves the alpha as it is, having changed it then [hypothesis on the roles of the two]. */
+void TObjMakeTExp(PTR(HSD_TObj) tobj, u32 lightmap, u32 done, PTR(PTR(HSD_TExp)) colour, PTR(PTR(HSD_TExp)) alpha,
+                  PTR(PTR(HSD_TExp)) list)
+{
+    PTR(HSD_TExp) texp;
+    PTR(HSD_TExp) blending;
+    GC_GUEST_LOCAL(PTR(HSD_TExp), texture_colour);
+    GC_GUEST_LOCAL(PTR(HSD_TExp), texture_alpha);
+    s32 alpha_done = (done & (tobj->flags & TEX_LIGHTMAP_MASK)) != 0;
+
+    texture_colour = HSD_TEXP_TEX;
+    texture_alpha = HSD_TEXP_TEX;
+    texp = HSD_TExpTev(list);
+    if (GC_FALLS_THROUGH(tobj->tev != NULL) && GC_FALLS_THROUGH((tobj->tev->active & TOBJ_TEV_ACTIVE_MASK) != 0))
+        TObjMakeTevInputs(lightmap, tobj, GC_ADDRESS_OF(texture_colour), GC_ADDRESS_OF(texture_alpha), list,
+                          alpha_done);
+    HSD_TExpOrder(texp, tobj, GX_COLOR_NULL);
+
+    switch (GC_PATH_SWITCH((s32)(tobj->flags & TEX_COLOR_OP_MASK), color_op_path)) {
+    case TEX_COLOR_MIX_BY_ALPHA:
+        HSD_TExpColorOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+        HSD_TExpColorIn(texp, HSD_TE_RGB, *colour, HSD_TE_RGB, texture_colour, HSD_TE_A, texture_alpha,
+                        HSD_TE_0, HSD_TEXP_ZERO);
+        break;
+    case TEX_COLOR_MIX_BY_COLOR:
+        HSD_TExpColorOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+        HSD_TExpColorIn(texp, HSD_TE_RGB, *colour, HSD_TE_RGB, texture_colour, HSD_TE_RGB, texture_colour,
+                        HSD_TE_0, HSD_TEXP_ZERO);
+        break;
+    case TEX_COLOR_BLEND:
+        blending = HSD_TExpCnst(GC_ADDRESS_OF(tobj->blending), HSD_TE_X, HSD_TE_F32, list);
+        HSD_TExpColorOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+        HSD_TExpColorIn(texp, HSD_TE_RGB, *colour, HSD_TE_RGB, texture_colour, HSD_TE_X, blending,
+                        HSD_TE_0, HSD_TEXP_ZERO);
+        break;
+    case TEX_COLOR_MODULATE:
+        HSD_TExpColorOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+        HSD_TExpColorIn(texp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_RGB, *colour, HSD_TE_RGB, texture_colour,
+                        HSD_TE_0, HSD_TEXP_ZERO);
+        break;
+    case TEX_COLOR_REPLACE:
+        HSD_TExpColorOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+        HSD_TExpColorIn(texp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                        HSD_TE_RGB, texture_colour);
+        break;
+    case TEX_COLOR_NONE:
+    case TEX_COLOR_PASS:
+        HSD_TExpColorOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+        HSD_TExpColorIn(texp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                        HSD_TE_RGB, *colour);
+        break;
+    case TEX_COLOR_ADD:
+        HSD_TExpColorOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+        HSD_TExpColorIn(texp, HSD_TE_RGB, texture_colour, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                        HSD_TE_RGB, *colour);
+        break;
+    case TEX_COLOR_SUB:
+        HSD_TExpColorOp(texp, GX_TEV_SUB, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+        HSD_TExpColorIn(texp, HSD_TE_RGB, texture_colour, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                        HSD_TE_RGB, *colour);
+        break;
+    default:
+        TOBJ_ASSERT_FAILED(1630, GC_TEXT(tobj_0, "0"));
+        break;
+    }
+    *colour = texp;
+
+    if (GC_FALLS_THROUGH(alpha_done == 0)) {
+        switch (GC_PATH_SWITCH((s32)(tobj->flags & TEX_ALPHA_OP_MASK), alpha_op_path)) {
+        case TEX_ALPHA_MIX_BY_ALPHA:
+            HSD_TExpAlphaOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+            HSD_TExpAlphaIn(texp, HSD_TE_A, *alpha, HSD_TE_A, texture_alpha, HSD_TE_A, texture_alpha,
+                            HSD_TE_0, HSD_TEXP_ZERO);
+            break;
+        case TEX_ALPHA_BLEND:
+            blending = HSD_TExpCnst(GC_ADDRESS_OF(tobj->blending), HSD_TE_X, HSD_TE_F32, list);
+            HSD_TExpAlphaOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+            HSD_TExpAlphaIn(texp, HSD_TE_A, *alpha, HSD_TE_A, texture_alpha, HSD_TE_X, blending,
+                            HSD_TE_0, HSD_TEXP_ZERO);
+            break;
+        case TEX_ALPHA_MODULATE:
+            HSD_TExpAlphaOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+            HSD_TExpAlphaIn(texp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_A, *alpha, HSD_TE_A, texture_alpha,
+                            HSD_TE_0, HSD_TEXP_ZERO);
+            break;
+        case TEX_ALPHA_REPLACE:
+            HSD_TExpAlphaOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+            HSD_TExpAlphaIn(texp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_A, texture_alpha);
+            break;
+        case TEX_ALPHA_NONE:
+        case TEX_ALPHA_PASS:
+            HSD_TExpAlphaOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+            HSD_TExpAlphaIn(texp, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_A, *alpha);
+            break;
+        case TEX_ALPHA_ADD:
+            HSD_TExpAlphaOp(texp, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+            HSD_TExpAlphaIn(texp, HSD_TE_A, texture_alpha, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_A, *alpha);
+            break;
+        case TEX_ALPHA_SUB:
+            HSD_TExpAlphaOp(texp, GX_TEV_SUB, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE);
+            HSD_TExpAlphaIn(texp, HSD_TE_A, texture_alpha, HSD_TE_0, HSD_TEXP_ZERO, HSD_TE_0, HSD_TEXP_ZERO,
+                            HSD_TE_A, *alpha);
+            break;
+        default:
+            TOBJ_ASSERT_FAILED(1688, GC_TEXT(tobj_0, "0"));
+            break;
+        }
+        *alpha = texp;
+    }
 }
 
 /* Sets up the TEV stages that depend on the frame. Each bump texture before the first shadow texture takes two stages:

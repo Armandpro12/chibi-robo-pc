@@ -17,6 +17,7 @@ typedef struct ParticleShade {
 } ParticleShade;
 
 struct HSD_psAppSRT; /* psappsrt.h */
+struct HSD_Generator; /* generator.h */
 
 /* A particle (0x9C bytes). Each of its colours is a mix of two values, `X` and `X_fade_color`:
  * X_fade_color + (X - X_fade_color) * X_fade_place / X_fade_length, or `X` alone when the length is 0. Which one is
@@ -32,8 +33,13 @@ typedef struct HSD_Particle {
     BE(u8) fields_not_used_here[3];
     BE(u8) link_no;                 /* the list of particles it is in */
     BE(u8) fields_before_velocity[0xE];
-    Vec3 velocity;                  /* psDeflectParticleVelocity turns it */
-    BE(u8) fields_after_velocity[0x22];
+    Vec3 velocity;                  /* psDeflectParticleVelocity turns it; an orbit's numbers with PARTICLE_ORBITS */
+    BE(f32) first_tilt;             /* the two angles of the axis of the orbit */
+    BE(f32) second_tilt;
+    Vec3 position;
+    BE(f32) size;
+    BE(f32) rotation;               /* angle on the screen */
+    BE(u8) fields_after_rotation[6];
     BE(u16) material_fade_length;
     BE(u16) ambient_fade_length;
     BE(u8) fields_not_used_here_either[0xE];
@@ -48,7 +54,8 @@ typedef struct HSD_Particle {
     ParticleShade ambient;          /* ambient colour of a lit particle */
     ParticleShade material_fade_shade;
     ParticleShade ambient_fade_shade;
-    BE(u8) fields_before_appsrt[8];
+    BE(u8) fields_before_generator[4];
+    PTR(struct HSD_Generator) generator; /* the one it orbits around, null if none */
     PTR(struct HSD_psAppSRT) appsrt; /* the transform it follows, null if none */
     BE(u8) fields_at_end[8];
 } HSD_Particle;
@@ -56,10 +63,14 @@ typedef struct HSD_Particle {
 /* HSD_Particle.kind [hypothesis on the names, from the effect here]: two colours (primary and secondary TEV registers);
  * the primary register is not used unless there are two colours; lit by the lights. */
 enum {
+    PARTICLE_ORBITS = 4, /* turns around its generator: `velocity` is an angle, a part of the radius and a height */
     PARTICLE_TWO_COLORS = 0x80,
     PARTICLE_NO_PRIMARY_REGISTER = 0x100000,
     PARTICLE_LIT = 0x80000000
 };
+/* The same: how a particle that follows a transform is turned on the screen: along its movement (the bit is also
+ * PARTICLE_NO_PRIMARY_REGISTER), or along its movement and by its own angle; otherwise by its own angle. */
+enum { PARTICLE_ALONG_MOVEMENT = 0x100000, PARTICLE_TURNED_ALONG_MOVEMENT = 0x200000 };
 
 /* GX values (Dolphin SDK GXEnum.h names). */
 enum { GX_COLOR0 = 0 };

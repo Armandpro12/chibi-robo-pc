@@ -2030,3 +2030,7 @@ ScreenBlur_Update	GGTP01	801AB020	matched	GC/2.7	base+system
 ScreenBlur_Init	GGTP01	801AB168	matched	GC/2.7	base+system
 TriangleFilter_Accepts	GGTP01	801A8038	matched	GC/2.7	base+system
 MessageText_Init	GGTP01	80087A30	matched	GC/2.7	base+game
+TObjMakeTExp	GGTE01	801AF8B4	matched	GC/2.7	base+system
+displayParticleWithAppSRT	GGTE01	801B3EF4	2.0%	GC/2.7	base+system
+TObjMakeTExp	GGTP01	801B21B0	matched	GC/2.7	base+system
+displayParticleWithAppSRT	GGTP01	801B67F0	2.0%	GC/2.7	base+system

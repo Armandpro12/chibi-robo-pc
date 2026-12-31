@@ -1099,4 +1099,6 @@ screen_outline_init	dol	801A7E5C	801AA750	0x168	disabled	-
 screen_blur_update	dol	801A87A0	801AB020	0xCC	disabled	-
 screen_blur_init	dol	801A886C	801AB168	0xB8	disabled	-
 triangle_filter_accepts	dol	801A57C0	801A8038	0x324	disabled	-
+tobj_make_texp	dol	801AF8B4	801B21B0	0x660	disabled	-
+display_particle_with_app_srt	dol	801B3EF4	801B67F0	0xA40	disabled	-
 message_text_init	dol	80085B34	80087A30	0x950	disabled	-
