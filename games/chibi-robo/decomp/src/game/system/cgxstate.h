@@ -11,9 +11,20 @@
 #include "decomp/gcsrc.h"
 #include "ccircle.h"
 
-// A colour channel (0x30 bytes); only its address is used here.
+// A colour channel (0x30 bytes).
 struct HSD_Chan {
-    BE(u8) fields_not_used_here[0x30];
+    PTR(HSD_Chan) next;
+    BE(s32) chan;
+    BE(u32) flags;
+    GXColor amb_color;
+    GXColor mat_color;
+    BE(u8) enable;
+    BE(s32) amb_src;
+    BE(s32) mat_src;
+    BE(s32) light_mask;
+    BE(s32) diff_fn;
+    BE(s32) attn_fn;
+    BE(u32) last_word; // cleared with the channel; role not known yet
 };
 
 // The settings of the colour channels.

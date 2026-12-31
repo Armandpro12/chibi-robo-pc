@@ -1235,16 +1235,14 @@ primitive_draw_vertex_arrays	Primitive_DrawVertexArrays	8019D060	8019F8D8	4	.tex
 primitive_transform_init	PrimitiveTransform_Init	8019E188	801A0A00	4	.text	function	draw_context_draw_vertex_arrays	hypothesis	callee of cdraw.cpp, same place in both versions
 hsd_zlist_set_sort_modes	HSD_ZListSetSortModes	801CA7BC	801CD0B8	4	.text	function	draw_context_init	hypothesis	callee of cdraw.cpp, same place in both versions
 hsd_set_render_pixel_format	HSD_SetRenderPixelFormat	801CAFD4	801CD8D0	4	.text	function	draw_context_init	hypothesis	callee of cdraw.cpp, same place in both versions
-cdraw_draw_default_settings	draw_default_settings (cdraw.cpp)	8020E818	80214F20	18	.rodata	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
+cdraw_draw_default_settings	draw_default_settings (cdraw.cpp)	8020E818	80214F20	15C	.rodata	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
 cdraw_draw_background_color	draw_background_color (cdraw.cpp)	8065F5A0	806666E8	4	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
 cdraw_draw_default_color_update	draw_default_color_update (cdraw.cpp)	8065F5A4	806666EC	1	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
 cdraw_draw_default_z_before_texture	draw_default_z_before_texture (cdraw.cpp)	8065F5A5	806666ED	1	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
 cdraw_draw_default_dither	draw_default_dither (cdraw.cpp)	8065F5A6	806666EE	1	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
 cdraw_draw_default_cull_mode	draw_default_cull_mode (cdraw.cpp)	8065F5A8	806666F0	4	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
-cdraw_draw_default_line_width	draw_default_line_width (cdraw.cpp)	8065F5AC	806666F4	4	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
-cdraw_draw_default_line_texture_offset	draw_default_line_texture_offset (cdraw.cpp)	8065F5B0	806666F8	4	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
-cdraw_draw_default_point_size	draw_default_point_size (cdraw.cpp)	8065F5B4	806666FC	4	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
-cdraw_draw_default_point_texture_offset	draw_default_point_texture_offset (cdraw.cpp)	8065F5B8	80666700	4	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
+cdraw_draw_default_line	draw_default_line (cdraw.cpp)	8065F5AC	806666F4	8	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
+cdraw_draw_default_point	draw_default_point (cdraw.cpp)	8065F5B4	806666FC	8	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
 cdraw_draw_second_tev_stage	draw_second_tev_stage (cdraw.cpp)	8065F5BC	80666704	4	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
 cdraw_draw_color0_ambient	draw_color0_ambient (cdraw.cpp)	8065F5C0	80666708	4	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
 cdraw_draw_color0_material	draw_color0_material (cdraw.cpp)	8065F5C4	8066670C	4	.sdata2	data	draw_context_init	hypothesis	variable reached by cdraw.cpp, same offsets in both versions
