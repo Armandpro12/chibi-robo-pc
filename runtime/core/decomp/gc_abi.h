@@ -887,7 +887,8 @@ struct no_frame {}; // call_guest without stack arguments
 
 // One argument of a guest call as its register holds it: a pointer to an object of guest memory, its guest address;
 // a pointer to a host object (a local), the address of its slot in `frame` (copied back after the call unless const);
-// an aggregate by value, the address of a copy in `frame`; any other value, itself.
+// an aggregate by value (given by reference: a C++ copy of it would lose the source), the address of a copy in `frame`;
+// any other value, itself.
 template <class T> ptr<T> frame_argument(guest_frame& frame, T* object) {
     static_assert(!std::is_function_v<T>, "gc_abi: a host function is not a guest argument");
     if (object == nullptr)
@@ -911,7 +912,25 @@ template <class T>
 ptr<const T> frame_argument(guest_frame& frame, const T& value) {
     static_assert(sizeof(T) % 4 == 0 && sizeof(T) <= guest_frame::max_slot_size,
                   "gc_abi: an aggregate passed by value is copied by words into a slot of at most 0x40 bytes");
-    return ptr_from_guest_address<const T>(frame.place(&value, sizeof(T), nullptr));
+    // A slot of its own (never shared with the object itself or another copy of it), filled by whole words as the
+    // original does: padding included, which a C++ copy of T may lose (gc_mem.h, "Structure assignment").
+    const u32 copy = frame.reserve(sizeof(T));
+    const auto store_word = [copy](u32 offset, u32 word) {
+        store(*ptr_from_guest_address<gc::be<u32>>(copy + offset), word);
+    };
+    u32 source = 0;
+    if (::gc::detail::guest_of(&value, sizeof(T), &source)) {
+        for (u32 i = 0; i < sizeof(T); i += 4)
+            store_word(i, load(*ptr_from_guest_address<gc::be<u32>>(source + i))); // the observer sees these reads
+    } else {
+        // A host object: its padding is whatever the host stack held, 0 in the copy (the assignment goes field by
+        // field, be<T>'s is never trivial).
+        alignas(T) unsigned char bytes[sizeof(T)] = {};
+        reinterpret_cast<T&>(bytes) = value;
+        for (u32 i = 0; i < sizeof(T); i += 4)
+            store_word(i, static_cast<u32>(::gc::detail::big_endian_bytes(bytes + i, 4)));
+    }
+    return ptr_from_guest_address<const T>(copy);
 }
 template <class T>
     requires(!detail::is_aggregate_argument_v<T> && !std::is_pointer_v<T>)
