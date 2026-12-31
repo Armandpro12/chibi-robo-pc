@@ -15,17 +15,6 @@ struct VecHistory {
     Vec last;
 };
 
-// A file of textures, as system/ctpl.h describes it: only what is reached here. The original compiler does not find the
-// headers ctpl.h includes from a unit of this folder (see game.h).
-struct TextureEntry {
-    PTR(struct TextureHeader) texture;
-    PTR(struct ColorTableHeader) color_table;
-};
-struct TextureTable {
-    BE(u8) fields_not_used_here[8];
-    PTR(TextureEntry) entries;
-};
-
 // A picture shown in the middle of the screen, that fades [hypothesis on the name]. From the second word, a CTpl of
 // system/ctpl.h.
 struct NoticeScreen {

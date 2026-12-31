@@ -6,8 +6,11 @@
 #define GAME_SYSTEM_CTPL_H
 
 #include "decomp/gcsrc.h"
+// A unit of game/ includes "game.h" before this header: see game.h.
+#ifndef GAME_GAME_H
 #include "cfile.h"
 #include "../game.h"
+#endif
 
 // The contents of a texture file: a table of textures, each with its color table or none. In the file, a pointer is a
 // distance from the start of the file; CTpl_ReadCheck turns it into an address.
@@ -45,8 +48,17 @@ struct TextureTable {
 
 class CTpl : public CFile {
 public:
-    BE(u8) fields_not_used_here[0x1EC - 0xEC]; // a texture (CTexObj, 0x100 bytes)? [hypothesis]
-    BE(s32) ready;                             // 1 once the file is read and its pointers are addresses
+    CTexObj texture; // the last one asked for, made of an entry of the file (CTexObj_InitFromEntry)
+    BE(s32) ready;   // 1 once the file is read and its pointers are addresses
 };
+
+#ifndef __MWERKS__
+#include <cstddef>
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+static_assert(offsetof(CTpl, texture) == 0xEC && offsetof(CTpl, ready) == 0x1EC && sizeof(CTpl) == 0x1F0,
+              "guest layout of CTpl");
+#pragma clang diagnostic pop
+#endif
 
 #endif

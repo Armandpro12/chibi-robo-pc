@@ -9,6 +9,7 @@
 #define GAME_MAIN_GAME_H
 
 #include "game.h"
+#include "system/ctpl.h"
 
 #ifndef VERSION
 #error "VERSION (0 US, 1 PAL) must be defined: the layout of CGame depends on it"
@@ -37,7 +38,10 @@ struct GameSound {
 // One slot of the memory card's save file, in the game's memory [hypothesis]; roles not known for the numbered words.
 struct SaveSlot {
     BE(s32) in_use;
-    BE(u8) fields_not_used_here[0x7C - 4];
+    BE(s32) word_4; // not zero: the slot is shown as one that cannot be read [hypothesis]
+    BE(u8) fields_not_used_here[0x2C - 8];
+    BE(u32) time; // of the last save, in seconds since 2000
+    BE(u8) fields_not_used_here_d[0x7C - 0x30];
     BE(u32) word_7c;
     BE(u32) word_80;
     BE(u8) fields_not_used_here_b[0x8C - 0x84];
@@ -91,16 +95,24 @@ struct CGame {
     BE(s32) state_word_b;
     BE(s32) state_word_c;
 #if VERSION == 1
-    BE(u8) fields_not_used_here_d[0x472C - 0x3330];
+    BE(u8) fields_not_used_here_d[0x3C80 - 0x3330];
 #else
-    BE(u8) fields_not_used_here_d[0x472C - 0x3328];
+    BE(u8) fields_not_used_here_d[0x3C80 - 0x3328];
 #endif
+    CTpl display_textures; // the textures of the display and of the windows
+    BE(u8) fields_not_used_here_aa[0x4174 - 0x3E70];
+    BE(f32) display_centre_y; // with display_height, where the bottom of the display is [hypothesis]
+    BE(u8) fields_not_used_here_ab[0x417C - 0x4178];
+    BE(f32) display_height;
+    BE(u8) fields_not_used_here_ac[0x472C - 0x4180];
     BE(s32) word_472c; // two numbers CGame_GetMode8 compares with ranges; roles not known yet
     BE(u8) fields_not_used_here_u[0x4930 - 0x4730];
     BE(s32) word_4930;
     BE(u8) fields_not_used_here_v[0x8580 - 0x4934];
     BE(u32) word_8580; // role not known yet
-    BE(u8) fields_not_used_here_p[0x9694 - 0x8584];
+    BE(u8) fields_not_used_here_p[0x8F38 - 0x8584];
+    BE(u32) hud_state_start; // the first word of a HudState (menucursor.h), whose size is not known
+    BE(u8) fields_not_used_here_ad[0x9694 - 0x8F3C];
     PTR(XObj) object_94;
     BE(u8) fields_not_used_here_w[0x96A8 - 0x9698];
     PTR(XObj) object_a8; // four of the game's objects, by what the code does with them; see their users
@@ -111,7 +123,11 @@ struct CGame {
     PTR(XObj) object_d0;
     BE(u8) fields_not_used_here_q[0x96E0 - 0x96D4];
     BE(s32) object_d0_stride; // object_d0 is the first entry of a table (CGame_GetEntryD0) [hypothesis]
-    BE(u8) fields_not_used_here_g[0x9720 - 0x96E4];
+    BE(u8) fields_not_used_here_g[0x96F8 - 0x96E4];
+    PTR(XObj) object_f8;
+    BE(u8) fields_not_used_here_ae[0x9708 - 0x96FC];
+    BE(s32) object_f8_stride; // object_f8 is the first entry of a table, by rank in its kind [hypothesis]
+    BE(u8) fields_not_used_here_af[0x9720 - 0x970C];
     PTR(BE(u8)) grid_base; // with grid_stride, the address of an entry: base + index * stride [hypothesis]
     BE(u8) fields_not_used_here_h[0x9730 - 0x9724];
     BE(s32) grid_stride;
@@ -122,7 +138,9 @@ struct CGame {
     ObjectGroup object_groups[54]; // as many as fit before the next known field: the real number is not known
     BE(u8) fields_not_used_here_r[0x5D080 - (0xA870 + 54 * 0x1804)];
     BE(u32) blocking_word; // the robot's actions wait for it to be zero [hypothesis]
-    BE(u8) fields_not_used_here_k[0xE5D28 - 0x5D084];
+    BE(u8) fields_not_used_here_k[0x5D08C - 0x5D084];
+    BE(s32) item_count; // of the robot's items that have a flag, counted by an XObjActor3 [hypothesis]
+    BE(u8) fields_not_used_here_ag[0xE5D28 - 0x5D090];
     BE(s32) word_e5d28; // copied into the small spiders when they are reset; role not known yet
     BE(u8) fields_not_used_here_z[0xE5D38 - 0xE5D2C];
     CCamera motion_camera; // GetMotionCamera
@@ -145,19 +163,25 @@ static_assert(offsetof(CGame, current_camera) == (VERSION == 1 ? 0x48 : 0x44) &&
                   offsetof(CGame, tev_settings) == (VERSION == 1 ? 0x298 : 0x294) &&
                   offsetof(CGame, channel_settings) == (VERSION == 1 ? 0x29C : 0x298) &&
                   offsetof(CGame, drawing_shapes) == (VERSION == 1 ? 0x2A0 : 0x29C) &&
+                  offsetof(CGame, display_textures) == 0x3C80 && offsetof(CGame, display_centre_y) == 0x4174 &&
+                  offsetof(CGame, display_height) == 0x417C && offsetof(CGame, word_472c) == 0x472C &&
                   offsetof(CGame, word_before_flags) == (VERSION == 1 ? 0x1B10 : 0x1B0C) &&
                   offsetof(CGame, word_e5d28) == 0xE5D28 && offsetof(CGame, camera_actions) == 0xE7DEC,
               "guest layout of CGame");
 static_assert(offsetof(CGame, flags) == (VERSION == 1 ? 0x1B18 : 0x1B10) &&
                   offsetof(CGame, language) == (VERSION == 1 ? 0x3320 : 0x3318) &&
                   offsetof(CGame, state_word_c) == (VERSION == 1 ? 0x332C : 0x3324) &&
-                  offsetof(CGame, object_a8) == 0x96A8 && offsetof(CGame, object_bc) == 0x96BC &&
+                  offsetof(CGame, hud_state_start) == 0x8F38 &&
+                  offsetof(CGame, object_f8) == 0x96F8 && offsetof(CGame, object_f8_stride) == 0x9708 &&
+                  offsetof(CGame, item_count) == 0x5D08C && offsetof(CGame, object_a8) == 0x96A8 &&
+                  offsetof(CGame, object_bc) == 0x96BC &&
                   offsetof(CGame, object_d0) == 0x96D0 && offsetof(CGame, grid_base) == 0x9720 &&
                   offsetof(CGame, grid_stride) == 0x9730 && offsetof(CGame, objects) == 0x9860 &&
                   offsetof(CGame, object_count) == 0xA860 && offsetof(CGame, blocking_word) == 0x5D080 &&
                   offsetof(CGame, motion_camera) == 0xE5D38 && offsetof(CGame, lights_in_use) == 0xE7E20 &&
                   offsetof(CGame, card) == 0xE8400 && offsetof(MemoryCard, result) == 0x38 &&
-                  offsetof(MemoryCard, slots) == 0x16200 &&
+                  offsetof(MemoryCard, slots) == 0x16200 && offsetof(SaveSlot, word_4) == 4 &&
+                  offsetof(SaveSlot, time) == 0x2C && offsetof(SaveSlot, word_7c) == 0x7C &&
                   sizeof(CGame) == 0xFEE08,
               "guest layout of CGame");
 #pragma clang diagnostic pop
