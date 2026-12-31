@@ -839,9 +839,19 @@ bool call_hook(GcrtCpu* g, u32 address, function_state& f) {
     const u32 ctr_after = d.ctr_after;
     // The instruction is replaced by the hook: its own side effects first (cycles, CTR, LR). Cycles: when the
     // instruction heads its cost group, the recompiled code charges the group after this hook, so never once the hook
-    // has handled it (gc_oracle_branch.h call_site_group_charge).
-    c->downcount -= static_cast<s64>(oracle::call_site_group_charge(
-        address, f.address, f.size, &read_word, s_file_starts.count(oracle::canonical_address(address)) != 0));
+    // has handled it (gc_oracle_branch.h call_site_group_charge). Reached from the chassis (the call is the first
+    // instruction of a generated file, or the block before it ended there), downcount still holds the previous block's
+    // value, already charged: dropped, as at the gateway's entry (gc_abi.cpp charge_pending_at_entry), and the group is
+    // charged here, since the chassis charges nothing after a hook.
+    const u32 group = oracle::call_site_group_charge(
+        address, f.address, f.size, &read_word, s_file_starts.count(oracle::canonical_address(address)) != 0);
+    if (gcrt_hle_dispatch_from_hook()) {
+        c->downcount -= static_cast<s64>(group);
+    } else {
+        c->downcount = 0;
+        if (group)
+            gcrt_cpu_add_cycles(g, group);
+    }
     c->ctr = ctr_after;
     call_record rec;
     rec.site = address;
