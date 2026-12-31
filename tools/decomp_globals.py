@@ -862,7 +862,7 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
         if (version, there) not in proofs:
             return False
         if not compare:
-            return callees.opened_without_reference(proofs, version, lay, fns.known(version), there, here)
+            return callees.opened_without_reference(game_cfg, proofs, version, lay, fns.known(version), there, here)
         examiner = examiner or callees.Examiner(game_cfg, version, lays, fns, table)
         return examiner.opened(proofs, there, here)
 

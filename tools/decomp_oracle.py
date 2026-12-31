@@ -1183,6 +1183,28 @@ def unchecked_stack_calls(game_cfg: dict, versions: list[str], results: dict[str
     return lines, refused
 
 
+def unproven_calls(game_cfg: dict, versions: list[str], results: dict[str, dict]) -> tuple[list[str], dict]:
+    """(lines for the report, {name: reasons not to promote it}) of the enabled functions that call a function whose address
+    in a version is only proven by its callers (tools/decomp_callees.py, route `callers`). Such a call is evidence only if
+    the oracle of that version saw it: each of these instructions must be in a stored, compared case of the game (call_targets
+    of read_results: no synthetic case, whose calls are simulated), with that address as its only target. One instruction
+    never seen refuses the function, even if another one reaches the same target."""
+    import decomp_callees
+    enabled = [f for f in df.read_table(game_cfg) if f.kind != "listed"]
+    lines, refused = [], {}
+    for v in versions:
+        for name, by_target in decomp_callees.opened_sites(game_cfg, v, enabled).items():
+            seen = (results[v].get(name) or {}).get("call_targets", {})
+            for target, sites in by_target.items():
+                missing = [f"{s:08X}" for s in sites if seen.get(s) != {target}]
+                lines.append(f"  {name} {v}: {len(sites) - len(missing)} of {len(sites)} calls to {target:08X} run and compared"
+                             + (f", NOT PROMOTED: {', '.join(missing)}" if missing else ""))
+                if missing:
+                    refused.setdefault(name, []).append(f"{v}: calls to {target:08X}, an address proven by its callers only, "
+                                                        f"never run and compared at {', '.join(missing)}")
+    return lines, refused
+
+
 # Problem of read_results (its count and the function's name before it).
 CASE_COST_DIFFERS = ("synthetic cases whose cost by path differs from the original's cycles (ORACLE-PATH-CASE ... MISMATCH "
                      "in stdout)")
@@ -1687,7 +1709,8 @@ def cmd_report(args) -> int:
             reasons.append("not every version was read (--versions)")
         proposed[f.name] = (ok_all, reasons)
     stack_lines, stack_refused = unchecked_stack_calls(game_cfg, versions, results)
-    for name, reasons in stack_refused.items():
+    opened_lines, opened_refused = unproven_calls(game_cfg, versions, results)
+    for name, reasons in [*stack_refused.items(), *opened_refused.items()]:
         if name in proposed:
             proposed[name] = (False, [*proposed[name][1], *reasons])
     import decomp_grid
@@ -1713,7 +1736,7 @@ def cmd_report(args) -> int:
         unread += [f"grid: {x}" for x in p]
     grid_stack_refused = unchecked_stack_calls(game_cfg, versions, grid_results)[1]
     for f in functions if not unread else ():
-        if f.kind != "replaced" or proposed[f.name][0] or f.name in {**stack_refused, **grid_stack_refused}:
+        if f.kind != "replaced" or proposed[f.name][0] or f.name in {**stack_refused, **grid_stack_refused, **opened_refused}:
             continue
         pairs = [(results[v].get(f.name), grid_results[v].get(f.name)) for v in versions]
         if all(fully_compared(a, g, args.max_not_compared) for a, g in pairs):
@@ -1748,6 +1771,10 @@ def cmd_report(args) -> int:
         print("\nCalls whose stack arguments the oracle cannot check (callee with variable arguments, or outside the DOL): "
               "a word left out was not seen")
         print("\n".join(stack_lines))
+    if opened_lines:
+        print("\nCalls to an address proven by its callers only (tools/decomp_callees.py, route callers): the oracle must have "
+              "run and compared each of them in the game")
+        print("\n".join(opened_lines))
     if args.closure:
         import build  # noqa: E402  (tools/build.py)
         print("\nCall closure (tools/decomp_functions.py switching_reach, proven jump tables followed):")
