@@ -66,18 +66,18 @@ VC_ENTRY = "Microsoft Visual C++ Redistributable"
 # file (white space aside), which is already in the notices: it is checked, not repeated.
 COMPONENTS = [
     ("This project (native runtime, gcextract, installer script, build scripts)", "see BUILD-INFO.txt",
-     "the game executable (its native runtime part, not the recompiled game code: see the next entry), "
+     "the game executable (its native runtime part, not the recompiled and decompiled game code: see the next entry), "
      "gcextract.exe, the installer script", "GNU General Public License v3.0",
      "https://github.com/Armandpro12/chibi-robo-pc (source code of the exact build: commit in BUILD-INFO.txt)",
      [("root", "LICENSE")]),
-    ("Recompiled game code (not licensed by this project)", "the version of the disc image the player chose",
+    ("Recompiled and decompiled game code (not licensed by this project)", "the version of the disc image the player chose",
      "the game executable",
      "None granted by this project. The game executable also contains the original game's program code, translated "
-     "into C by DolRecomp and compiled for the PC. That code is derived from the original game, belongs to the game's "
+     "into C by DolRecomp or rewritten in C and C++, and compiled for the PC. That code is derived from the original game, belongs to the game's "
      "rights holders, and is NOT covered by the GNU GPL v3.0 or by any other licence of this project. This package "
      "contains no game data (no disc image, and none of the game's files, textures, sounds or models): the player "
      "provides their own disc image.",
-     "the original game, translated when the executable is built", None),
+     "the original game, translated when the executable is built or rewritten by this project", None),
     ("DolRecomp (CPU runtime)", f"commit {DOLRECOMP_COMMIT[:12]} of github.com/ExpansionPak/DolRecomp: src/cpu/cpu.c, "
      "src/cpu/cpu.h and src/common/types.h, unmodified", "the game executable",
      "GNU General Public License v3.0 or later (SPDX header of src/cpu/cpu.c: GPL-3.0-or-later, "
@@ -308,9 +308,9 @@ def assemble(build: Path, iscc_dir: Path | None, allow_fetch: bool = False, exte
         "",
         "This package contains the native PC executable of a recompiled GameCube game and the components listed",
         "below with their licences. The executable is made of this project's native runtime, the third-party code",
-        "listed below, and the original game's program code translated by DolRecomp: that recompiled game code is",
-        "derived from the original game and is not licensed by this project (see \"Recompiled game code\"). The",
-        "package contains no game data: the player provides their own disc image.",
+        "listed below, and the original game's program code, translated by DolRecomp or rewritten: that game code is",
+        "derived from the original game and is not licensed by this project (see \"Recompiled and decompiled game",
+        "code\"). The package contains no game data: the player provides their own disc image.",
         "",
         "Contents:",
     ]
