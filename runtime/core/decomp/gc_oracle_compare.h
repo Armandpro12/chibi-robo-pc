@@ -229,7 +229,8 @@ template <class ReadWord> inline fpu_switch pending_fpu_switch(bool fpu_on, Read
 // Arguments in a guest frame (gc_abi.h guest_frame). The original passes an aggregate by value, or a local whose
 // address a callee gets, as a pointer into its own frame; the decompiled version as a pointer to a slot of a guest
 // frame. The two addresses differ by construction, so such an argument is compared by the bytes it points to, over the
-// whole slot. At each call of the original with such an argument ([r1 at the call, entry r1)), the original's frame is
+// whole slot. A pointer past the first byte of a slot (an element of an array, a field) counts as one to that object
+// only if an argument gave its first byte before, or gives it at this call (frame_pairs::given_inside). At each call of the original with such an argument ([r1 at the call, entry r1)), the original's frame is
 // kept, with the bytes the original (or a callee before) wrote during this run marked `defined`: only those are
 // compared (a local the callee only writes holds stack garbage on both sides), and of those not the ones the callee
 // wrote before it read them (`first`): what they held says nothing to it, and both sides hold its value afterwards.
@@ -343,6 +344,21 @@ public:
         pairs_.back().used = call;
         pairs_.back().reached = p.argument ? call + 1u : 0u;
         return true;
+    }
+    // The object of an argument that points inside it, past its first byte (canonical addresses on each side), or nullptr:
+    // the pair already known, by an argument that gave the object's first byte, if the two pointers are at the same place
+    // of it. The offset is never taken at its word: with no such pair, or another offset, the two addresses are the
+    // difference. An integer of the original equal to such an address is taken for a pointer, as in compare_pointee: a
+    // decompiled version that passes exactly its translation is accepted. Marks the object as given to the callee of
+    // this call.
+    const pointee_pair* given_inside(u32 original, u32 decompiled) {
+        for (pointee_pair& k : pairs_)
+            if (k.argument && holds(k, original) && original - k.original == decompiled - k.decompiled) {
+                k.used = call;
+                k.reached = call + 1u;
+                return &k;
+            }
+        return nullptr;
     }
     // Pairs the target of a pointer found in a paired object (`original`, `decompiled`: the word on each side) with the
     // slot the decompiled word points into, if both point into a frame. `*known`: false if they do not. Returns false

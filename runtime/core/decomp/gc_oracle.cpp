@@ -2145,6 +2145,14 @@ bool oracle_replay_call(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument
         if (!s_frame_pairs.add(a, &k.frame))
             a.size = 0; // not the object the same pointer stood for before: the two addresses are the difference
     }
+    // Then the pointers inside a slot, once the objects given by their first byte are paired.
+    for (const oracle::frame_pointee& p : k.pointees) {
+        const u32 value = values[p.reg];
+        if (!((argument_gprs >> p.reg) & 1u) || guest_frame::slot_size(value) || (value & 0xC0000000u) != 0x80000000u)
+            continue;
+        if (const oracle::pointee_pair* object = s_frame_pairs.given_inside(p.address, oracle::canonical_address(value)))
+            arguments[p.reg] = *object;
+    }
     for (unsigned r = 3; r < argument_count; r++) {
         if (!((argument_gprs >> r) & 1u))
             continue;
