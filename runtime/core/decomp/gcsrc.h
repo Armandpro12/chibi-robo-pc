@@ -161,6 +161,7 @@ template <class U, class T> inline U* ptr_cast(T* pointer) { return (U*)pointer;
 #include <cmath>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 #define GC_ORIGINAL_COMPILER 0
 
@@ -465,18 +466,52 @@ template <class T> T guest_argument(::gc::be<T> value) {
 inline ::gc::u64 guest_argument(register_pair pair) { return pair.value; }
 template <class T, auto Id> auto guest_argument(const ::gc::global<T, Id>& global) { return global.address(); }
 
-template <class R, class... A> R call_guest(u32 address, A... args) {
+/* True for an aggregate passed by value: no overload of guest_argument turns it into something else (the address of a
+ * global, of a function). */
+template <class T> inline constexpr bool is_aggregate_by_value = [] {
+    if constexpr (::gc::abi::detail::is_aggregate_argument_v<T>)
+        return std::is_same_v<decltype(guest_argument(std::declval<const T&>())), T>;
+    else
+        return false;
+}();
+/* guest_argument, but an aggregate stays the caller's object: frame_argument copies it by words from where it is. */
+template <class T> decltype(auto) unframed_argument(const T& argument) {
+    if constexpr (is_aggregate_by_value<T>)
+        return (argument);
+    else
+        return guest_argument(argument);
+}
+/* `call(converted arguments...)` with the guest frame of the call open. */
+template <class Call, class... A> decltype(auto) with_guest_arguments(Call call, const A&... args) {
     ::gc::abi::guest_frame frame;
     /* braces: the arguments are converted (and their slots placed) from left to right */
-    const std::tuple converted{::gc::abi::frame_argument(frame, guest_argument(args))...};
+    const std::tuple converted{::gc::abi::frame_argument(frame, unframed_argument(args))...};
     frame.enter();
-    return std::apply([address](auto... a) { return ::gc::abi::call_guest<R>(address, a...); }, converted);
+    return std::apply(call, converted);
 }
-template <class... A> [[noreturn]] void call_guest_no_return(u32 address, A... args) {
-    ::gc::abi::guest_frame frame;
-    const std::tuple converted{::gc::abi::frame_argument(frame, guest_argument(args))...};
-    frame.enter();
-    std::apply([address](auto... a) { ::gc::abi::call_no_return(address, a...); }, converted);
+
+/* Two forms: the arguments by value, or by reference when one of them is an aggregate (a C++ copy of an aggregate loses
+ * its padding). By reference, a field given as an argument is read once all the arguments are evaluated. */
+template <class R, class... A>
+    requires(!is_aggregate_by_value<A> && ...)
+R call_guest(u32 address, A... args) {
+    return with_guest_arguments([address](auto... a) { return ::gc::abi::call_guest<R>(address, a...); }, args...);
+}
+template <class R, class... A>
+    requires(is_aggregate_by_value<A> || ...)
+R call_guest(u32 address, const A&... args) {
+    return with_guest_arguments([address](auto... a) { return ::gc::abi::call_guest<R>(address, a...); }, args...);
+}
+template <class... A>
+    requires(!is_aggregate_by_value<A> && ...)
+[[noreturn]] void call_guest_no_return(u32 address, A... args) {
+    with_guest_arguments([address](auto... a) { ::gc::abi::call_no_return(address, a...); }, args...);
+    __builtin_unreachable();
+}
+template <class... A>
+    requires(is_aggregate_by_value<A> || ...)
+[[noreturn]] void call_guest_no_return(u32 address, const A&... args) {
+    with_guest_arguments([address](auto... a) { ::gc::abi::call_no_return(address, a...); }, args...);
     __builtin_unreachable();
 }
 } // namespace gcsrc

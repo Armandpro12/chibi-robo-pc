@@ -55,7 +55,8 @@
 //     CodeWarrior output]; the oracle may then see padding bytes that differ. Copy construction
 //     (`Thing local = *a;`) is trivial without GC_MEM_OBSERVER (the compiler may copy the whole block into the host
 //     local) and field by field with it: the values written back to guest memory are the same, only the observed
-//     reads differ.
+//     reads differ. An aggregate passed by value to guest code is copied by whole words from guest memory, padding
+//     included (gc_abi.h frame_argument), if the wrappers around the call take it by reference.
 //   - Pointer difference `p - q` is a std::int32_t in guest mode (the console's ptrdiff_t is 32 bits wide, its
 //     pointers being 32 bits) and std::ptrdiff_t (64 bits) in native mode. Where it meets unsigned arithmetic the
 //     result differs (`u32 n / (p - q)` is an unsigned 32-bit division on the console, a signed 64-bit one with a
