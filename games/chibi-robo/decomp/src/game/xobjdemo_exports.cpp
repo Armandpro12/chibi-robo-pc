@@ -80,8 +80,11 @@ static s32 Menu_IndexOfLatest(s64 first, s64 second, s64 third) {
 // A quarter of the console's bus frequency (162 MHz): the runtime writes the same one when the game starts.
 #define TICKS_PER_SECOND (162000000u / 4)
 
-// Zero for a slot not in use, where the original reads what the stack holds.
-#define UNSET_TIMES(name) s64 name[SCREEN_SLOT_COUNT] = {}
+// The original gives Menu_IndexOfLatest what the stack holds for a slot not in use: the array lies where its own does,
+// 8 bytes above r1 in a frame of 0x60 bytes.
+#define UNSET_TIMES(name)                                                                                              \
+    using SlotTimes = gc::array<BE(s64), SCREEN_SLOT_COUNT>;                                                           \
+    GC_GUEST_LOCAL_AT(SlotTimes, name, 0x58)
 
 // The original's branches of CardScreen_CheckRead's two switches (GC_PATH_SWITCH), in its order (signed compares).
 static s32 card_state_path(s32 state) {
