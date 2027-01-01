@@ -239,6 +239,8 @@ struct VecWords {
 #define CHR_FDIVS(a, b) ((a) / (b))
 #define CHR_FNMSUB(a, c, b) ((b) - (a) * (c))
 #define CHR_FRSQRTE(x) __frsqrte(x)
+// A shift of 32 bits or more gives 0 on the console and is undefined in C++ (see xobjchr_exports.cpp).
+#define SHIFT_LEFT(value, count) ((value) << (count))
 #else
 #define CHR_FMADDS(a, c, b) ::gc::fp::fmadds(GC_FP_MODE, (a), (c), (b))
 #define CHR_FNMSUBS(a, c, b) single_fnmsubs((a), (c), (b))
@@ -772,7 +774,7 @@ s32 XObjChr_GetFloorKind(PTR(XObjChr) robot)
         s32 i;
 
         for (i = 0; GC_TAKEN(object->shapes[i].type != -1); i++) {
-            if (GC_FALLS_THROUGH((object->enabled_shapes & (1 << i)) != 0) &&
+            if (GC_FALLS_THROUGH((object->enabled_shapes & SHIFT_LEFT(1, i)) != 0) &&
                 (GC_TAKEN(class_of_float(highest) == FLOAT_IS_NAN) ||
                  GC_FALLS_THROUGH(object->shape_heights[i] > highest)) &&
                 GC_FALLS_THROUGH(object->shape_heights[i] <= GC_FADDS(1.0f, robot->group1_object_vec.y))) {

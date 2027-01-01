@@ -167,6 +167,13 @@ template <class F, class E> [[noreturn]] static void __assert(const F& file, s32
 #define C_LIBRARY_NAN ::std::bit_cast<f32>(0x7FFFFFFFu)
 #include "float_guest.h"
 
+// slw: the low 6 bits of the count, 0 from 32 bits on (a shift of 32 bits or more is undefined in C++).
+static u32 shift_left(u32 value, u32 count) {
+    count &= 0x3F;
+    return count < 32 ? value << count : 0;
+}
+#define SHIFT_LEFT(value, count) shift_left((value), static_cast<u32>(count))
+
 // The branches of the switch on the exponent of a float (all ones, zero, or another one; no sign).
 static s32 exponent_path(s32 exponent) {
     if (!GC_TAKEN(exponent == 0x7F800000) && !GC_TAKEN(exponent >= 0x7F800000))
@@ -201,6 +208,8 @@ static void destroy_local_jobj_untested(CJObj* object) {
 }
 
 #include "xobjchr.cpp"
+
+#undef SHIFT_LEFT
 
 #undef FLOAT_WORD
 #undef C_LIBRARY_NAN
