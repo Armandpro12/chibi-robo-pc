@@ -181,8 +181,8 @@ third batch (`lobj.c`).
   the non-IEEE mode off and on (no difference on 2.66 million cases per mode, at two optimization levels). Equal to
   DolRecomp is what the oracle needs; that every result equals the console is not proven (DolRecomp's `fmadds`, for
   example, does not flush tiny results in the non-IEEE mode, while Dolphin's interpreter does).
-- **Jump tables** (`tools/decomp_functions.py` `jump_analysis`, `tools/decomp_path_cost.py`, not yet exercised by an enabled
-  function): a dense `switch` ends in a `bctr` through a table in the data. The tools follow it only on a proof made on the
+- **Jump tables** (`tools/decomp_functions.py` `jump_analysis`, `tools/decomp_path_cost.py`; 18 enabled functions have such a
+  table, 3 of them verified): a dense `switch` ends in a `bctr` through a table in the data. The tools follow it only on a proof made on the
   code (unsigned bound on the very value that indexes the table, no other way in, exact entry count read from the
   image, every target inside the function); anything else is refused with its reason, and a function holding a refused
   table cannot be enabled. In both versions: 178 such sites, 174 tables proved, all 145 tables of functions to
@@ -328,7 +328,8 @@ third batch (`lobj.c`).
   switch threads (list in `runtime/core/hle/thread_switching_natives.txt`; proven jump tables
   are followed, and so are the indirect calls whose targets are proven, `games/chibi-robo/decomp/indirect_calls.tsv`).
   A function that leads to any other indirect call is refused too, unless the build has guest fibers and the oracle saw a
-  target of each such call run without a wait (`games/chibi-robo/decomp/observed_calls.tsv`, empty so far). A
+  target of each such call run without a wait (`games/chibi-robo/decomp/observed_calls.tsv`: 77 call
+  sites in 47 functions, in each version, seen during batches 12 and 13). A
   nested call that keeps an interrupt waiting for more than one guest second stops with a message (the limit is set
   in production builds too). Batch 2 enables the first functions that call recompiled code (four `tev.c` state setters calling the GX library and `memcpy`): its
   production title-boot run makes 485,714 (US) and 283,963 (PAL) nested calls, with no failure, no deferred or refused
@@ -378,7 +379,9 @@ third batch (`lobj.c`).
   instructions is checked by local tests on hand-written instruction words, not in the game. A `bcctr` without link
   is always taken as a tail branch to another function: the jump table of a `switch` would be recorded as a call,
   which shows as a noisy "missing call" difference, never as a false pass; to be handled before a function with a
-  `switch` is enabled. The blocks that only lead to a failed assertion are not yet covered by synthetic cases.
+  `switch` is enabled. Lifted since, in US and PAL: a `bcctr` to an address inside the function is read as a case of its
+  jump table, arguments on the stack are passed and compared (see below), and indirect calls are compared in the game
+  (`observed_calls.tsv`). The blocks that only lead to a failed assertion are not yet covered by synthetic cases.
 - **Game globals by version** (start of D2): decompiled code names a global by an identifier; its address in each
   version comes from `games/chibi-robo/symbols/globals.tsv`, which the build checks in both DOLs (right section, same
   contents where initialized, and the original code of each listed user references it at the same instruction
@@ -470,8 +473,9 @@ third batch (`lobj.c`).
   other direction, a call from decompiled into recompiled code sets or clears CR bit 6 as the PowerPC ABI requires.
   `HSD_ForeachAnim` (animation walker) uses it and still matches the original in US and PAL; in a measurement build it
   passed the oracle on all its 242 calls of `new-game` in US and in PAL, every one with a float argument. It stays
-  disabled: the callback it calls is one of its own arguments, which the build cannot yet prove. Arguments past the
-  eighth register (stack arguments) are not handled yet.
+  disabled: the callback it calls is one of its own arguments, which the build cannot yet prove (the next point lifts this).
+  Since batch 12, arguments past the last register (stack arguments) are passed and compared too: 9 enabled functions read
+  some, 4 of them verified. The layouts that no function of the game shows are refused at compile time.
 - **Callbacks passed as constant arguments** (D2, 2026-12-15): a call through a function pointer that a function
   receives as an argument is now proved when every call of that function in the whole program (main executable and
   modules) passes a constant function, or passes on an argument its own caller received, followed the same way; none
