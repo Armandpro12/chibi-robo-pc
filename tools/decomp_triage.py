@@ -249,7 +249,9 @@ class Structs:
             self.defs[anon].append((path, m.group(1), body[m.end():end], None))
             pieces.append(f" {anon} ")
             i = end + 1
-        flat = "".join(pieces)
+        # macros of runtime/core/decomp/gcsrc.h: the vtable pointer is a member; the virtual declarations add none
+        flat = re.sub(r"\bGC_VIRTUAL(?:_DESTRUCTOR)?\s*\([^()]*\)", "", "".join(pieces))
+        flat = re.sub(r"\bGC_VTABLE_POINTER\b", "PTR(u32) gc_vtable;", flat)
         if re.search(r"\bvirtual\b", flat):
             return None
         flat = re.sub(r"\{[^{}]*\}", ";", flat)  # inline method bodies
@@ -265,7 +267,7 @@ class Structs:
                 align, size = max(align, 4), max(size, 4)
                 offset += 0 if kind == "union" else 4
                 continue
-            if "(" in re.sub(r"(?:BE|PTR)\s*\([^()]*\)", "", stmt) or "operator" in stmt:
+            if "(" in re.sub(r"(?:BE|PTR)\s*\([^()]*\)|\[[^\]]*\]", "", stmt) or "operator" in stmt:
                 if re.match(r"^[A-Z][A-Z0-9_]+\s*\(", stmt):
                     return None  # a macro member this reader does not know: no layout rather than a wrong one
                 continue  # a method declaration
@@ -301,9 +303,11 @@ class Structs:
                 esize, ealign, struct, pointee = info
                 count = outer
                 for dim in re.findall(r"\[([^\]]*)\]", dm.group(2)):
-                    try:
-                        count *= int(dim.strip(), 0)
-                    except ValueError:
+                    if not re.fullmatch(r"(?:0[xX][0-9A-Fa-f]+|\d+|[\s()+*/-])+", dim):
+                        return None
+                    try:  # constant arithmetic only, e.g. (0x450 - 4) / 4
+                        count *= int(eval(dim.strip().replace("/", "//"), {"__builtins__": {}}))
+                    except (SyntaxError, TypeError):
                         return None
                 align = max(align, ealign)
                 if kind == "union":
