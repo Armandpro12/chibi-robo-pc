@@ -674,6 +674,7 @@ void CCamera_SetFloatE4(PTR(CCamera) camera, f32 value)
 
 // What the number of the window gains or loses at each frame, to go from 0 to 1 in three tenths of a second. The
 // European version computes it from its number of frames in a second.
+// version-differs: fb_subwin_update (the step is computed from the number of frames in a second in GGTP01)
 #if VERSION == 1
 #define SUBWINDOW_STEP GAME_FDIVS(1.0f, GC_FMULS(0.3f, (f32)frames_per_second))
 #else

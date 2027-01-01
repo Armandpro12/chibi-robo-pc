@@ -708,6 +708,7 @@ void KeyedValues_Init(PTR(KeyedValues) table)
 
 // What the strength gains or loses at each frame, to go from 0 to 1 in three tenths of a second. The European version
 // computes it from its number of frames in a second.
+// version-differs: spin_effect_update (the step is computed from the number of frames in a second in GGTP01)
 #if VERSION == 1
 #define SPIN_EFFECT_STEP CHR_FDIVS(1.0f, GC_FMULS(0.3f, (f32)frames_per_second))
 #else
@@ -978,6 +979,7 @@ f32 XObjChr_GetSpeedFactor(PTR(XObjChr) robot)
         factor = 1.135f;
     else
         factor = 1.0f;
+    // version-differs: x_obj_chr_get_speed_factor (the factor is scaled by 60 / frames in a second in GGTP01)
 #if VERSION == 1
     return GC_FMULS(factor, CHR_FDIVS(60.0f, (f32)frames_per_second));
 #else
