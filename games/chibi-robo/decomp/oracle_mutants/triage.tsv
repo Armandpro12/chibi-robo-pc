@@ -180,3 +180,54 @@ HSD_StateDisableChannelLighting.constant.e292477f	hypothesis	same mutant as 592f
 HSD_AObjReqAnim.removed_write.3c49f5b2	game:l6a-m1	not equivalent (the original always stores curr_frame when aobj is not null, and a byte written by one side only is a difference even when its value does not change); no replayable case reaches the store, since every case past the null check carries the call to HSD_FObjReqAnimAll. Killed in game: oracle build with both stores of the function removed (curr_frame and flags, independent: disjoint words, values from the argument and the flags word only, neither read by the call), title-boot, 651 of 1232 compared calls with differences in GGTE01 and in GGTP01, bytes aobj+4..7 written by the original only
 HSD_AObjReqAnim.removed_write.8c611c35	game:l6a-m1	not equivalent (the original always stores the flags word when aobj is not null); no replayable case reaches the store, since every case past the null check carries the call to HSD_FObjReqAnimAll. Killed in game: oracle build with both stores of the function removed (see removed_write.3c49f5b2), title-boot, 651 of 1232 compared calls with differences in GGTE01 and in GGTP01, bytes aobj+0..3 written by the original only
 HSD_AObjReqAnim.swapped_writes.a9791351	equivalent	two stores to disjoint fields of one object (flags at +0, curr_frame at +4), their values fixed before (the frame argument, and the flags word read-modify-written in place), both made before the only call, whose arguments (fobj and frame) depend on neither: same final bytes and same bytes before the call, which is what the oracle compares
+CGame_ListActiveObjects.constant.cda3f262	gap	in no case does this pass list the object of place 0; the pass starts at 0, read in the original code of both versions
+CGame_ListActiveObjects.constant.aaf11fe2	gap	in no case does this pass list the object of place 0; the pass starts at 0, read in the original code of both versions
+CGame_ListActiveObjects.constant.3e6b5c8b	gap	in every case the first of the two special objects is active; the test is against 0, read in the original code of both versions
+CGame_ListActiveObjects.constant.206a7ce7	equivalent	the 0 of a constructor this function does not call
+CGame_ListActiveObjects.constant.2dfc2811	equivalent	the 0 of a constructor this function does not call
+CGame_ListActiveObjects.swapped_writes.82e5d23c	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+CGame_ListActiveObjects.swapped_writes.b2b25092	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+CGame_ListActiveObjects.signedness.54dea68c	equivalent	the count is only added to and stored
+CGame_ListActiveObjects.signedness.4450219a	hypothesis	differs only for an object count over 0x7FFFFFFF: the array holds far fewer
+ReadLittleWord.constant.fc5b7a06	gap	no case has a number whose highest byte is not 0; the shift is 24, read in the original code of both versions
+ReadLittleWord.constant.054f5660	gap	no case has a number whose highest byte is not 0; the shift is 24, read in the original code of both versions
+IsInBlockF8.relational.c3428feb	gap	no case is exactly on this bound; the comparison is the same, read in the original code of both versions
+IsInBlockF8.relational.d9463c6b	gap	no case is exactly on this bound; the comparison is the same, read in the original code of both versions
+LowestPlace.relational.fb494cea	equivalent	both sides give 418 when they are equal
+LowestPlace.constant.4eb7f997	gap	no case is within 1 of the limit; one register holds the limit and the result, read in the original code of both versions
+LowestPlace.constant.495e1aa4	gap	no case is within 1 of the limit; one register holds the limit and the result, read in the original code of both versions
+AddJointValue.relational.a8cd62ec	gap	no case fills the last place; the loop counts 10 turns, read in the original code of both versions
+AddJointValue.relational.ca86bd97	equivalent	only the path of the cycle account: the results do not depend on it
+AddJointValue.constant.ed9ce970	gap	no case fills the last place; the loop counts 10 turns, read in the original code of both versions
+AddJointValue.constant.9cc500a4	gap	no case fills the last place; the loop counts 10 turns, read in the original code of both versions
+AddJointValue.constant.e9a85b8d	equivalent	only the path of the cycle account: the results do not depend on it
+AddJointValue.constant.fb41d6c1	equivalent	only the path of the cycle account: the results do not depend on it
+AddJointValue.constant.78b2d959	equivalent	only the path of the cycle account: the results do not depend on it
+AddJointValue.constant.005c89cf	equivalent	only the path of the cycle account: the results do not depend on it
+AddJointValue.swapped_writes.dfdce7dc	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+AddJointValue.swapped_writes.adb5db7b	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetMotionFields.swapped_writes.2117c3f1	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetMotionFields.swapped_writes.28ac9a02	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetMotionFields.swapped_writes.21bc45b9	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetMotionFields.swapped_writes.1a2edf9a	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetMotionFields.swapped_writes.595972e4	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetMotionFields.swapped_writes.abe2e757	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetMotionFields.swapped_writes.090ddf1b	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetMotionFields.swapped_writes.faad6289	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetMotionFields.swapped_writes.01dd53ee	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetMotionFields.swapped_writes.439ae991	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetSequenceFields.relational.24d41282	equivalent	the word before and the word after the sixteen are set to 0 by the same function
+ResetSequenceFields.constant.0b17d74e	equivalent	the word before and the word after the sixteen are set to 0 by the same function
+ResetSequenceFields.constant.a4f45a2b	equivalent	the word before and the word after the sixteen are set to 0 by the same function
+ResetSequenceFields.swapped_writes.72d11fef	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetSequenceFields.swapped_writes.5ae60c57	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetSequenceFields.swapped_writes.f60aeff4	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetSequenceFields.swapped_writes.6d9b5d7a	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetRequestFields.swapped_writes.d2477f29	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetRequestFields.swapped_writes.bc21ec77	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetRequestFields.swapped_writes.673995f1	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetRequestFields.swapped_writes.1e56d30a	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetRequestFields.swapped_writes.86725af6	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetRequestFields.swapped_writes.7089735b	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetRequestFields.swapped_writes.968d2b01	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares
+ResetRequestFields.swapped_writes.6b798a9e	equivalent	two stores to disjoint fields, their values fixed before: same final bytes, which is what the oracle compares

@@ -1846,7 +1846,7 @@ Six functions of the units `class.c`, `texp.c` and `texpdag.c`, written as C++ s
 | `0x801D9758` | `0x801DC054` | `0x40` | frees a list of compiled texture-environment stages | `hsd_texp_free_tev_desc` |
 | `0x801DCC70` | `0x801DF56C` | `0x2B4` | computes the ranges of a stage's colour and alpha results (two helpers, one per channel kind) | `texpdag_simplify_extra` |
 
-Byte matching with the original compiler (local check, every relocation compared by target and addend): of the six units, `texp.c` 19 of 22, `texpdag.c` 1 of 11, `debug.c` 3 of 3, `class.c` 11 of 13, `hash.c` 1 of 1, `bytecode.c` 0 of 1 functions give the original machine code in both versions. A stage's colour range and alpha range are not computed from all their inputs by any scenario: the mutation trial leaves 107 mutants of the range helpers alive, so those two helpers are covered by the reached blocks, not by distinct inputs [not an equivalence proof].
+Byte matching with the original compiler (local check, every relocation compared by target and addend): of the six units, `texp.c` 19 of 22, `texpdag.c` 1 of 11, `debug.c` 3 of 3, `class.c` 11 of 13, `hash.c` 1 of 1, `bytecode.c` 0 of 1 functions give the original machine code in both versions. A stage's colour range and alpha range are not computed from all their inputs by any scenario: the mutation trial, which judges both range helpers, leaves 107 of their mutants alive, so those two helpers are covered by the reached blocks, not by distinct inputs [not an equivalence proof].
 
 ## Appendix M. sysdolphin (HSD) functions of the base library checked by the decompilation oracle on 2026-12-29
 
