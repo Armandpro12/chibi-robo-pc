@@ -1076,7 +1076,7 @@ menu_pc_init	dol	8004ED74	80050828	0x74	unverified	-
 menu_is_file_flag_set	dol	80051C60	80053714	0x5C	unverified	-
 c_scrn_wipe_custom_draw	dol	80021570	8002193C	0x528	disabled	-
 c_scrn_wipe_tex_draw	dol	80021A98	80021E64	0x644	unverified	-
-c_scrn_wipe_tile_draw	dol	800220DC	800224A8	0x7C0	unverified	-
+c_scrn_wipe_tile_draw	dol	800220DC	800224A8	0x7C0	disabled	-
 c_scrn_wipe_draw	dol	8002289C	80022C68	0x794	disabled	-
 c_scrn_wipe_start	dol	80023438	80023804	0x2B4	unverified	-	0x304
 c_scrn_wipe_start_one_color	dol	800236EC	80023B08	0x1B8	unverified	-	0x1F0
