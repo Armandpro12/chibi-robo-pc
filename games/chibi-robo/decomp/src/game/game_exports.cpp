@@ -284,12 +284,7 @@ static s32 exponent_path(s32 exponent) {
 
 // For the day the three macros are 1 (addresses proven). DrawContext_Init... receive structures by value: their wrapper
 // takes the arguments by reference, so that the padding of the structures is copied too.
-#if GAME_PREPARES_GAME_WORK
-constexpr gc::guest_function<global_id::game_work_prepare> GameWork_Prepare_function{};
-template <class W> static void GameWork_Prepare(W work) {
-    gcsrc::call_guest<void>(GameWork_Prepare_function.address(), work);
-}
-#endif
+// GameWork_Prepare: its wrapper is added with its row of the globals table, once its PAL address is proven.
 #if GAME_PARSES_STAGE_DATA
 constexpr gc::global<StageData, global_id::xobjchr_stage_data> stageData_global{};
 #define stageData (*stageData_global)
