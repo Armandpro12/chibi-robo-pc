@@ -2135,3 +2135,57 @@ Byte matching with the original compiler (local check, every relocation compared
 | `0x801EF2F0` | `0x801F1CE4` | `0x5C` | `synth.c` | `hsd_synth_sfx_update_volume` |
 
 Byte matching with the original compiler (local check, every relocation compared by target and addend): 235 of the 245 give the original machine code in both versions.
+
+## Appendix O. Game functions checked by the decompilation oracle on 2027-01-01
+
+45 functions of 24 units (44 from batches 12 and 13 of the decompilation, and `c_vec_scale` from an earlier one), written from the disassembly as source that the original compiler and the port's compiler both build, and checked by the same oracle in both versions. **Method:** as in appendix N, with `load-game` for 14 other executables in which some callers are left recompiled so that the calls of their callees are compared. Names are ours.
+
+| US | PAL | size | source | code name |
+|---|---|---|---|---|
+| `0x8000F8F4` | `0x8000F950` | `0x38` | `game.cpp` | `c_camera_set_vec_a4_from` |
+| `0x8000F9C0` | `0x8000FA1C` | `0x80` | `game.cpp` | `c_vec_scale` |
+| `0x800150D8` | `0x80015328` | `0x38` | `game.cpp` | `c_camera_set_vec94_from` |
+| `0x80015DF0` | `0x800160B0` | `0x38` | `game.cpp` | `c_camera_action_set_vec_a_from` |
+| `0x80015E38` | `0x800160F8` | `0x38` | `game.cpp` | `c_camera_action_set_vec_b_from` |
+| `0x80015E80` | `0x80016140` | `0x38` | `game.cpp` | `c_camera_action_set_vec_c_from` |
+| `0x8001633C` | `0x800165FC` | `0xE0` | `game.cpp` | `c_vector_ease_in_out_interpolation_update_steps` |
+| `0x800164D0` | `0x80016790` | `0xBC` | `game.cpp` | `c_vector_ease_in_out_interpolation_get_value` |
+| `0x80016BC8` | `0x80016E88` | `0x84` | `game.cpp` | `c_interpolation_ease_out_divide_update_steps` |
+| `0x8001D9A8` | `0x8001DDD8` | `0x8` | `ccameraactionmap.cpp` | `c_camera_action_map_get_word44` |
+| `0x80023438` | `0x80023804` | `0x2B4` | `cscrnwipe.cpp` | `c_scrn_wipe_start` |
+| `0x8002390C` | `0x80023D60` | `0x22C` | `cscrnwipe.cpp` | `c_scrn_color_draw` |
+| `0x80024FAC` | `0x8002544C` | `0x84` | `cptcldust.cpp` | `particle_set_init` |
+| `0x8003D7A0` | `0x8003F1A0` | `0x24` | `menu.cpp` | `menu_get_text` |
+| `0x80068C24` | `0x8006AA40` | `0x68` | `menucursor.cpp` | `hud_state_get_icon_position` |
+| `0x8007BCC0` | `0x8007DBD4` | `0x74` | `evt.cpp` | `evt_command_call_entry` |
+| `0x8007BD34` | `0x8007DC48` | `0x58` | `evt.cpp` | `evt_command_call_place` |
+| `0x8007F040` | `0x80080F54` | `0x154` | `evt.cpp` | `evt_reset` |
+| `0x80087A1C` | `0x80089978` | `0x24` | `msg2.cpp` | `save_manager_probe_card` |
+| `0x80088848` | `0x8008A7E4` | `0x58` | `msg2.cpp` | `save_manager_poll_thread` |
+| `0x8009D600` | `0x8009F9BC` | `0x178` | `xobjchr.cpp` | `spin_effect_update` |
+| `0x800BB728` | `0x800BDCBC` | `0x54` | `xobjchr.cpp` | `x_obj_attachment_hide` |
+| `0x800BBD7C` | `0x800BE32C` | `0x30` | `xobjchr.cpp` | `x_action_set_robot` |
+| `0x800D7CC8` | `0x800DA398` | `0x34` | `xobjattachment.cpp` | `x_obj_attachment_reset_state` |
+| `0x800E10D8` | `0x800E37A8` | `0x60` | `xobjitem.cpp` | `x_obj_h_box_reset` |
+| `0x800E1138` | `0x800E3808` | `0x30` | `xobjitem.cpp` | `x_obj_h_box_reset_state` |
+| `0x800FFB00` | `0x80102368` | `0x2E0` | `xobjspidersmall.cpp` | `x_obj_spider_small_reset_fields` |
+| `0x800FFDE0` | `0x80102648` | `0xDC` | `xobjspidersmall.cpp` | `x_obj_spider_small_reset_state` |
+| `0x8010AD00` | `0x8010D4F0` | `0x20` | `xobjactor3.cpp` | `x_obj_actor3_reset_state` |
+| `0x8010AD20` | `0x8010D510` | `0x34` | `xobjactor3.cpp` | `x_obj_actor3_reset` |
+| `0x80122D38` | `0x80125544` | `0x60` | `xobjactortoy.cpp` | `x_obj_actor_toy_reset_state` |
+| `0x80135314` | `0x80137B20` | `0x84` | `cinterpolation.cpp` | `c_interpolation_ease_in_out_update_times` |
+| `0x8014384C` | `0x8014615C` | `0xD4` | `ccameraactionevt.cpp` | `c_camera_action_evt_start` |
+| `0x80149674` | `0x8014BF24` | `0x2C` | `cmotioncontrolcamera.cpp` | `c_motion_control_camera_is_action` |
+| `0x80149754` | `0x8014C004` | `0x38` | `cmotioncontrolcamera.cpp` | `c_motion_control_camera_call_action_slot6` |
+| `0x801922F0` | `0x80194B58` | `0x38` | `ccamera.cpp` | `c_camera_set_vec_c4_from` |
+| `0x8019BA88` | `0x8019E300` | `0x7C` | `cgxstate.cpp` | `c_sprite_draw_texture` |
+| `0x8019BB04` | `0x8019E37C` | `0x15C` | `csprite.cpp` | `c_sprite_init` |
+| `0x8019E188` | `0x801A0A00` | `0x120` | `ccircle.cpp` | `primitive_transform_init` |
+| `0x8019E410` | `0x801A0C88` | `0x80` | `cprimitive.cpp` | `pad_set_update` |
+| `0x801A12C4` | `0x801A3B3C` | `0x64` | `cobj.cpp` | `cx_obj_intp_update_scale` |
+| `0x801A1328` | `0x801A3BA0` | `0x64` | `cobj.cpp` | `cx_obj_intp_update_translate` |
+| `0x801A138C` | `0x801A3C04` | `0x64` | `cobj.cpp` | `cx_obj_intp_update_rotation` |
+| `0x801A30F4` | `0x801A596C` | `0xE4` | `cobj.cpp` | `cx_obj_intp_reset` |
+| `0x801A7C40` | `0x801AA4B8` | `0x21C` | `screentex.cpp` | `screen_noise_update` |
+
+Byte matching with the original compiler (local check, every relocation compared by target and addend): 43 of the 45 give the original machine code in both versions.
