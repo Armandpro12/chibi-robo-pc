@@ -21,11 +21,12 @@ it is because the signatures of tools/sdksig.py and the transpositions of tools/
   unknown  the comparison could not be made (no address in a version, disc not extracted, range outside the code)
 Never read `same` as "the same behavior", and read the share of `differs` as a floor: see PARITY_IGNORES. REL rows are
 compared in the REL files, relocations not applied (the words they fill hold zeroes), without the constants.
-  A `differs` asks for a version condition in the C++ (a comment `version-differs: <name>` in the row's source unit: the
-file of its export and the headers it includes, which is how this tool finds it; the `#if` on VERSION must come right
-after the comment, with nothing but other comment lines between them, or the comment does not count) or a reason in the
-table below; without one it is a warning, and so is an `unknown` on an enabled row. check --parity --strict refuses them
-on enabled rows, except an `unknown` that only says a disc is not extracted (notes/decisions.md, 2026-11-02).
+  A `differs` asks for a version condition in the C++ (a comment `version-differs: <name>` in the row's source unit:
+the file of its export and the headers it includes, which is how this tool finds it; `#if VERSION == N` (or !=) must
+come right after the comment, with nothing but other comment lines between them, or the comment does not count; what
+the condition changes is the author's word, as a reason is) or a reason in the table below; without one it is a
+warning, and so is an `unknown` on an enabled row. check --parity --strict refuses them on enabled rows, except an
+`unknown` that only says a disc is not extracted (notes/decisions.md, 2026-11-02).
   [decomp] version_parity (optional, relative to games/<game>/) names a tracked table, with no game data: one line per
 row, columns `name`, `batch` and `reason` ("-" or empty = none). A row that is not in it has no known batch.
 
@@ -82,7 +83,9 @@ EXPORT = re.compile(r"^[ \t]*GC_DECOMP_EXPORT\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.M)
 VERSION_MARK = re.compile(r"^[ \t]*//.*\bversion-differs:\s*([A-Za-z_][A-Za-z0-9_]*)")
 COMMENT_LINE = re.compile(r"^[ \t]*//")
-VERSION_IF = re.compile(r"^[ \t]*#[ \t]*if\b(?:(?!//|/\*).)*\bVERSION\b")
+VERSION_IF = re.compile(r"^[ \t]*#[ \t]*if[ \t]+VERSION[ \t]*[!=]=[ \t]*\d+[ \t]*(?://.*)?$")
+CONDITIONAL = re.compile(r"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b[ \t]*(.*?)[ \t]*(?://.*)?$")
+COMMENT_OR_TEXT = re.compile(r"""//(?:\\\n|[^\n])*|/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 DIGEST_COLUMNS = ["name", "version", "unit", "common", "sources", "labels"]
@@ -321,11 +324,31 @@ def read_parity_table(game_cfg: dict) -> dict[str, tuple[str, str]]:
 
 
 def version_marks(text: str) -> set[str]:
-    """Names of the comments `version-differs: <name>` of `text` that an `#if` on VERSION follows, other comment lines
-    apart. A comment left behind when its condition goes away proves nothing."""
+    """Names of the comments `version-differs: <name>` of `text` that an `#if VERSION == N` follows, other comment lines
+    apart. A comment left behind when its condition goes away proves nothing; nor does one the compiler does not read
+    (in a block comment, under `#if 0`) or that swallows the next line (a backslash at its end)."""
     out: set[str] = set()
     waiting: set[str] = set()
+    text = COMMENT_OR_TEXT.sub(lambda m: "\n" * m[0].count("\n") if m[0].startswith("/*") else m[0], text)
+    ones: list[bool] = []  # one per open conditional: does it start with `#if 1`?
+    dead: list[bool] = []  # one per open conditional: is this branch `#if 0`, or the other side of `#if 1`?
+    swallowed = False
     for line in text.splitlines():
+        part_of_comment, swallowed = swallowed, line.endswith("\\")
+        if part_of_comment or swallowed:
+            waiting = set()
+            continue
+        if step := CONDITIONAL.match(line):
+            if step[1].startswith("if"):
+                dead.append(step[1] == "if" and step[2] == "0")
+                ones.append(step[1] == "if" and step[2] == "1")
+            elif dead and step[1] == "endif":
+                dead.pop(), ones.pop()
+            elif dead:
+                dead[-1] = ones[-1]
+        if any(dead):
+            waiting = set()
+            continue
         if VERSION_IF.match(line):
             out |= waiting
         if not COMMENT_LINE.match(line):
