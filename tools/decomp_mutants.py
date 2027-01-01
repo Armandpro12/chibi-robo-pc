@@ -5,7 +5,7 @@ wrong one. This tool makes small deliberate errors in the decompiled sources (mu
 the cases the oracle captured. A case that fails kills the mutant; a mutant no case kills is a question about the cases.
 The score blocks nothing; what matters is that every survivor is sorted (below).
 
-Mutants never leave the build folder: each is a temporary copy of one source file (and its sibling headers) under
+Mutants never leave the build folder: each is a temporary copy of one source file (and the headers it includes) under
 build/, compiled alone and linked with the unchanged objects of the replay. Nothing here writes to the decompiled
 sources, the production build or the oracle build; --out outside build/, or build/ itself, is refused.
 
@@ -403,6 +403,7 @@ class Unit:
     functions: list[Function]
     exports: dict[str, str]   # table name -> C++ function name
     headers: dict[Path, tuple[str, str]] = field(default_factory=dict)  # sibling header -> (text, blanked)
+    elsewhere: list[Path] = field(default_factory=list)  # headers of other folders it includes, copied but never mutated
     companion: Path | None = None  # a pair's <name>_exports.cpp: compiled in place of `path`, never mutated
     wrappers: dict[str, set[str]] = field(default_factory=dict)  # companion function -> functions of `path` it calls
     constructors: set[str] = field(default_factory=set)  # rows exported by constructor_entry: no mutant
@@ -441,7 +442,27 @@ def read_unit(path: Path, companion: Path | None = None) -> Unit:
     for h in sorted(path.parent.glob("*.h")):
         t = read_source(h)
         unit.headers[h] = (t, blank(t))
+    unit.elsewhere = headers_elsewhere([path, *([companion] if companion else []), *unit.headers])
     return unit
+
+
+def headers_elsewhere(sources: list[Path]) -> list[Path]:
+    """The headers of other folders that `sources` (files of one folder) reach by relative includes, followed from file to
+    file: "system/cfile.h", "../game.h". An include found only through the compiler's include paths is not one."""
+    folder = os.path.normpath(sources[0].parent)
+    seen = {os.path.normpath(p) for p in sources}
+    todo, out = list(sources), []
+    while todo:
+        p = todo.pop()
+        for name in INCLUDE.findall(read_source(p)):
+            h = Path(os.path.normpath(p.parent / name))
+            if str(h) in seen or not h.is_file():
+                continue
+            seen.add(str(h))
+            todo.append(h)
+            if str(h.parent) != folder:
+                out.append(h)
+    return sorted(out)
 
 
 def read_source(path: Path) -> str:
@@ -787,13 +808,18 @@ class Build:
     baseline_code: dict[Path, str] = field(default_factory=dict)
 
 
-def compile_copy(build: Build, source: Path, headers: list[Path], folder: Path, replaced: dict[Path, str]) -> Path | None:
-    """Compiles `source` from a copy in `folder`, with its sibling headers (and, for a pair, the source the companion
-    includes) copied beside it (a relative include finds the copies): from that folder with a relative file name, so
-    the path never reaches the object."""
+def compile_copy(build: Build, source: Path, headers: list[Path], folder: Path, replaced: dict[Path, str],
+                 errors: list[str] | None = None) -> Path | None:
+    """Compiles `source` from a copy in `folder`, with the headers it includes (and, for a pair, the source the companion
+    includes) copied at the same places relative to it, so that every relative include finds a copy, never the original
+    of a mutated header: from the copy's folder with a relative file name, so the path never reaches the object. None if
+    it does not compile (the output appended to `errors`)."""
+    top = Path(os.path.commonpath([p.parent for p in [source, *headers]]))
+    root, folder = folder, folder / source.parent.relative_to(top)
     folder.mkdir(parents=True, exist_ok=True)
     for p in [source, *headers]:
-        target = folder / p.name
+        target = root / p.relative_to(top)
+        target.parent.mkdir(parents=True, exist_ok=True)
         if p in replaced:
             target.write_bytes(replaced[p].encode("utf-8"))
         else:
@@ -801,7 +827,11 @@ def compile_copy(build: Build, source: Path, headers: list[Path], folder: Path, 
     obj = folder / f"{source.stem}.obj"
     r = subprocess.run([build.clang, "/nologo", "/c", *build.flags, source.name, f"/Fo{obj.name}"], cwd=folder,
                        capture_output=True, text=True, env=build.env)
-    return obj if r.returncode == 0 and obj.exists() else None
+    if r.returncode == 0 and obj.exists():
+        return obj
+    if errors is not None:
+        errors.append((r.stdout + r.stderr).strip())
+    return None
 
 
 def link(build: Build, replaced: dict[Path, Path], folder: Path, errors: list[str] | None = None) -> Path | None:
@@ -1068,14 +1098,17 @@ def run(args, oracle) -> int:
     unit_of = {u.path: u for u in units}
 
     def beside(unit: Unit) -> list[Path]:
-        """The files copied beside the compiled source: a pair's source, the sibling headers."""
-        return [*([unit.path] if unit.companion else []), *unit.headers]
+        """The files copied with the compiled source: a pair's source, the headers."""
+        return [*([unit.path] if unit.companion else []), *unit.headers, *unit.elsewhere]
 
     def baseline_code(unit: Unit) -> str:
         if unit.compiled not in build.baseline_code:
             folder = out / "base-copies" / unit.compiled.stem
-            obj = compile_copy(build, unit.compiled, beside(unit), folder, {})
-            build.baseline_code[unit.compiled] = code_sections(obj) if obj else ""
+            errors: list[str] = []
+            obj = compile_copy(build, unit.compiled, beside(unit), folder, {}, errors)
+            if not obj:  # every mutant of the file would be called invalid, and none of its functions judged
+                raise SystemExit(f"the unchanged copy of {unit.compiled.name} does not compile:\n" + "\n".join(errors))
+            build.baseline_code[unit.compiled] = code_sections(obj)
         return build.baseline_code[unit.compiled]
 
     for unit in units:
