@@ -46,8 +46,8 @@ Usage:
   --roadmap           print the numbers ROADMAP.md quotes (verified functions and bytes, percentages as this tool
                       prints them, i.e. rounded down; DOL share; strict twins; matching matched/checked and
                       matched/matchable, per unit of matching.toml; reconstructed stripped functions), in its
-                      words, ready to paste. Every version is
-                      read: a number that differs between versions is a problem (exit 1)
+                      words, ready to paste. Every version is read: matched means in every version (a NOTE names
+                      what matches in some only); any other number that differs is a problem (exit 1)
   --progress-image    write the image the README shows (default guide/images/decomp-progress.svg); --check-roadmap
                       on the ROADMAP.md of the checkout also fails if that image is not up to date
   --check-roadmap     exit 1 if a number of ROADMAP.md (or PATH) differs from --roadmap's; each phrase found is listed
@@ -1004,14 +1004,16 @@ def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict
     if not path.is_file():
         return res
     blocked = read_matching_blocked(bpath, [v for v, _ in cfg["versions"]])
-    size_at = {}
+    size_at, reference_size = {}, {}
     for f in fns or []:
         for vid, a in f.addr.items():
             if a is not None:
+                reference_size[(vid, (f.module, a))] = f.size
                 size_at[(vid, (f.module, a))] = f.sizes.get(vid, f.size)  # a REL function's address is its offset in its module
     rel_modules = {f.module for f in fns} - {"dol"} if fns is not None else None
     all_ids = [v for v, _ in cfg["versions"]]
     seen = set()
+    matched_rows: dict[str, dict[str, int]] = {}  # DOL symbol -> {version: its size in the reference}, matched rows
     for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line or line.startswith("#") or line.startswith("symbol\t"):
             continue
@@ -1041,6 +1043,7 @@ def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict
         if cols[3] == "matched":
             v["matched"] += 1
             v["matched_bytes"] += size_at.get((cols[1], where), 0)
+            matched_rows.setdefault(cols[0], {})[cols[1]] = reference_size.get((cols[1], where), 0)
             if reason:
                 v["blocked_but_matched"].append(cols[0])  # listed as impossible, yet it matches: the list is wrong
         elif reason:
@@ -1049,6 +1052,12 @@ def matching_stats(cfg: dict, fns: list[Fn] | None, versions: list[str]) -> dict
     for v_id, v in res["versions"].items():
         v["matchable"] = v["rows"] - v["blocked"]
         v["blocked_not_checked"] = sorted(s for (s, vid) in blocked if vid == v_id and (s, vid) not in seen)
+    every = [per for per in matched_rows.values() if len(per) == len(versions)]
+    # Functions that match in every version, which is what the ROADMAP and the image say. Sizes of the reference version, as
+    # the totals: a function may be longer in another one.
+    res["every_version"] = {"matched": len(every), "matched_bytes": {v: sum(per[v] for per in every) for v in versions},
+                            "one_version_only": {s: sorted(per) for s, per in sorted(matched_rows.items())
+                                                 if len(per) < len(versions)}}
     return res
 
 
@@ -1655,7 +1664,8 @@ def selected_functions(work: list[Fn], names: list[str]) -> list[Fn]:
 
 def unit_matching(cfg: dict, versions: list[str]) -> list[tuple[str, dict[str, tuple[int, int]]]]:
     """[(unit file name, {version: (matched, checked rows)})] in the order of the units of games/<game>/matching.toml:
-    the rows of decomp/matching.tsv whose address is one of the unit's functions in that version."""
+    the rows of decomp/matching.tsv whose address is one of the unit's functions in that version. matched: in every
+    version of `versions` (the same number for each)."""
     import tomllib
     toml_path = cfg["game"]["_dir"] / "matching.toml"
     tsv = cfg["table"].parent / "matching.tsv"
@@ -1671,14 +1681,15 @@ def unit_matching(cfg: dict, versions: list[str]) -> list[tuple[str, dict[str, t
             status[(cols[1], matching_address(cols[2], None, f"{rel_path(tsv)}:{n}"))] = cols[3]
     out = []
     for unit in mt.get("unit", []):
-        per = {}
+        states = {}
         for v in versions:
             if v not in order:
                 continue
             k = order.index(v)
             module = unit.get("module") or "dol"  # a REL unit's functions are offsets in its module
-            states = [status.get((v, (module, pair[k]))) for pair in unit.get("functions", {}).values()]
-            per[v] = (sum(1 for s in states if s == "matched"), sum(1 for s in states if s is not None))
+            states[v] = [status.get((v, (module, pair[k]))) for pair in unit.get("functions", {}).values()]
+        both = sum(1 for row in zip(*states.values()) if all(s == "matched" for s in row))
+        per = {v: (both, sum(1 for s in column if s is not None)) for v, column in states.items()}
         out.append((Path(unit["name"]).name, per))
     return out
 
@@ -1691,7 +1702,8 @@ def same_in_all(values: dict[str, object]):
 
 def roadmap_figures(out: dict, cfg: dict, versions: list[str]) -> tuple[list[str], dict, list[str]]:
     """The numbers ROADMAP.md quotes, in its words: (phrases to paste, {key: number text}, problems). A number that
-    differs between the versions is a problem (the ROADMAP says "on both US and PAL"): printed per version instead."""
+    differs between the versions is a problem (the ROADMAP says "on both US and PAL"): printed per version instead. The
+    functions that match are those that match in every version; main names those that match in some only."""
     problems: list[str] = []
     num: dict[str, str] = {}
 
@@ -1720,7 +1732,7 @@ def roadmap_figures(out: dict, cfg: dict, versions: list[str]) -> tuple[list[str
         pick("strict_twins", {v: tw[v]["total"].get("N1c", 0) for v in versions if v in tw}, fmt_n)
     oc = out.get("original_compiler", {}).get("versions", {})
     if oc:
-        pick("matched", {v: oc[v]["matched"] for v in versions if v in oc}, fmt_n)
+        num["matched"] = fmt_n(out["original_compiler"]["every_version"]["matched"])
         pick("checked", {v: oc[v]["rows"] for v in versions if v in oc}, fmt_n)
         pick("matchable", {v: oc[v]["matchable"] for v in versions if v in oc}, fmt_n)
     covered = out.get("covered", {})
@@ -1761,7 +1773,7 @@ def progress_image(out: dict, versions: list[str]) -> str:
     differs between them."""
     import decomp_progress_image as image
     tot = {v: out["versions"][v]["total"] for v in versions}
-    oc = out.get("original_compiler", {}).get("versions", {})
+    every = out.get("original_compiler", {}).get("every_version", {"matched": 0, "matched_bytes": {}})
 
     def one(what: str, per: dict[str, int]) -> int:
         v = same_in_all(per)
@@ -1780,8 +1792,7 @@ def progress_image(out: dict, versions: list[str]) -> str:
              one("verified functions", {v: t["functions_done"] for v, t in tot.items()}),
              one("verified bytes", {v: t["bytes_done"] for v, t in tot.items()})),
             ("Same machine code as the original (original compiler)", "#0969da",
-             one("matched functions", {v: oc.get(v, {}).get("matched", 0) for v in versions}),
-             one("matched bytes", {v: oc.get(v, {}).get("matched_bytes", 0) for v in versions}))):
+             every["matched"], one("matched bytes", {v: every["matched_bytes"].get(v, 0) for v in versions}))):
         rows.append({"label": label, "color": color, "count": count, "bytes": code,
                      "percent_functions": pct(count, functions) or 0.0, "percent_bytes": pct(code, size) or 0.0})
     return image.progress_svg(rows, functions, size, versions)
@@ -1979,6 +1990,8 @@ def main() -> int:
         phrases, num, problems = roadmap_figures(out, cfg, all_ids)
         for p in problems:
             print(f"PROBLEM {p}")
+        for s, where in out.get("original_compiler", {}).get("every_version", {}).get("one_version_only", {}).items():
+            print(f"NOTE {s} matches in {', '.join(where)} only: not counted as matched")
         if ns.roadmap:
             print("\n".join(phrases))
         if ns.check_roadmap:
