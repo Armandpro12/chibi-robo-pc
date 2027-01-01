@@ -13,7 +13,7 @@
 
 namespace game_xobjchr {
 
-// Not built here yet: SpiralStreaks_Draw, the European address of CGame_DrawDisc is not proven (to build once
+// Not built here yet: SpiralStreaks_Draw, the European address of DrawContext_DrawEllipse is not proven (to build once
 // it is: tools/decomp_callees.py).
 #define CHR_DRAWS_STREAKS 0
 #define CHR_UPDATES_SPIN_EFFECT 1

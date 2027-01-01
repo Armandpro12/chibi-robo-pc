@@ -39,8 +39,8 @@ void HudState_Reset(HudState* self);
 void DrawContext_DrawTexture(CGame* game, CTexObj* texture, u32 top_left_color, u32 top_right_color,
                              u32 bottom_right_color, u32 bottom_left_color, f32 x, f32 y, f32 z, f32 width, f32 height,
                              f32 angle_x, f32 angle_y, f32 angle_z);
-void CGame_DrawDisc(CGame* game, s32 side_count, u32 centre_color, u32 edge_color, f32 x, f32 y, f32 z, f32 size_x,
-                    f32 size_y, f32 angle_x, f32 angle_y, f32 angle_z);
+void DrawContext_DrawEllipse(CGame* game, s32 side_count, u32 centre_color, u32 edge_color, f32 x, f32 y, f32 z,
+                             f32 size_x, f32 size_y, f32 angle_x, f32 angle_y, f32 angle_z);
 void DrawContext_DrawQuad(CGame* game, u32 color_a, u32 color_b, u32 color_c, u32 color_d, f32 x_a, f32 y_a, f32 z_a,
                           f32 x_b, f32 y_b, f32 z_b, f32 x_c, f32 y_c, f32 z_c, f32 x_d, f32 y_d, f32 z_d);
 void DrawContext_DrawVertices(CGame* game, u32 primitive, const Mtx34* view, const Vec* vertices, u32 color, s32 count);
@@ -426,8 +426,8 @@ void InfoPoint_Reset(PTR(InfoPoint) self, s32 kind)
 
 static inline void DrawCorner(u32 color, f32 x, f32 y)
 {
-    CGame_DrawDisc(GC_ADDRESS_OF(MainGame), 16, color, color, x, y, 0.0f, WINDOW_CORNER_SIZE, WINDOW_CORNER_SIZE, 0.0f,
-                   0.0f, 0.0f);
+    DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 16, color, color, x, y, 0.0f, WINDOW_CORNER_SIZE,
+                            WINDOW_CORNER_SIZE, 0.0f, 0.0f, 0.0f);
 }
 
 static inline void DrawOutline(WindowOutline& outline, u32 color)

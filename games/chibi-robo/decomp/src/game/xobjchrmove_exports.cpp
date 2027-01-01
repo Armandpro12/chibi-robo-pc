@@ -14,10 +14,9 @@
 
 namespace game_xobjchrmove {
 
-// ChrAction_Reset, ChrHalos_Draw and ChrGlow_Draw are not built here yet: the European addresses of
-// ScreenRing_SetColors (the first), CGame_DrawDisc (the two others) and DrawContext_DrawColoredVertices (the last) are
-// not proven. To build once they are (tools/decomp_callees.py).
-#define CHR_RESETS_ACTION 0
+// ChrHalos_Draw and ChrGlow_Draw are not built here yet: the European addresses of DrawContext_DrawEllipse (both) and
+// DrawContext_DrawColoredVertices (the second) are not proven. To build once they are (tools/decomp_callees.py).
+#define CHR_RESETS_ACTION 1
 #define CHR_DRAWS_HALOS 0
 #define CHR_DRAWS_GLOW 0
 
@@ -85,6 +84,9 @@ template <class F, class E> [[noreturn]] static void __assert(const F& file, s32
     gcsrc::call_guest_no_return(msl_assert.address(), file, line, expression);
 }
 
+// Functions of other units (guest code).
+XOBJ_GUEST(void, ScreenRing_SetColors, global_id::screen_ring_set_colors)
+
 #include "float_guest.h"
 
 // The word of a float and the C library's NaN.
@@ -109,6 +111,7 @@ static s32 exponent_path(s32 exponent) {
 GC_DECOMP_EXPORT(chr_action_no_op, game_xobjchrmove::ChrAction_NoOp, gc::abi::flag_none);
 GC_DECOMP_EXPORT(chr_action_update_ring, game_xobjchrmove::ChrAction_UpdateRing, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(chr_action_stop_with_tool3, game_xobjchrmove::ChrAction_StopWithTool3, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(chr_action_reset, game_xobjchrmove::ChrAction_Reset, gc::abi::flag_none);
 GC_DECOMP_EXPORT(chr_action_set_speed_by_state, game_xobjchrmove::ChrAction_SetSpeedByState, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(chr_glow_update, game_xobjchrmove::ChrGlow_Update, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(chr_action_leave_state2_or5_or16, game_xobjchrmove::ChrAction_LeaveState2Or5Or16,

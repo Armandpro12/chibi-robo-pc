@@ -13,11 +13,12 @@
 
 namespace game_menucursor {
 
-// Not built here yet: the European addresses of the drawing functions they call are not proven. No other function of
-// the unit calls them.
+#define MENUCURSOR_DRAWS_SCAN_LINES 1 // HudState_DrawScanLines
+// InfoPoint_Draw and Window_Draw are not built here yet: the European addresses of drawing functions they call are not
+// proven (tools/decomp_callees.py). HudTimer_Draw is not built here yet: every address it
+// needs is proven now, its wrappers come with the next batch. No other function of the unit calls these three.
 #define MENUCURSOR_DRAWS_INFO_POINT 0
 #define MENUCURSOR_DRAWS_WINDOW 0
-#define MENUCURSOR_DRAWS_SCAN_LINES 0
 #define MENUCURSOR_DRAWS_TIMER 0
 
 // The vtables come before the headers: their inline constructors store them.
@@ -99,6 +100,13 @@ constexpr gc::global<BE(f32), global_id::menucursor_hud_opacity> hud_opacity_glo
 #define MainGame (*MainGame_global)
 #define menucursor_constants (*menucursor_constants_global)
 #define hud_opacity (*hud_opacity_global)
+constexpr gc::global<gc::array<BE(f32), SCAN_LINE_HISTORY_COUNT>, global_id::menucursor_scan_line_history>
+    scan_line_history_global{};
+constexpr gc::global<BE(f32), global_id::menucursor_scan_line_offset> scan_line_offset_global{};
+constexpr gc::global<BE(s8), global_id::menucursor_scan_line_offset_ready> scan_line_offset_ready_global{};
+#define scan_line_history (*scan_line_history_global)
+#define scan_line_offset (*scan_line_offset_global)
+#define scan_line_offset_ready (*scan_line_offset_ready_global)
 #define info_point_a ((*variables_global).point_a)
 #define info_point_a_link ((*variables_global).link_a)
 #define info_point_b ((*variables_global).point_b)
@@ -112,6 +120,18 @@ constexpr gc::guest_function<global_id::register_global_object> register_global_
 template <class T>
 static void register_global_object(gc::ptr<T> object, u32 destructor, gc::ptr<DestructorLink> link) {
     gcsrc::call_guest<void>(register_global_object_function.address(), object, destructor, link);
+}
+
+// Functions of other units and libraries (guest code).
+XOBJ_GUEST(u32, __cvt_fp2unsigned, global_id::cvt_fp2unsigned)
+XOBJ_GUEST(void, DrawContext_DrawLine, global_id::draw_context_draw_line)
+XOBJ_GUEST(void, DrawContext_Prepare, global_id::draw_context_prepare)
+XOBJ_GUEST(void, CGXPixel_SetLineWidth, global_id::cgx_pixel_set_line_width)
+XOBJ_GUEST(void, CGXPixel_SetZMode, global_id::cgx_pixel_set_z_mode)
+XOBJ_GUEST(void, CGXPixel_SetBlendMode, global_id::cgx_pixel_set_blend_mode)
+// A float to an unsigned word, given in a double register.
+static u32 FLOAT_TO_U32(f64 value) {
+    return __cvt_fp2unsigned(value);
 }
 
 // The original's branches of the switches on the way (GC_PATH_SWITCH), in its order (signed compares).
@@ -174,6 +194,9 @@ static s32 info_point_kind_path(s32 kind) {
 #undef MainGame
 #undef menucursor_constants
 #undef hud_opacity
+#undef scan_line_history
+#undef scan_line_offset
+#undef scan_line_offset_ready
 
 } // namespace game_menucursor
 
@@ -181,6 +204,7 @@ GC_DECOMP_EXPORT(info_point_reset, game_menucursor::InfoPoint_Reset, gc::abi::fl
 GC_DECOMP_EXPORT(hud_gauge_show, game_menucursor::HudGauge_Show, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hud_clock_show, game_menucursor::HudClock_Show, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hud_panel_show, game_menucursor::HudPanel_Show, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(hud_state_draw_scan_lines, game_menucursor::HudState_DrawScanLines, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(info_point_set_third_state2, game_menucursor::InfoPoint_SetThirdState2, gc::abi::flag_none);
 GC_DECOMP_EXPORT(hud_state_get_icon_position, game_menucursor::HudState_GetIconPosition, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(info_point_hide_all, game_menucursor::InfoPoint_HideAll, gc::abi::flag_none);

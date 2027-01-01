@@ -123,8 +123,8 @@ void CGXTev_Apply(CGXTev* self, s32 everything);
 void CGXPixel_Apply(CGXPixel* self, s32 everything);
 void CGXPixel_SetZMode(CGXPixel* self, u8 compare, u8 comparison, u8 update);
 void CGXPixel_SetBlendMode(CGXPixel* self, u8 type, u8 source_factor, u8 destination_factor, u8 logic_operation);
-void CGame_DrawDisc(CGame* game, s32 side_count, u32 centre_color, u32 edge_color, f32 x, f32 y, f32 z, f32 size_x,
-                    f32 size_y, f32 angle_x, f32 angle_y, f32 angle_z);
+void DrawContext_DrawEllipse(CGame* game, s32 side_count, u32 centre_color, u32 edge_color, f32 x, f32 y, f32 z,
+                             f32 size_x, f32 size_y, f32 angle_x, f32 angle_y, f32 angle_z);
 CVec CVec_Add(const CVec* vec, Vec other);
 s32 Sound_IsSfxPlaying(GameSound* sound, s32 sound_id);
 s32 Globals_IsLoaded(void);
@@ -463,14 +463,14 @@ void SpiralStreaks_Draw(PTR(SpiralStreaks) effect, PTR(const CVec) position)
         f32 radius = GC_FMULS(15.0f, strongest);
         CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
         Vec inner_angles = robot_constants.inner_disc_angles;
-        CGame_DrawDisc(GC_ADDRESS_OF(MainGame), 32, FLOAT_TO_U32(GC_FMULS(64.0f, strongest)) | WHITE_CLEAR,
-                       WHITE_CLEAR, centre.x, centre.y, centre.z, radius, radius, inner_angles.x, inner_angles.y,
-                       inner_angles.z);
+        DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 32, FLOAT_TO_U32(GC_FMULS(64.0f, strongest)) | WHITE_CLEAR,
+                                WHITE_CLEAR, centre.x, centre.y, centre.z, radius, radius, inner_angles.x,
+                                inner_angles.y, inner_angles.z);
         CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCCLR, GX_BL_SRCALPHA, GX_LO_SET);
         Vec outer_angles = robot_constants.outer_disc_angles;
-        CGame_DrawDisc(GC_ADDRESS_OF(MainGame), 32, FLOAT_TO_U32(GC_FMULS(255.0f, strongest)) | WHITE_CLEAR,
-                       WHITE_CLEAR, centre.x, centre.y, centre.z, radius, radius, outer_angles.x, outer_angles.y,
-                       outer_angles.z);
+        DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 32, FLOAT_TO_U32(GC_FMULS(255.0f, strongest)) | WHITE_CLEAR,
+                                WHITE_CLEAR, centre.x, centre.y, centre.z, radius, radius, outer_angles.x,
+                                outer_angles.y, outer_angles.z);
 
         number = 0;
         do {
@@ -488,14 +488,14 @@ void SpiralStreaks_Draw(PTR(SpiralStreaks) effect, PTR(const CVec) position)
                 f32 halo_size = GC_FMULS(2.5f, size);
                 Vec halo_angles = robot_constants.halo_angles;
                 halo_angles.z = angle;
-                CGame_DrawDisc(GC_ADDRESS_OF(MainGame), 6, WHITE_CLEAR | 0x20, WHITE_CLEAR, place.x, place.y, place.z,
-                               halo_size, halo_size, halo_angles.x, halo_angles.y, halo_angles.z);
+                DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 6, WHITE_CLEAR | 0x20, WHITE_CLEAR, place.x, place.y,
+                                        place.z, halo_size, halo_size, halo_angles.x, halo_angles.y, halo_angles.z);
                 CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA,
                                       GX_LO_SET);
                 Vec point_angles = robot_constants.point_angles;
                 point_angles.z = angle;
-                CGame_DrawDisc(GC_ADDRESS_OF(MainGame), 3, color, clear_color, place.x, place.y, place.z, size, size,
-                               point_angles.x, point_angles.y, point_angles.z);
+                DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 3, color, clear_color, place.x, place.y, place.z, size,
+                                        size, point_angles.x, point_angles.y, point_angles.z);
                 i++;
             } while (GC_TAKEN(i < STREAK_POINT_COUNT));
             number++;

@@ -36,8 +36,8 @@ void ChrAction_ReleaseTarget(ChrTargetAction* action, XObjChr* robot);
 // Functions of other units this unit calls.
 void CGame_ProjectToScreen(CGame* game, const Vec* position, f32* x, f32* y, s32 first, s32 second);
 void CGXPixel_SetBlendMode(CGXPixel* self, u8 type, u8 source_factor, u8 destination_factor, u8 logic_operation);
-void CGame_DrawDisc(CGame* game, s32 side_count, u32 centre_color, u32 edge_color, f32 x, f32 y, f32 z, f32 size_x,
-                    f32 size_y, f32 angle_x, f32 angle_y, f32 angle_z);
+void DrawContext_DrawEllipse(CGame* game, s32 side_count, u32 centre_color, u32 edge_color, f32 x, f32 y, f32 z,
+                             f32 size_x, f32 size_y, f32 angle_x, f32 angle_y, f32 angle_z);
 void DrawContext_DrawColoredVertices(CGame* game, s32 primitive, const Mtx34* view_matrix,
                                      const ColoredVertex* vertices, s32 count);
 void PSMTXRotRad(Mtx34* matrix, char axis, f32 angle);
@@ -195,16 +195,16 @@ static inline void DrawHaloGroup(PTR(ChrHaloGroup) group)
 
             CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCCLR, GX_BL_SRCALPHA, GX_LO_SET);
             f32 size = GC_FMULS(2.0f, white_size);
-            CGame_DrawDisc(GC_ADDRESS_OF(MainGame), 16,
-                           FLOAT_TO_U32(GC_FMULS(255.0f, group->halos[number].strength)) | WHITE_CLEAR, WHITE_CLEAR, x,
-                           y, 0.0f, size, size, 0.0f, 0.0f, 0.0f);
+            DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 16,
+                                    FLOAT_TO_U32(GC_FMULS(255.0f, group->halos[number].strength)) | WHITE_CLEAR,
+                                    WHITE_CLEAR, x, y, 0.0f, size, size, 0.0f, 0.0f, 0.0f);
             size = GC_FMULS(1.5f, white_size);
-            CGame_DrawDisc(GC_ADDRESS_OF(MainGame), 16,
-                           FLOAT_TO_U32(GC_FMULS(128.0f, group->halos[number].strength)) | WHITE_CLEAR, WHITE_CLEAR, x,
-                           y, 0.0f, size, size, 0.0f, 0.0f, 0.0f);
+            DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 16,
+                                    FLOAT_TO_U32(GC_FMULS(128.0f, group->halos[number].strength)) | WHITE_CLEAR,
+                                    WHITE_CLEAR, x, y, 0.0f, size, size, 0.0f, 0.0f, 0.0f);
             CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
-            CGame_DrawDisc(GC_ADDRESS_OF(MainGame), 16, centre_color, edge_color, x, y, 0.0f, color_size, color_size,
-                           0.0f, 0.0f, 0.0f);
+            DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 16, centre_color, edge_color, x, y, 0.0f, color_size,
+                                    color_size, 0.0f, 0.0f, 0.0f);
         }
         number++;
     } while (GC_TAKEN(number < CHR_HALO_COUNT));
@@ -271,8 +271,8 @@ void ChrGlow_Draw(PTR(ChrGlow) glow, PTR(const Vec) origin, f32 angle)
         u32 color = FLOAT_TO_U32(GC_FMULS(160.0f, glow->strength)) | GLOW_COLOR;
         Vec angles = glow_disc_angles;
 
-        CGame_DrawDisc(GC_ADDRESS_OF(MainGame), 24, color, color, centre.x, centre.y, centre.z, size, size, angles.x,
-                       angles.y, angles.z);
+        DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 24, color, color, centre.x, centre.y, centre.z, size, size,
+                                angles.x, angles.y, angles.z);
         f32 outer_radius = CHR_FMADDS(size, 0.5f, 1.0f);
         PTR(ColoredVertex) vertex = GC_ADDRESS_OF(band.vertices[0]);
         step = 0;
