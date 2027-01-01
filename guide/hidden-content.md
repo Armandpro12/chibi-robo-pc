@@ -7,15 +7,17 @@ list grows as the decompilation goes on. It describes what we found; no file of 
 - `[verified]`: read on both discs (US `GGTE01` and PAL `GGTP01`), or seen in the running game.
 - `[hypothesis]`: likely, not proven yet.
 - "No script leads there" means that no event script of the game contains a stage change to that number. The program
-  itself can also change stage, so this alone does not prove that a stage is unreachable.
+  itself can also change stage, so this alone does not prove that a stage is unreachable. One script (stage 13) changes
+  to a stage held in a variable; it is not counted here.
 - Stage numbers and object names follow [unplug](https://github.com/adierking/unplug) (MIT License, Copyright (c) 2022
   Derpky), which was also used to read the scripts and the stage files.
 
 ## Can be seen today
 
 ### The developers' debug scene (stage 0)
-A large green floor with the characters lined up. Talking to one of them opens a menu of story points, and the choice
-starts the matching stage `[verified: runs and screenshots, US and PAL]`. To open it in this port, see
+A large green floor with the characters lined up. Talking to one of them opens a menu of story points
+`[verified: runs and screenshots, US and PAL]`. According to its script, each choice starts the matching stage; we tried
+one. To open it in this port, see
 [Starting in a chosen stage](building.md#starting-in-a-chosen-stage-testing) (`--stage debug`).
 
 Two branches in the script of the foyer (stage 2) and one in the shared script lead to it `[verified]`. Whether a
@@ -31,7 +33,8 @@ members of the team `[hypothesis]`.
   module `[verified]`.
 - They are not empty: `takanabe` places 157 objects, `shun` 144, `ahk` 110, `mory` 82; `ryosuke` only 2. `junko` has 17
   objects in the US version and 20 in PAL `[verified]`.
-- No script of the normal stages leads there. Only `takanabe` names one of them: itself `[verified]`.
+- No script of the normal stages leads there. The only script that leads to one of them is
+  `takanabe`'s own, to itself `[verified]`.
 - Not tried yet in this port: `tools/run.py --stage` accepts normal stages only.
 
 ### Spare normal stages
@@ -44,13 +47,13 @@ members of the team `[hypothesis]`.
 | 28 | Same object layout as the Chibi-House (stage 5) | stage 29 only |
 | 29 | Same objects as the living room (stage 7), with a few different settings | stage 28 only |
 
-All `[verified]`, US and PAL. Stages 28 and 29 lead to each other, and nothing else leads to them.
+All `[verified]`, US and PAL. Stages 28 and 29 lead to each other, and no other script leads to them.
 
 ### Test models
 The folder `test/` of the game archive holds 30 models `[verified]`. Many are ordinary parts of the finished game that
-kept their early file name. These are placed only in the developer stage `ahk`: a lift, a rope, a ladder, a wardrobe (as
-two objects) and two dust objects `[verified]`. In all, 24 kinds of objects are placed only in the developer stages or
-in stage 8 `[verified]`.
+kept their early file name. The following are placed only in the developer stage `ahk`: a lift, a rope, a ladder, a
+wardrobe (as two objects) and two dust objects `[verified]`. In all, 24 kinds of objects are placed only in the
+developer stages or in stage 8 `[verified]`.
 
 ### A second copy of the program
 Both discs have a `/tmp` folder with `cbr.dol`, whose code and data are identical to the program that starts the game,
