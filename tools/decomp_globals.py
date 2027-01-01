@@ -980,24 +980,33 @@ def check_build(game_cfg: dict, version: str, disc_root: Path, enabled: list, so
                   f"comparison with {fns.ref} (contents and instruction positions); a build with both discs makes "
                   f"it (tools/extract.py {game_cfg['_dir'].name} --version {fns.ref})")
     res = check_version(game_cfg, version, dol, ref_dol, rows, fns, compare_reference=compare)
-    names = {f.name for f in enabled}
+    res.errors += use_errors(game_cfg, version, rows, {f.name for f in enabled}, sources, res.absent)
+    if res.errors:
+        raise SystemExit(f"Globals table refused for {version}:\n  " + "\n  ".join(res.errors))
+    return res
+
+
+def use_errors(game_cfg: dict, version: str, rows: list, names: set[str], sources: list[Path],
+               absent: set[str]) -> list[str]:
+    """What `version` misses among the rows used by the enabled functions `names` and the identifiers that `sources`
+    name, for a build and for `check`. A name under an #if of another macro than VERSION counts: the preprocessor is not
+    run."""
+    errors = []
     for row in rows:
         if row.addresses.get(version) is None:
             users = sorted(set(row.used_by) & names)
             if users:
-                res.errors.append(f"{row.id or row.name} has no {version} address, but {', '.join(users)} (enabled) "
-                                  f"uses it")
+                errors.append(f"{row.id or row.name} has no {version} address, but {', '.join(users)} (enabled) "
+                              f"uses it")
     import build  # noqa: E402  (not at the top: build.py imports this module)
     needed = source_identifiers(sources, build.decomp_version_number(game_cfg["_dir"].name, version))
     for ident, files in sorted(needed.items()):
-        if ident in res.absent:
-            res.errors.append(f"global_id::{ident} (in {', '.join(files)}) has no {version} address")
+        if ident in absent:
+            errors.append(f"global_id::{ident} (in {', '.join(files)}) has no {version} address")
     for ident, files in sorted(source_identifiers(sources).items()):  # in every version: a name must be a row
         if ident not in {r.id for r in rows}:
-            res.errors.append(f"global_id::{ident} (in {', '.join(files)}) is not a row of the globals table")
-    if res.errors:
-        raise SystemExit(f"Globals table refused for {version}:\n  " + "\n  ".join(res.errors))
-    return res
+            errors.append(f"global_id::{ident} (in {', '.join(files)}) is not a row of the globals table")
+    return errors
 
 
 SOURCE_ID = re.compile(r"\bglobal_id::([A-Za-z_][A-Za-z0-9_]*)")
@@ -1187,12 +1196,16 @@ def main() -> int:
     rows = read_table(game_cfg)
     fns = Functions(game_cfg)
     versions = args.version or [v["game_id"] for v in game_cfg["versions"]]
+    import build  # noqa: E402  (not at the top: build.py imports this module)
+    sources = build.decomp_built_sources(args.game, game_cfg)
+    enabled = {name for name, f in fns.table.items() if f.enabled}
     failed = False
     ref_dol = _disc_root(game_cfg, fns.ref) / game_cfg["code"]["dol"]
     print(f"{len(rows)} rows, {len(identifiers(rows))} with an identifier")
     for v in versions:
         res = check_version(game_cfg, v, _disc_root(game_cfg, v) / game_cfg["code"]["dol"],
                             None if v == fns.ref else ref_dol, rows, fns)
+        res.errors += use_errors(game_cfg, v, rows, enabled, sources, res.absent)
         print(f"{v}: {len(res.addresses)} identifiers placed, {len(res.absent)} absent, {len(res.errors)} refused")
         if v != fns.ref:
             print(f"  {len(res.by_proof)} calls to a deduced address open by a proof"

@@ -1111,9 +1111,7 @@ def decomp_globals_table(game: str, game_cfg: dict, version: str, disc_root: Pat
         return None
     # The sources this build compiles (decomp_excluded_sources), headers included: an identifier they name must
     # have an address in this version.
-    src_dir = game_cfg["_dir"] / "decomp" / "src"
-    excluded = set(decomp_excluded_sources(game, oracle))
-    sources = [p for p in sorted(src_dir.rglob("*")) if p.suffix in (".cpp", ".h") and p.resolve() not in excluded]
+    sources = decomp_built_sources(game, game_cfg, oracle)
     if oracle:
         for folder in (game_cfg["_dir"] / "decomp" / "oracle_tests", oracle.get("negative")):
             if folder and Path(folder).is_dir():
@@ -1135,6 +1133,13 @@ def decomp_version_number(game: str, version: str) -> str:
         return ""
     versions = tomllib.loads(path.read_text(encoding="utf-8")).get("versions", {})
     return str(versions.get(version, {}).get("version_number", ""))
+
+
+def decomp_built_sources(game: str, game_cfg: dict, oracle: dict | None = None) -> list[Path]:
+    """Decompiled sources that this build compiles, headers included."""
+    excluded = set(decomp_excluded_sources(game, oracle))
+    return [p for p in sorted((game_cfg["_dir"] / "decomp" / "src").rglob("*"))
+            if p.suffix in (".cpp", ".h") and p.resolve() not in excluded]
 
 
 def decomp_excluded_sources(game: str, oracle: dict | None = None) -> list[Path]:
