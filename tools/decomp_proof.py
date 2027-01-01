@@ -22,9 +22,10 @@ it is because the signatures of tools/sdksig.py and the transpositions of tools/
 Never read `same` as "the same behavior", and read the share of `differs` as a floor: see PARITY_IGNORES. REL rows are
 compared in the REL files, relocations not applied (the words they fill hold zeroes), without the constants.
   A `differs` asks for a version condition in the C++ (a comment `version-differs: <name>` in the row's source unit: the
-file of its export and the headers it includes, which is how this tool finds it) or a reason in the table below; without
-one it is a warning, and so is an `unknown` on an enabled row. check --parity --strict refuses them on enabled rows,
-except an `unknown` that only says a disc is not extracted (notes/decisions.md, 2026-11-02).
+file of its export and the headers it includes, which is how this tool finds it; the `#if` on VERSION must come right
+after the comment, with nothing but other comment lines between them, or the comment does not count) or a reason in the
+table below; without one it is a warning, and so is an `unknown` on an enabled row. check --parity --strict refuses them
+on enabled rows, except an `unknown` that only says a disc is not extracted (notes/decisions.md, 2026-11-02).
   [decomp] version_parity (optional, relative to games/<game>/) names a tracked table, with no game data: one line per
 row, columns `name`, `batch` and `reason` ("-" or empty = none). A row that is not in it has no known batch.
 
@@ -79,7 +80,9 @@ FRESH, STALE_UNIT, STALE_SHARED = "fresh", "stale-unit", "stale-shared"
 NO_BATCH = "(no batch)"
 EXPORT = re.compile(r"^[ \t]*GC_DECOMP_EXPORT\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,", re.M)
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.M)
-VERSION_MARK = re.compile(r"//.*\bversion-differs:\s*([A-Za-z_][A-Za-z0-9_]*)")
+VERSION_MARK = re.compile(r"^[ \t]*//.*\bversion-differs:\s*([A-Za-z_][A-Za-z0-9_]*)")
+COMMENT_LINE = re.compile(r"^[ \t]*//")
+VERSION_IF = re.compile(r"^[ \t]*#[ \t]*if\b(?:(?!//|/\*).)*\bVERSION\b")
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 DIGEST_COLUMNS = ["name", "version", "unit", "common", "sources", "labels"]
@@ -317,9 +320,24 @@ def read_parity_table(game_cfg: dict) -> dict[str, tuple[str, str]]:
     return out
 
 
+def version_marks(text: str) -> set[str]:
+    """Names of the comments `version-differs: <name>` of `text` that an `#if` on VERSION follows, other comment lines
+    apart. A comment left behind when its condition goes away proves nothing."""
+    out: set[str] = set()
+    waiting: set[str] = set()
+    for line in text.splitlines():
+        if VERSION_IF.match(line):
+            out |= waiting
+        if not COMMENT_LINE.match(line):
+            waiting = set()
+        elif mark := VERSION_MARK.match(line):
+            waiting.add(mark[1])
+    return out
+
+
 def version_conditions(game_cfg: dict, names: set[str], src: Path | None) -> set[str]:
-    """`names` that a comment `version-differs: <name>` of their own source unit marks as written for both versions: a
-    comment elsewhere says nothing of them."""
+    """`names` that a comment `version-differs: <name>` of their own source unit marks as written for both versions, next
+    to its `#if` on VERSION (version_marks): a comment elsewhere says nothing of them."""
     src = src or decomp_sources(game_cfg)
     units, roots = source_units(game_cfg, src), source_roots(game_cfg, src)
     marks: dict[Path, set[str]] = {}
@@ -327,7 +345,7 @@ def version_conditions(game_cfg: dict, names: set[str], src: Path | None) -> set
     for name in names:
         for path in (p for unit in units.get(name, ()) for p in unit_files(unit, roots)):
             if path not in marks:
-                marks[path] = set(VERSION_MARK.findall(path.read_text(encoding="utf-8", errors="replace")))
+                marks[path] = version_marks(path.read_text(encoding="utf-8", errors="replace"))
             if name in marks[path]:
                 out.add(name)
     return out
