@@ -52,6 +52,7 @@ Checking the download, updating and uninstalling: [installation guide](guide/ins
 | [Technical notes](guide/technical.md) | How the port works |
 | [Roadmap](ROADMAP.md) | Stages, milestones and decompilation batches |
 | [Research](games/chibi-robo/RESEARCH.md) | What we learned about the game |
+| [Hidden content](guide/hidden-content.md) | Unused stages, test rooms and developer settings |
 | [Licenses and credits](guide/distribution-and-license.md) | Licenses, credits, distribution |
 
 ## License
