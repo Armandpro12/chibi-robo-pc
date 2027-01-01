@@ -12,6 +12,7 @@
 #if GC_ORIGINAL_COMPILER
 extern "C" {
 void XObjAttachment_Reset(XObjAttachment* object);
+void XObjAttachment_ResetState(XObjAttachment* object);
 void XObjAttachment_SetValue(XObjAttachment* object, s32 value);
 
 // The method of the base class (game/xobj.cpp).
@@ -29,4 +30,11 @@ void XObjAttachment_Reset(PTR(XObjAttachment) object)
 void XObjAttachment_SetValue(PTR(XObjAttachment) object, s32 value)
 {
     object->value = value;
+}
+
+// Slot 35 of the vtable: the value goes back to zero, then the class's own function does the rest.
+void XObjAttachment_ResetState(PTR(XObjAttachment) object)
+{
+    object->value = 0;
+    GC_VIRTUAL_CALL(object, OnReset)();
 }

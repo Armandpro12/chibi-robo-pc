@@ -16,6 +16,8 @@ struct EaseInOutState : public CInterpolationEaseInOut {
     BE(f32) duration;
     BE(f32) speed;
     BE(f32) acceleration;
+
+    GC_VIRTUAL(Update, 2) u8 Update(f32 elapsed_time); // CInterpolationEaseInOut_Update
 };
 
 #endif

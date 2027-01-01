@@ -80,7 +80,9 @@ closes it `[hypothesis: US code read, not seen running]`. How to open it is not 
 - **277 of the 1,198 known objects** are placed in no stage and named in no script `[verified]`. This does not make them
   unused: the program creates many objects by itself (items, effects, costumes). Each one has to be checked.
 - Functions that nothing in the program calls. The decompilation will list them. A function that our test runs never
-  reach is not enough: it may belong to a part of the game we have not played.
+  reach is not enough: it may belong to a part of the game we have not played. Batches 12 and 13 brought none: of their 155
+  functions, 94 are called directly and the address of the other 61 is in the program's data `[verified]`, which does not
+  prove that those 61 are ever used.
 - Textures, sounds, music and texts that are never used: they need the extraction tool planned for the
   [mods stage](../ROADMAP.md).
 - Starting the nine developer stages and trying the `/qp.ini` settings in this port.

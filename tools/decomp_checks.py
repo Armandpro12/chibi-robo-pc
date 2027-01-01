@@ -16,6 +16,10 @@ Checks, in this order (cheapest first):
                one line per hit in the log
   readable     tools/decomp_progress.py --require-readable: no automatic name, no readability alert
   globals      tools/decomp_globals.py check, each version: every row of the globals table placed, none refused
+  parity       tools/decomp_functions.py check --parity --strict, every version of game.toml whatever --versions says: each
+               enabled row whose code differs between the versions has a stated reason in [decomp] version_parity or a
+               version-differs comment next to its version condition. Skipped, and said so, when a version is not
+               extracted in this checkout (generated/<game>/<ID>/manifest.json)
   struct-results  tests/decomp/check_struct_result_r3.py of the bench checkout, each version: no caller (executable and
                modules) reads r3 after a decompiled function that returns a structure through a hidden pointer. The
                oracle does not compare r3 for those (gc_oracle_compare.h), which is safe only if this holds. The
@@ -59,7 +63,8 @@ import decomp_oracle as do  # noqa: E402
 import decomp_proof as dp  # noqa: E402
 import toolchain as tc  # noqa: E402
 
-CHECKS = ["skeleton", "readable", "globals", "struct-results", "matching", "proof", "closure", "group-heads", "selftest"]
+CHECKS = ["skeleton", "readable", "globals", "parity", "struct-results", "matching", "proof", "closure", "group-heads",
+          "selftest"]
 
 
 def proof_verdict(text: str, versions: list[str]) -> tuple[bool, str]:
@@ -196,6 +201,17 @@ def main() -> int:
                 parts.append(last_line(out, "placed", "refused"))
                 verdict = "FAIL" if code else verdict
             summary = "; ".join(parts)
+        elif name == "parity":
+            missing = [v["game_id"] for v in game_cfg["versions"]
+                       if not (tc.GENERATED / game / v["game_id"] / "manifest.json").is_file()]
+            if missing:
+                verdict, summary = "SKIP", f"no generated/{game}/<ID>/manifest.json for {', '.join(missing)}"
+            else:
+                code, out = run(name, [py, "tools/decomp_functions.py", game, "check", "--parity", "--strict"])
+                refused = [l for l in out.splitlines() if l.startswith("--strict refused:")]
+                verdict = "FAIL" if code else "PASS"
+                summary = (f"{len(refused)} enabled row(s) refused ({refused[0][18:]}...)" if refused else
+                           last_line(out) if code else last_line(out, " unknown; verified "))
         elif name == "struct-results":
             have = [v for v in versions if (tc.ROOT / "generated" / game / v / "disc").is_dir()]
             missing = [v for v in versions if v not in have]

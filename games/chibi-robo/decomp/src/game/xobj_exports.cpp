@@ -13,6 +13,9 @@
 
 namespace game_xobj {
 
+// XObj_DrawShadow is not built here yet: the European addresses of two drawing functions it calls are not proven.
+#define XOBJ_DRAWS_SHADOW 0
+
 #include "xobj_guest.h"
 #include "xobj.h"
 
@@ -68,6 +71,7 @@ XOBJ_GUEST(void, PSMTXScale, global_id::ps_mtx_scale)
 XOBJ_GUEST(void, PSMTXMultVec, global_id::ps_mtx_mult_vec)
 XOBJ_GUEST(void, PSMTXMultVecArray, global_id::ps_mtx_mult_vec_array)
 XOBJ_GUEST(void, PSVECHalfAngle, global_id::ps_vec_half_angle)
+XOBJ_GUEST(void, CXObj_RemoveAnimation, global_id::cx_obj_remove_animation)
 XOBJ_GUEST(gc::ptr<HSD_DObj>, HSD_JObjGetDObj, global_id::hsd_jobj_get_dobj)
 constexpr gc::guest_function<global_id::ps_mtx_rot_rad> PSMTXRotRad_function{};
 static void PSMTXRotRad(gc::ptr<Mtx34> matrix, char axis, f32 angle) {
@@ -88,6 +92,7 @@ constexpr gc::guest_function<global_id::c_vec_add> CVec_Add_function{};
 static CVec CVec_Add(gc::ptr<const CVec> vec, const Vec& other) {
     return call_vec_function(CVec_Add_function.address(), vec, other);
 }
+
 
 // CVec_Multiply: its second vector is a pointer here, and the unit's other functions call it as CVec_Add is called.
 CVec CVec_Multiply(gc::ptr<const CVec> vec, gc::ptr<const Vec> other);
@@ -122,6 +127,8 @@ static s32 shape_type_path(s32 type) {
 #undef shape_offset_template
 #undef shape_size_template
 #undef box_corners_ready
+#undef shadow_angles
+#undef MainGame
 
 } // namespace game_xobj
 
@@ -130,6 +137,7 @@ GC_DECOMP_EXPORT(x_obj_select_highest_shape, game_xobj::XObj_SelectHighestShape,
 GC_DECOMP_EXPORT(x_obj_update_shape_heights, game_xobj::XObj_UpdateShapeHeights, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_disable_shapes, game_xobj::XObj_DisableShapes, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(c_vec_half_angle, game_xobj::CVec_HalfAngle, gc::abi::flag_none);
+GC_DECOMP_EXPORT(x_obj_remove_animation, game_xobj::XObj_RemoveAnimation, gc::abi::flag_none);
 GC_DECOMP_EXPORT(x_obj_fade_colors, game_xobj::XObj_FadeColors, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(jobj_set_dst_alpha, game_xobj::JObj_SetDstAlpha, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_reset, game_xobj::XObj_Reset, gc::abi::flag_none);

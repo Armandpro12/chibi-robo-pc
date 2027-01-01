@@ -16,6 +16,9 @@ extern "C" {
 s32 CCameraActionMap_ReturnEleven19(CCameraActionMap* action);
 s32 CCameraActionMap_GetWord40(CCameraActionMap* action);
 f32 CCameraActionMap_GetConstant20(CCameraActionMap* action);
+void CCameraActionMap_SetAnglesFromTarget(CCameraActionMap* action);
+s32 CCameraActionMap_FindArea(CCameraActionMap* action);
+s32 FindBoxHits(CCameraActionMap* action, const Vec* from, const Vec* to, WallHit* hits, s32 followed);
 void CCameraActionMap_ResetView(CCameraActionMap* action);
 s32 CCameraActionMap_ChooseWallEnds(CCameraActionMap* action);
 s32 CCameraActionMap_FindNearestPoint(CCameraActionMap* action, const Vec* position);
@@ -24,7 +27,14 @@ void CCameraActionMap_SetVec48(CCameraActionMap* action, const Vec* vec);
 void CCameraActionMap_SetVecD8(CCameraActionMap* action, const Vec* vec);
 XObj* CGame_GetEntryBC(CGame* game, s32 index);
 
-// Functions of the SDK this unit calls.
+// Functions of other units.
+s32 CamInfoSet_FindFlaggedArea(CamInfoSet* set, const Vec* point);
+s32 Lines_IntersectXZ(const Vec* a_start, const Vec* a_end, const Vec* b_start, const Vec* b_end, Vec* crossing,
+                      s32 segments);
+
+// Functions of the C library and of the SDK this unit calls.
+void* memset(void* destination, int value, u32 size);
+f64 atan2(f64 y, f64 x);
 void PSVECSubtract(const Vec* a, const Vec* b, Vec* result);
 void PSVECNormalize(const Vec* vec, Vec* result);
 void PSVECCrossProduct(const Vec* a, const Vec* b, Vec* result);
@@ -33,13 +43,26 @@ f32 PSVECDistance(const Vec* a, const Vec* b);
 
 extern CGame MainGame;
 extern GameWork game_work;
+extern int __float_nan[]; // the C library's NaN
+
+#define C_LIBRARY_NAN (*(f32*)__float_nan)
+#define FLOAT_WORD(x) (*(s32*)&(x)) // the word that holds a float in memory
+// A local vector that points down, from a template of the program's data.
+#define DOWN_VECTOR(name) Vec name = {0.0f, -1.0f, 0.0f}
 #endif
 
-// The single quotient (fdivs), which gcsrc.h has no name for.
+// Operations gcsrc.h has no name for: the single quotient (fdivs), a * c + b with one rounding (fmadds), b - a * c in
+// double precision with one rounding (fnmsub), the estimate of 1 / sqrt(x) (frsqrte).
 #if GC_ORIGINAL_COMPILER
 #define MAP_FDIVS(a, b) ((a) / (b))
+#define MAP_FMADDS(a, c, b) ((a) * (c) + (b))
+#define MAP_FNMSUB(a, c, b) ((b) - (a) * (c))
+#define MAP_FRSQRTE(x) __frsqrte(x)
 #else
 #define MAP_FDIVS(a, b) ::gc::fp::fdivs(GC_FP_MODE, (a), (b))
+#define MAP_FMADDS(a, c, b) ::gc::fp::fmadds(GC_FP_MODE, (a), (c), (b))
+#define MAP_FNMSUB(a, c, b) ::gc::fp::fnmsub((a), (c), (b))
+#define MAP_FRSQRTE(x) ::gc::fp::frsqrte(x)
 #endif
 
 // Declares the local CVec `name`, whose address may be given to other code: LOCAL_VEC_FROM copies the three components
@@ -66,6 +89,76 @@ extern GameWork game_work;
 #endif
 
 #define NO_POINT (-1)
+#define HALF_PI 1.5707963705062866f
+#define BOX_CORNER_COUNT 4
+
+// The state of the game seen as the set of the camera's areas (caminfo.h): the same object.
+#define CAMERA_AREAS GC_PTR_CAST(CamInfoSet, GC_ADDRESS_OF(game_work))
+
+// --- inline functions of the headers --------------------------------------------------------------------------------
+
+// The class of a float, as the C library's fpclassify numbers it: 1 for a NaN, 2 infinite, 3 zero, 4 normal, 5
+// subnormal.
+static inline s32 class_of_float(f32 x)
+{
+    switch (GC_PATH_SWITCH(FLOAT_WORD(x) & 0x7F800000, exponent_path)) {
+    case 0x7F800000:
+        if (GC_FALLS_THROUGH((FLOAT_WORD(x) & 0x007FFFFF) != 0))
+            return 1;
+        else
+            return 2;
+    case 0:
+        if (GC_FALLS_THROUGH((FLOAT_WORD(x) & 0x007FFFFF) != 0))
+            return 5;
+        else
+            return 3;
+    }
+    return 4;
+}
+
+// sqrt of a float as the C library's header computes it (see system/ccamera.cpp): three Newton steps from the estimate
+// of 1 / sqrt(x), then x times the result.
+static inline f32 square_root(f32 x)
+{
+    if (GC_FALLS_THROUGH(x > 0.0f)) {
+        f64 estimate = MAP_FRSQRTE(x);
+
+        estimate = GC_FMUL(GC_FMUL(0.5, estimate), MAP_FNMSUB(x, GC_FMUL(estimate, estimate), 3.0));
+        estimate = GC_FMUL(GC_FMUL(0.5, estimate), MAP_FNMSUB(x, GC_FMUL(estimate, estimate), 3.0));
+        estimate = GC_FMUL(GC_FMUL(0.5, estimate), MAP_FNMSUB(x, GC_FMUL(estimate, estimate), 3.0));
+        return GC_FRSP(GC_FMUL(x, estimate));
+    } else if (GC_FALLS_THROUGH(x < 0.0)) {
+        return C_LIBRARY_NAN;
+    } else if (GC_FALLS_THROUGH(class_of_float(x) == 1)) {
+        return C_LIBRARY_NAN;
+    }
+    return x;
+}
+
+static inline f32 FromHundredths(s32 value)
+{
+    return MAP_FDIVS((f32)value, 100.0f);
+}
+
+// Reads one area, as the class of the same name in caminfo.cpp: an object is made for each value read, then destroyed.
+class CamAreaInfo {
+public:
+#if GC_ORIGINAL_COMPILER
+    GAME_DESTRUCTOR(CamAreaInfo)
+#else
+    // The original's destructor tests the object's address, which is never zero.
+    ~CamAreaInfo() { (void)GC_FALLS_THROUGH(true); }
+#endif
+    CamAreaInfo(PTR(CamAreaRecord) area_record) : record(area_record) {}
+
+    bool IsNotFollowed() { return !(record->flags & CAM_AREA_FOLLOWED); }
+    bool HasOwnDistance() { return record->kind == CAM_AREA_OWN_DISTANCE; }
+    f32 GetTop() { return FromHundredths(record->top); }
+    f32 GetBottom() { return FromHundredths(record->bottom); }
+
+private:
+    PTR(CamAreaRecord) record;
+};
 
 // --- values ---------------------------------------------------------------------------------------------------------
 
@@ -82,6 +175,29 @@ s32 CCameraActionMap_GetWord40(PTR(CCameraActionMap) action)
 f32 CCameraActionMap_GetConstant20(PTR(CCameraActionMap) action)
 {
     return 6.0f;
+}
+
+// --- angles ---------------------------------------------------------------------------------------------------------
+
+// The action's third vector takes the angles of the line from its first vector to its second one: around the x axis,
+// then around the y axis.
+void CCameraActionMap_SetAnglesFromTarget(PTR(CCameraActionMap) action)
+{
+    f32 dx = GC_FSUBS(action->vec_b.x, action->vec_a.x);
+    f32 dy = GC_FSUBS(action->vec_b.y, action->vec_a.y);
+    f32 dz = GC_FSUBS(action->vec_b.z, action->vec_a.z);
+    f32 on_ground = square_root(MAP_FMADDS(dx, dx, GC_FMULS(dz, dz)));
+    f32 height = square_root(GC_FMULS(dy, dy));
+    f32 from_vertical = GC_FRSP(atan2(on_ground, height));
+
+    GC_GUEST_LOCAL(Vec, angles);
+    if (GC_FALLS_THROUGH(dy < 0.0f))
+        angles.x = GC_FSUBS(HALF_PI, from_vertical);
+    else
+        angles.x = GC_FSUBS(from_vertical, HALF_PI);
+    angles.y = GC_FRSP(atan2(GC_FSUBS(action->vec_b.x, action->vec_a.x), GC_FSUBS(action->vec_b.z, action->vec_a.z)));
+    angles.z = 0.0f;
+    GC_VIRTUAL_CALL(action, SetVecCFrom)(GC_ADDRESS_OF(angles));
 }
 
 // --- view -----------------------------------------------------------------------------------------------------------
@@ -183,6 +299,162 @@ PTR(MapPoint) CCameraActionMap_GetNearestPoint(PTR(CCameraActionMap) action, PTR
     if (GC_FALLS_THROUGH(nearest == NO_POINT))
         return NULL;
     return GC_ADDRESS_OF(action->points[nearest]);
+}
+
+// --- areas ----------------------------------------------------------------------------------------------------------
+
+static inline PTR(CamAreaRecord) GetFollowedArea(s32 number)
+{
+    return CAMERA_AREAS->followed_areas + number;
+}
+
+// The area a point is in, but for those with a distance of their own. The original reads the record before the first
+// one when the point is in no area.
+static inline s32 FindUsualArea(PTR(const Vec) point)
+{
+    s32 area = CamInfoSet_FindFlaggedArea(CAMERA_AREAS, point);
+    bool own_distance = CamAreaInfo(GetFollowedArea(area)).HasOwnDistance();
+    if (GC_FALLS_THROUGH(own_distance))
+        area = NO_AREA;
+    return area;
+}
+
+// Finds the walls between the camera, at the object's height, and the object it follows, then the area the camera is
+// in: the camera's, else the object's, else the one of the first wall.
+s32 CCameraActionMap_FindArea(PTR(CCameraActionMap) action)
+{
+    LOCAL_VEC_COPY(object, action->followed_object->group1_object_vec);
+    LOCAL_VEC_COPY(camera, action->vec_a);
+    camera.y = object.y;
+    action->hit_count = GC_CALL(FindBoxHits)(action, GC_ADDRESS_OF(camera), GC_ADDRESS_OF(object),
+                                             GC_ADDRESS_OF(action->hits[0]), 1);
+
+    LOCAL_PLAIN_VEC_COPY(camera_point, camera);
+    s32 camera_area = FindUsualArea(GC_ADDRESS_OF(camera_point));
+    LOCAL_PLAIN_VEC_COPY(object_point, object);
+    s32 object_area = FindUsualArea(GC_ADDRESS_OF(object_point));
+    s32 wall_area = GC_FALLS_THROUGH(action->hit_count != 0) ? (s32)action->hits[0].box : NO_AREA;
+
+    if (GC_FALLS_THROUGH(camera_area >= 0))
+        action->area = camera_area;
+    else if (GC_FALLS_THROUGH(object_area >= 0))
+        action->area = object_area;
+    else if (GC_FALLS_THROUGH(wall_area >= 0))
+        action->area = wall_area;
+    else
+        action->area = NO_AREA;
+    return action->area;
+}
+
+// Where a height is from the two of an area: 1 between them, -2 under, -1 above. 0 only if one of them is not a number.
+static inline s32 PlaceOfHeight(f32 height, f32 bottom, f32 top)
+{
+    if (GC_FALLS_THROUGH(height >= bottom) && GC_FALLS_THROUGH(height <= top))
+        return 1;
+    if (GC_FALLS_THROUGH(height < bottom))
+        return -2;
+    if (GC_FALLS_THROUGH(height > top))
+        return -1;
+    return 0;
+}
+
+// A corner of an area, on the ground.
+static inline void ReadCorner(PTR(Vec) place, PTR(CamAreaCorner) corner)
+{
+    place->x = FromHundredths(corner->x);
+    place->y = 0.0f;
+    place->z = FromHundredths(corner->z);
+}
+
+// Fills `hits` with the sides of the areas that the line from `from` to `to` crosses, seen from above; returns their
+// number, or -1 without a place to write them. `followed`: 0 for all the areas, 1 for those the camera follows. The
+// areas without the flag, those with a distance of their own and those above or under the two points are left out. The
+// action is not used. Another value of `followed` leaves the list unset, as in the original (its only known caller
+// gives 1).
+s32 FindBoxHits(PTR(CCameraActionMap) action, PTR(const Vec) from, PTR(const Vec) to, PTR(WallHit) hits, s32 followed)
+{
+    PTR(CamAreaRecord) record;
+    s32 record_count;
+    PTR(CamAreaCorner) corner;
+
+    if (GC_FALLS_THROUGH(hits == NULL))
+        return -1;
+    memset(hits, 0, sizeof(WallHit) * WALL_HIT_COUNT);
+    if (GC_FALLS_THROUGH(followed == 0)) {
+        record = CAMERA_AREAS->areas;
+        record_count = CAMERA_AREAS->area_count;
+    }
+    if (GC_FALLS_THROUGH(followed == 1)) {
+        record = CAMERA_AREAS->followed_areas;
+        record_count = CAMERA_AREAS->followed_area_count;
+    }
+
+    PTR(WallHit) hit = hits;
+    s32 hit_count = 0;
+    for (s32 i = 0; GC_TAKEN(i < record_count); i++) {
+        bool not_followed = CamAreaInfo(record).IsNotFollowed();
+        if (GC_FALLS_THROUGH(not_followed)) {
+            record++;
+            continue;
+        }
+        bool own_distance = CamAreaInfo(record).HasOwnDistance();
+        if (GC_FALLS_THROUGH(own_distance)) {
+            record++;
+            continue;
+        }
+        f32 top = CamAreaInfo(record).GetTop();
+        f32 bottom = CamAreaInfo(record).GetBottom();
+        if (GC_FALLS_THROUGH(PlaceOfHeight(from->y, bottom, top) < 0) &&
+            GC_FALLS_THROUGH(PlaceOfHeight(to->y, bottom, top) < 0)) {
+            record++;
+            continue;
+        }
+
+        corner = GC_ADDRESS_OF(record->corners[0]);
+        for (s32 side = 0; side < BOX_CORNER_COUNT; side++) {
+            GC_GUEST_LOCAL(Vec, start);
+            ReadCorner(GC_ADDRESS_OF(start), corner);
+            corner++;
+            if (GC_FALLS_THROUGH(side == BOX_CORNER_COUNT - 1))
+                corner = GC_ADDRESS_OF(record->corners[0]);
+            GC_GUEST_LOCAL(Vec, end);
+            ReadCorner(GC_ADDRESS_OF(end), corner);
+
+            LOCAL_PLAIN_VEC_COPY(line_start, *to);
+            LOCAL_PLAIN_VEC_COPY(line_end, *from);
+            GC_GUEST_LOCAL(Vec, crossing);
+            if (GC_FALLS_THROUGH(Lines_IntersectXZ(GC_ADDRESS_OF(start), GC_ADDRESS_OF(end), GC_ADDRESS_OF(line_start),
+                                                   GC_ADDRESS_OF(line_end), GC_ADDRESS_OF(crossing), 1) != 0)) {
+                DOWN_VECTOR(down);
+                f32 normal_x;
+                f32 normal_y;
+                f32 normal_z;
+                {
+                    GC_GUEST_LOCAL(Vec, axis);
+                    axis.CopyFrom(down);
+                    GC_GUEST_LOCAL(Vec, wall);
+                    wall.Set(GC_FSUBS(start.x, end.x), 0.0f, GC_FSUBS(start.z, end.z));
+                    GC_GUEST_LOCAL(CVec, normal);
+                    GC_CONSTRUCT(CVec, normal);
+                    PSVECCrossProduct(GC_ADDRESS_OF(axis), GC_ADDRESS_OF(wall), GC_ADDRESS_OF(normal));
+                    PSVECNormalize(GC_ADDRESS_OF(normal), GC_ADDRESS_OF(normal));
+                    normal_x = normal.x;
+                    normal_y = normal.y;
+                    normal_z = normal.z;
+                }
+
+                hit->position.CopyFrom(crossing);
+                hit->corner = side;
+                hit->box = i;
+                hit->normal.Set(normal_x, normal_y, normal_z);
+                hit++;
+                hit_count++;
+            }
+            (void)GC_TAKEN(side + 1 < BOX_CORNER_COUNT); // the loop's test, at its end in the original
+        }
+        record++;
+    }
+    return hit_count;
 }
 
 // --- vectors, objects -----------------------------------------------------------------------------------------------

@@ -16,7 +16,8 @@ static_assert(sizeof(PadStatus) == 0x44 && offsetof(PadStatus, normal_stick_x) =
 static_assert(offsetof(CPadOne, held) == 4 && offsetof(CPadOne, last_held) == 0xC &&
                   offsetof(CPadOne, pressed) == 0x14 && offsetof(CPadOne, repeated) == 0x1C &&
                   offsetof(CPadOne, repeat_delay) == 0x24 && offsetof(CPadOne, stick_x) == 0x34 &&
-                  offsetof(CPadOne, analog_l) == 0x44 && offsetof(CPadOne, can_rumble) == 0x4C,
+                  offsetof(CPadOne, analog_l) == 0x44 && offsetof(CPadOne, can_rumble) == 0x4C &&
+                  offsetof(CPadOne, gc_vtable) == 0x50 && sizeof(CPadOne) == 0x54,
               "guest layout of CPadOne");
 
 // --- the unit's data (the game's, in its memory) --------------------------------------------------------------------
@@ -42,3 +43,4 @@ constexpr gc::global<gc::array<PadStatus, 4>, global_id::hsd_controller_hsd_pad_
 
 GC_DECOMP_EXPORT(c_pad_one_update, game_cpad::CPadOne_Update, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(c_pad_one_reset, game_cpad::CPadOne_Reset, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_pad_one_init, game_cpad::CPadOne_Init, gc::abi::flag_none);

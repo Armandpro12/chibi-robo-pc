@@ -22,6 +22,7 @@
 #define GC_ORACLE_COMPARE_H
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -108,8 +109,72 @@ public:
     const std::vector<byte_write>& bytes() const noexcept { return bytes_; }
     void clear() noexcept { bytes_.clear(); }
 
+    // One of the stores was to this byte.
+    bool holds(u32 address) const noexcept {
+        return std::any_of(bytes_.begin(), bytes_.end(), [&](const byte_write& b) { return b.address == address; });
+    }
+
 private:
     std::vector<byte_write> bytes_;
+};
+
+// The bytes a run wrote so far, each once, sorted, with their current values: what finish() gives on a copy of the
+// whole journal, without sorting it again at every call of the compared function (a function that makes 10,000 calls
+// spent a minute there). Only the stores journaled since the last update are sorted in. Every byte already known is
+// still read again: it may have changed without the journal (a native replacement that stores through the host).
+// shortcut: one read per known byte and per call; many calls AND megabytes written would need more.
+class live_writes {
+public:
+    // Takes in what `journal` (write_set::bytes() before its finish(), only added to between two updates) gained, but
+    // the addresses `skip` tells. Returns the bytes that are new or whose value changed, sorted.
+    template <class Skip, class ReadByte>
+    std::vector<byte_write> update(const std::vector<byte_write>& journal, Skip skip, ReadByte read_byte) {
+        write_set added;
+        for (; journaled_ < journal.size(); journaled_++)
+            if (const byte_write& b = journal[journaled_]; !skip(b.address) && !find(b.address))
+                added.add(b.address, 1, b.before);
+        std::vector<byte_write> changed;
+        for (byte_write& b : bytes_)
+            if (const u8 now = read_byte(b.address); now != b.after) {
+                b.after = now;
+                changed.push_back(b);
+            }
+        added.finish(read_byte);
+        insert(bytes_, added.bytes());
+        insert(changed, added.bytes());
+        return changed;
+    }
+    // Follows another object: `changed` is what its update() returned.
+    void apply(const std::vector<byte_write>& changed) {
+        std::vector<byte_write> added;
+        for (const byte_write& b : changed)
+            if (byte_write* known = find(b.address))
+                known->after = b.after;
+            else
+                added.push_back(b);
+        insert(bytes_, added);
+    }
+    const std::vector<byte_write>& bytes() const noexcept { return bytes_; }
+    void clear() noexcept {
+        bytes_.clear();
+        journaled_ = 0;
+    }
+
+private:
+    static bool before(const byte_write& a, const byte_write& b) noexcept { return a.address < b.address; }
+    byte_write* find(u32 address) noexcept {
+        const auto it = std::lower_bound(bytes_.begin(), bytes_.end(), byte_write{address, 0, 0}, before);
+        return it != bytes_.end() && it->address == address ? &*it : nullptr;
+    }
+    static void insert(std::vector<byte_write>& into, const std::vector<byte_write>& sorted) {
+        if (sorted.empty())
+            return;
+        const auto old_size = static_cast<std::ptrdiff_t>(into.size());
+        into.insert(into.end(), sorted.begin(), sorted.end());
+        std::inplace_merge(into.begin(), into.begin() + old_size, into.end(), before);
+    }
+    std::vector<byte_write> bytes_;
+    std::size_t journaled_ = 0; // entries of the journal taken in
 };
 
 namespace detail {
@@ -132,15 +197,45 @@ inline bool in_lr_word(u32 address, u32 entry_r1) noexcept {
 }
 } // namespace detail
 
+// A call the original makes while the running thread does not have the FPU (MSR[FP] = 0): it has run no floating-point
+// instruction since it lost it, so the values its callee will find in f1..f8 are not in the registers but in the
+// thread's context, where the callee's first floating-point instruction takes them (hle/native_os.c fpu_unavailable:
+// OSSwitchFPUContext, __OSSaveFPUContext, __OSLoadFPUContext). The gateway of the decompiled version has made that
+// switch already, for a floating-point argument (gc_abi.h claim_fpu_if_off): its stores are ahead of the original's.
+struct fpu_switch {
+    static constexpr u32 current_context = 0x800000D4u, fpu_owner = 0x800000D8u; // low memory of the OS
+    u32 context = 0; // the context that will be loaded; 0: none, the registers in place are the ones the callee finds
+    u32 owner = 0;   // the context the registers in place belong to, saved first; 0: none
+    static constexpr u32 fpr(u32 context, unsigned r) noexcept { return context + 0x90u + 8u * r; }
+    // The byte is one the switch stores: the owner word, the registers the exception saves in the context, and what
+    // __OSSaveFPUContext writes into the owner's (FPRs and FPSCR, state, paired singles).
+    bool stores(u32 address) const noexcept {
+        const auto in = [&](u32 from, u32 size) { return address - from < size; };
+        return in(fpu_owner, 4) || in(context + 0x0Cu, 12) || in(context + 0x80u, 16) || in(context + 0x198u, 8) ||
+               (owner && (in(owner + 0x90u, 0x108) || in(owner + 0x1A2u, 2) || in(owner + 0x1C8u, 0x100)));
+    }
+};
+// The switch still to come at a call made with `fpu_on` = MSR[FP]. None if the thread is still the owner, or if its
+// context holds no floating-point registers (state bit 0): __OSLoadFPUContext then loads nothing.
+template <class ReadWord> inline fpu_switch pending_fpu_switch(bool fpu_on, ReadWord read_word) {
+    if (fpu_on)
+        return {};
+    const u32 context = read_word(fpu_switch::current_context), owner = read_word(fpu_switch::fpu_owner);
+    if (!context || context == owner || !(read_word(context + 0x1A0u) & 1u))
+        return {};
+    return {canonical_address(context), owner ? canonical_address(owner) : 0u};
+}
+
 // Arguments in a guest frame (gc_abi.h guest_frame). The original passes an aggregate by value, or a local whose
 // address a callee gets, as a pointer into its own frame; the decompiled version as a pointer to a slot of a guest
 // frame. The two addresses differ by construction, so such an argument is compared by the bytes it points to, over the
-// whole slot. At each call of the original with such an argument ([r1 at the call, entry r1)), the original's frame is
+// whole slot. A pointer past the first byte of a slot (an element of an array, a field) counts as one to that object
+// only if an argument gave its first byte before (the slot being still open), or gives it at this call (frame_pairs::given_inside). At each call of the original with such an argument ([r1 at the call, entry r1)), the original's frame is
 // kept, with the bytes the original (or a callee before) wrote during this run marked `defined`: only those are
 // compared (a local the callee only writes holds stack garbage on both sides), and of those not the ones the callee
 // wrote before it read them (`first`): what they held says nothing to it, and both sides hold its value afterwards.
 struct frame_pointee {
-    u8 reg = 0;      // argument register (3..10)
+    u8 reg = 0;      // argument register (3..10), or a word on the stack (gc_oracle_stack.h)
     u32 address = 0; // canonical address in the original's frame
 };
 // What the callee of the original did first with a byte of the frame (gc_oracle.cpp "First access").
@@ -206,6 +301,7 @@ public:
     u64 pointer_words = 0; // words of an argument's object compared as pointers (compare_pointee)
     u64 by_pointer = 0;    // objects paired by a pointer to them and never an argument while paired: neither their
                            // contents nor the offset of that first pointer are checked
+    u64 inside = 0;        // arguments that point inside an object, past its first byte (given_inside)
     u32 call = 0;          // the call being compared (its number), for pointee_pair::used
     void clear() noexcept { *this = {}; }
     // Keeps the pairs for which `open(pair)` is true.
@@ -249,6 +345,25 @@ public:
         pairs_.back().used = call;
         pairs_.back().reached = p.argument ? call + 1u : 0u;
         return true;
+    }
+    // The object of an argument that points inside it, past its first byte (canonical addresses on each side), or nullptr:
+    // the pair already known, by an argument that gave the object's first byte, if the two pointers are at the same place
+    // of it. The offset is never taken at its word: with no such pair, or another offset, the two addresses are the
+    // difference. An integer of the original equal to such an address is taken for a pointer, as in compare_pointee: a
+    // decompiled version that passes exactly its translation is accepted. A pair holds as long as its slot is open, even
+    // if the original has given the place to another local since: the contents, compared as for any argument, tell then.
+    // `low`: the lowest address of the frame at this call (frame_snapshot::start), under which nothing is kept. Counts
+    // the argument (`inside`), and marks the object as given to the callee of this call.
+    const pointee_pair* given_inside(u32 original, u32 decompiled, u32 low) {
+        for (pointee_pair& k : pairs_)
+            if (k.argument && k.original >= low && holds(k, original) &&
+                original - k.original == decompiled - k.decompiled) {
+                inside++;
+                k.used = call;
+                k.reached = call + 1u;
+                return &k;
+            }
+        return nullptr;
     }
     // Pairs the target of a pointer found in a paired object (`original`, `decompiled`: the word on each side) with the
     // slot the decompiled word points into, if both point into a frame. `*known`: false if they do not. Returns false
@@ -404,12 +519,12 @@ inline pointee_difference compare_pointee(const frame_snapshot& s, const pointee
 // written (the store would be dropped by the replay and the decompiled version would never miss it), or read before it
 // was written while it held something the original had put there. Left out: the two words at the call's r1 (back chain,
 // and the word where the callee saves its return address), and any byte the callee left alone (a local too small then
-// changes nothing in this run). The arguments a function gets on the stack would be there too; gc_abi.h refuses such
-// calls when they are compiled. Not seen: an array the decompiled version splits into locals that are all given to the
-// callee, or takes for two locals in one place (two pointers the callee reads); what a native replacement reads, or
-// writes without the journal; what a callee reads through an address the original itself stored outside its frame, when
-// no call was given one before. Reported though right: a local the callee reaches by a pointer kept outside the frame,
-// or copied by a native replacement.
+// changes nothing in this run). The words the callee reads as its stack arguments are left out too, by the `call_r1`
+// given (compared by gc_oracle_stack.h). Not seen: an array the decompiled version splits into locals that are all
+// given to the callee, or takes for two locals in one place (two pointers the callee reads); what a native replacement
+// reads, or writes without the journal; what a callee reads through an address the original itself stored outside its
+// frame, when no call was given one before. Reported though right: a local the callee reaches by a pointer kept
+// outside the frame, or copied by a native replacement.
 struct frame_overrun {
     u32 address = 0;
     u8 value = 0; // what the callee wrote or read there
@@ -578,6 +693,7 @@ inline void compare(const reg_state& original, const reg_state& decompiled, u8 k
 inline void describe(const difference& d, char* text, std::size_t size) {
     // Calls of a non-leaf function (gc_oracle.cpp replay_call): "callN" (target), "callN.rM" / "callN.fM"
     // (argument), "callN+" (a call the original did not make), "callmemN" (a byte written before call N),
+    // "callN.sM" for the argument at M(r1), "callN.sM-" if the call does not give it (gc_oracle_stack.h),
     // "callN.rM>" (find_overrun: past the object that argument rM points to; "callN>": below all of them),
     // "calls-missing" (calls the decompiled version did not make: original = count, decompiled = calls made).
     if (d.what[0] == 'c' && d.what[1] == 'a') {
@@ -596,6 +712,10 @@ inline void describe(const difference& d, char* text, std::size_t size) {
             std::snprintf(text, size, "%s: byte %08X, which the callee used (%02X), is in no object of the decompiled "
                                       "version: a local smaller than the original's", d.what,
                           static_cast<unsigned>(d.address), static_cast<unsigned>(d.original));
+        } else if (std::strchr(d.what, '-')) {
+            std::snprintf(text, size, "%s (call to %08X): the callee reads this word on the stack (%08llX), the "
+                                      "decompiled version's call does not give it", d.what,
+                          static_cast<unsigned>(d.address), static_cast<unsigned long long>(d.original));
         } else if (std::strchr(d.what, '+')) {
             std::snprintf(text, size, "%s: call to %08X the original did not make", d.what,
                           static_cast<unsigned>(d.address));

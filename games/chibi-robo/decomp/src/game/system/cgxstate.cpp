@@ -25,9 +25,16 @@ void CGXPixel_SetAlphaCompare(CGXPixel* self, u8 comparison0, u8 reference0, u8 
 void CGXPixel_SetBlendMode(CGXPixel* self, u8 type, u8 source_factor, u8 destination_factor, u8 logic_operation);
 void CGXPixel_SetAlphaUpdate(CGXPixel* self, u8 enable);
 void CGXPixel_SetColorUpdate(CGXPixel* self, u8 enable);
+void CGXPixel_Init(CGXPixel* self, u8 color_update, u8 alpha_update, const PixelBlend* blend,
+                   const PixelAlphaCompare* alpha_compare, const PixelDstAlpha* dst_alpha, const PixelZMode* z_mode,
+                   u8 z_before_texture, u8 dither, s32 cull_mode, const PixelSize* line, const PixelSize* point);
 void PrimitiveTransform_DrawCylinder(PrimitiveTransform* transform, Mtx34* view, u8 slice_count);
+void CSprite_DrawTexture(TexturedSprite* self, Mtx34* view, u32 texture_map, u32 matrix, u32 matrix_type,
+                         u32 top_left_color, u32 top_right_color, u32 bottom_left_color, u32 bottom_right_color);
 
 Mtx34* PrimitiveTransform_Load(PrimitiveTransform* transform, Mtx34* view);
+void CTexObj_DrawQuad(CTexObj* self, u32 texture_map, u32 matrix, u32 matrix_type, const Vec* centre,
+                      u32 top_left_color, u32 top_right_color, u32 bottom_left_color, u32 bottom_right_color);
 void HSD_StateInvalidate(s32 kinds);
 void HSD_StateSetPointSize(u8 size, s32 tex_offset);
 void HSD_StateSetCullMode(s32 mode);
@@ -292,6 +299,47 @@ void CGXPixel_SetColorUpdate(PTR(CGXPixel) self, u8 enable)
     mark_pixel(self);
 }
 
+// Sets one flag of the pixel engine's settings; the flag is already clear.
+static inline void add_pixel_flag(PTR(CGXPixel) self, u8 enable, s32 flag)
+{
+    if (GC_FALLS_THROUGH(enable != 0))
+        self->description.flags |= flag;
+}
+
+// Sets everything about the pixel engine and the primitives. The original receives the structures by value: the
+// address of a copy of each one.
+void CGXPixel_Init(PTR(CGXPixel) self, u8 color_update, u8 alpha_update, PTR(const PixelBlend) blend,
+                   PTR(const PixelAlphaCompare) alpha_compare, PTR(const PixelDstAlpha) dst_alpha,
+                   PTR(const PixelZMode) z_mode, u8 z_before_texture, u8 dither, s32 cull_mode,
+                   PTR(const PixelSize) line, PTR(const PixelSize) point)
+{
+    self->description.flags = 0;
+    add_pixel_flag(self, color_update, PE_COLOR_UPDATE);
+    add_pixel_flag(self, alpha_update, PE_ALPHA_UPDATE);
+    add_pixel_flag(self, dst_alpha->enable, PE_DST_ALPHA);
+    add_pixel_flag(self, z_before_texture, PE_Z_BEFORE_TEXTURE);
+    add_pixel_flag(self, z_mode->compare, PE_Z_COMPARE);
+    add_pixel_flag(self, z_mode->update, PE_Z_UPDATE);
+    add_pixel_flag(self, dither, PE_DITHER);
+    self->description.ref0 = alpha_compare->reference0;
+    self->description.ref1 = alpha_compare->reference1;
+    self->description.dst_alpha = dst_alpha->alpha;
+    self->description.type = blend->type;
+    self->description.src_factor = blend->source_factor;
+    self->description.dst_factor = blend->destination_factor;
+    self->description.logic_op = blend->logic_operation;
+    self->description.z_comp = z_mode->comparison;
+    self->description.alpha_comp0 = alpha_compare->comparison0;
+    self->description.alpha_op = alpha_compare->operation;
+    self->description.alpha_comp1 = alpha_compare->comparison1;
+    self->cull_mode = cull_mode;
+    self->line_width = line->size;
+    self->line_texture_offset = line->texture_offset;
+    self->point_size = point->size;
+    self->point_texture_offset = point->texture_offset;
+    mark_pixel(self);
+}
+
 // Draws a cylinder where the primitive is; its normals are turned by the transpose of the inverse matrix.
 void PrimitiveTransform_DrawCylinder(PTR(PrimitiveTransform) transform, PTR(Mtx34) view, u8 slice_count)
 {
@@ -302,4 +350,15 @@ void PrimitiveTransform_DrawCylinder(PTR(PrimitiveTransform) transform, PTR(Mtx3
     PSMTXTranspose(GC_ADDRESS_OF(inverse), GC_ADDRESS_OF(normal_matrix));
     GXLoadNrmMtxImm(GC_ADDRESS_OF(normal_matrix), GX_PNMTX0);
     GXDrawCylinder(slice_count);
+}
+
+// Draws the sprite's texture, if it has one, with a colour for each corner.
+void CSprite_DrawTexture(PTR(TexturedSprite) self, PTR(Mtx34) view, u32 texture_map, u32 matrix, u32 matrix_type,
+                         u32 top_left_color, u32 top_right_color, u32 bottom_left_color, u32 bottom_right_color)
+{
+    if (GC_FALLS_THROUGH(self->texture != NULL)) {
+        PrimitiveTransform_Load(GC_ADDRESS_OF(self->transform), view);
+        CTexObj_DrawQuad(self->texture, texture_map, matrix, matrix_type, GC_ADDRESS_OF(self->centre), top_left_color,
+                         top_right_color, bottom_left_color, bottom_right_color);
+    }
 }

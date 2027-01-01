@@ -23,8 +23,20 @@
 //   * result: integer in r3 (sign- or zero-extended to 32 bits), 64-bit integer in r3:r4 (high word in r3), f32 in f1
 //     with ps0 = ps1 (like write_single_result of DolRecomp's cpu.c), f64 in f1 (ps1 untouched); a structure is
 //     written to the memory a hidden pointer in r3 designates, and the arguments then start at r4;
-//   * arguments that would go on the stack (more than 8 integer or 8 floating-point registers) are refused at
-//     compile time, as are bool (its guest representation is not checked: use u8) and the gc::be<T> wrapper (pass T);
+//   * bool (its guest representation is not checked: use u8) and the gc::be<T> wrapper (pass T) are refused at compile
+//     time;
+//   * arguments that find no register left go on the stack, in the order of the parameters, from 8(r1) at the call (the
+//     entry r1 of the callee; 0(r1) is the back chain, 4(r1) the callee's LR save word). An argument in a register
+//     has no room there. An integer of at most 32 bits, a pointer (an aggregate by value: the address of its copy) or
+//     an f32 takes one word; an integer shorter than 32 bits is extended to the whole word, as in a register; an f64
+//     takes two, on an 8-byte boundary [verified: the callees and call sites of the game's own code, both versions].
+//     The SVR4 supplement ("Parameter Passing") gives an f32 on the stack 8 bytes, as a double: this compiler does not.
+//     What no function of the game shows is refused at compile time, although the original compiler has a rule for it
+//     (seen with a probe): a 64-bit integer together with stack arguments, an 8- or 16-bit integer on the stack other
+//     than u8, an f64 there after an odd number of words or with an f32 or in a function's own parameters, stack
+//     arguments of a function with a hidden result or with variable arguments, more than 8 words.
+//     The types decide the layout: a call passes the types of the callee's parameters (f64, never f32, for the
+//     variable arguments of a variadic callee: the two differ on the stack, not in a register);
 //   * variable arguments (`...` in the original): read by a decompiled function from a last parameter of type
 //     gc::abi::variable_arguments (gcsrc.h GC_VARIADIC), the entry's copy of r3..r10, f1..f8, CR bit 6 and r1 (see
 //     there). A call from decompiled code sets CR bit 6 when it passes a floating-point argument in f1..f8 and clears
@@ -75,6 +87,7 @@
 #endif
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -113,7 +126,9 @@ struct variable_arguments {
     u8 named_gprs = 0;        // registers r3.. taken by the named arguments (EABI: the va_list record's first count)
     u8 named_fprs = 0;        // registers f1.. taken by the named arguments
     bool fprs_passed = false; // CR bit 6 at the entry: f1..f8 hold arguments (else the original does not save them)
-    u32 stack_area = 0;       // guest address of the arguments that did not fit in registers: entry r1 + 8
+    // Guest address of the variable arguments that did not fit in registers: entry r1 + 8 (no named argument is there:
+    // refused at compile time, function_traits).
+    u32 stack_area = 0;
 };
 
 // Properties of a decompiled function that the gateway needs to know.
@@ -128,6 +143,15 @@ enum : u32 {
     // and install says so).
     flag_path_marked = 1u << 1,
 };
+// Words of stack arguments, in bits 8..11 of export_record::flags (those of the C++ parameters, set by make_export) and
+// of registration::flags (those the original reads, tools/decomp_functions.py stack_words_read): install refuses a
+// function whose C++ parameters leave out words the original reads. stack_words_unknown: a variadic function (the
+// original takes the address of that area, the C++ function ends with variable_arguments).
+inline constexpr u32 flag_stack_words_shift = 8;
+inline constexpr u32 max_stack_words = 8, stack_words_unknown = 15;
+constexpr u32 stack_words_of(u32 flags) noexcept {
+    return (flags >> flag_stack_words_shift) & 0xFu;
+}
 
 using entry_fn = bool (*)(GcrtCpu* g, u32 address);
 
@@ -237,19 +261,34 @@ template <class T> constexpr void check_argument() {
 
 // slot_variadic: the variable arguments (variable_arguments, last parameter only): `reg` and `fpr` are the first
 // integer and floating-point registers after the named arguments.
-enum slot_kind : u8 { slot_word, slot_pair, slot_fpr, slot_variadic };
+// slot_stack: on the stack, `reg` words after the first one (stack_argument_address).
+enum slot_kind : u8 { slot_word, slot_pair, slot_fpr, slot_variadic, slot_stack };
 struct slot {
     u8 kind;
     u8 reg;
     u8 fpr = 0;
 };
 
-// Register of each argument, the first integer register being `first_gpr` (3, or 4 after a hidden result pointer).
+// An integer or enumeration shorter than 32 bits that no function of the game takes on the stack (only u8 is seen).
+template <class T> constexpr bool unseen_on_stack() {
+    if constexpr (is_ptr<T>::value || is_fpr_v<T>)
+        return false;
+    else if constexpr (std::is_enum_v<T>)
+        return unseen_on_stack<std::underlying_type_t<T>>();
+    else
+        return sizeof(T) < 4 && !(sizeof(T) == 1 && std::is_unsigned_v<T>);
+}
+
+// Register of each argument, the first integer register being `first_gpr` (3, or 4 after a hidden result pointer), or
+// its place on the stack once the registers of its kind are used up.
 template <class... A> struct allocation {
     struct result_type {
         std::array<slot, sizeof...(A) == 0 ? 1 : sizeof...(A)> slots{};
         unsigned next_gpr = 0;
         unsigned next_fpr = 0;
+        unsigned stack_words = 0;
+        // What the arguments hold, for the cases refused (check_stack_arguments).
+        bool pair = false, stack_f32 = false, stack_f64 = false, stack_f64_gap = false, stack_narrow = false;
     };
     static constexpr result_type compute(unsigned first_gpr) {
         result_type out{};
@@ -259,14 +298,30 @@ template <class... A> struct allocation {
                 if constexpr (std::is_same_v<A, variable_arguments>) {
                     out.slots[i++] = slot{slot_variadic, static_cast<u8>(gpr), static_cast<u8>(fpr)};
                 } else if constexpr (is_fpr_v<A>) {
-                    out.slots[i++] = slot{slot_fpr, static_cast<u8>(fpr++)};
+                    if (fpr <= 8u) {
+                        out.slots[i++] = slot{slot_fpr, static_cast<u8>(fpr++)};
+                    } else {
+                        out.slots[i++] = slot{slot_stack, static_cast<u8>(out.stack_words)};
+                        (std::is_same_v<A, f32> ? out.stack_f32 : out.stack_f64) = true;
+                        out.stack_f64_gap |= std::is_same_v<A, f64> && (out.stack_words & 1u) != 0;
+                        out.stack_words += sizeof(A) / 4u;
+                    }
                 } else if constexpr (is_pair_v<A>) {
+                    out.pair = true;
                     if ((gpr & 1u) == 0)
                         gpr++; // 64-bit integers start in an odd register
-                    out.slots[i++] = slot{slot_pair, static_cast<u8>(gpr)};
-                    gpr += 2;
-                } else {
+                    if (gpr <= 9u) {
+                        out.slots[i++] = slot{slot_pair, static_cast<u8>(gpr)};
+                        gpr += 2;
+                    } else {
+                        out.slots[i++] = slot{slot_stack, static_cast<u8>(out.stack_words)};
+                        out.stack_words += 2; // refused below
+                    }
+                } else if (gpr <= 10u) {
                     out.slots[i++] = slot{slot_word, static_cast<u8>(gpr++)};
+                } else {
+                    out.slots[i++] = slot{slot_stack, static_cast<u8>(out.stack_words++)};
+                    out.stack_narrow |= unseen_on_stack<A>();
                 }
             }(),
             ...);
@@ -275,6 +330,24 @@ template <class... A> struct allocation {
         return out;
     }
 };
+
+// The stack arguments refused at compile time, in a function's parameters and in a call (ABI notes at the top).
+template <unsigned FirstGpr, class... A> consteval void check_stack_arguments() {
+    constexpr auto alloc = allocation<A...>::compute(FirstGpr);
+    static_assert(alloc.stack_words <= max_stack_words, "gc_abi: more than 8 words of stack arguments");
+    static_assert(!alloc.stack_words || !alloc.pair,
+                  "gc_abi: a 64-bit integer together with stack arguments (no function of the game shows it)");
+    static_assert(!alloc.stack_narrow,
+                  "gc_abi: s8, s16 or u16 on the stack (no function of the game shows it, only u8)");
+    static_assert(!alloc.stack_f64_gap && !(alloc.stack_f64 && alloc.stack_f32),
+                  "gc_abi: f64 on the stack after an odd number of words or with an f32 (no function of the game "
+                  "shows it)");
+}
+
+// Guest address of word `index` of the stack arguments of a call made with the stack pointer `r1`.
+constexpr u32 stack_argument_address(u32 r1, u32 index) noexcept {
+    return r1 + 8u + 4u * index;
+}
 
 template <class T> T read_value(const registers& r, slot s) noexcept {
     if constexpr (std::is_same_v<T, variable_arguments>) {
@@ -326,6 +399,36 @@ template <class T> void write_value(const registers& r, slot s, const T& v) noex
     }
 }
 
+// A stack argument at `address`: the bits of an f32 or an f64, otherwise the word a register would hold.
+template <class T> T read_stack(u32 address) noexcept {
+    static_assert(!std::is_same_v<T, f64>, "gc_abi: f64 stack parameter (no function of the game shows it, only calls "
+                                           "do)");
+    static_assert(is_value_v<T>, "gc_abi: a stack parameter is an integer, an enum, an f32 or a gc::ptr");
+    u32 word = load(*ptr_from_guest_address<gc::be<u32>>(address));
+    if constexpr (std::is_same_v<T, f32>) {
+        return std::bit_cast<f32>(word);
+    } else {
+        registers one{};
+        one.gpr = &word;
+        return read_value<T>(one, slot{slot_word, 0});
+    }
+}
+template <class T> void write_stack(u32 address, const T& v) noexcept {
+    u32 words[2] = {};
+    if constexpr (std::is_same_v<T, f32>) {
+        words[0] = std::bit_cast<u32>(v);
+    } else if constexpr (std::is_same_v<T, f64>) {
+        words[0] = static_cast<u32>(std::bit_cast<u64>(v) >> 32);
+        words[1] = static_cast<u32>(std::bit_cast<u64>(v));
+    } else {
+        registers one{};
+        one.gpr = words;
+        write_value<T>(one, slot{slot_word, 0}, v);
+    }
+    for (u32 i = 0; i < (sizeof(T) > 4 ? 2u : 1u); i++)
+        store(*ptr_from_guest_address<gc::be<u32>>(address + 4u * i), words[i]);
+}
+
 // What the result occupies (cross-check: registers to compare).
 enum result_kind : u8 { result_none, result_word, result_pair, result_f32, result_f64, result_memory };
 template <class R> constexpr u8 result_kind_of() {
@@ -368,12 +471,13 @@ template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
     using pointer = R (*)(A...);
     static constexpr bool hidden_result = is_hidden_struct_v<R>;
     static constexpr auto alloc = allocation<A...>::compute(hidden_result ? 4u : 3u);
-    static_assert(alloc.next_gpr <= 11u, "gc_abi: more than 8 integer argument registers (stack arguments)");
-    static_assert(alloc.next_fpr <= 9u, "gc_abi: more than 8 floating-point argument registers (stack arguments)");
     // variable_arguments: the last parameter only, once (nothing follows `...` in the original).
     static constexpr unsigned variadic_count = ((std::is_same_v<A, variable_arguments> ? 1u : 0u) + ... + 0u);
     static_assert(variadic_count == 0 || (variadic_count == 1 && alloc.slots[sizeof...(A) - 1].kind == slot_variadic),
                   "gc_abi: variable_arguments is the last parameter, once");
+    static_assert(!alloc.stack_words || (!hidden_result && !variadic_count),
+                  "gc_abi: stack arguments with a hidden result or variable arguments (no function of the game shows "
+                  "it)");
 
 #if defined(GC_DECOMP_ORACLE)
     // Argument and result registers, for the oracle's fingerprint of a starting state (gc_oracle.cpp).
@@ -404,10 +508,20 @@ template <class R, class... A, R (*Fn)(A...)> struct function_traits<Fn> {
 #endif
 
     template <std::size_t... I> static R call(const registers& r, std::index_sequence<I...>) {
-        return Fn(read_value<A>(r, alloc.slots[I])...);
+        if constexpr (alloc.stack_words == 0u)
+            return Fn(read_value<A>(r, alloc.slots[I])...);
+        else
+            return Fn(read_argument<A, alloc.slots[I].kind, alloc.slots[I].reg>(r)...);
+    }
+    template <class T, u8 Kind, u8 Reg> static T read_argument(const registers& r) {
+        if constexpr (Kind == slot_stack)
+            return read_stack<T>(stack_argument_address(r.gpr[1], Reg));
+        else
+            return read_value<T>(r, slot{Kind, Reg});
     }
     static void invoke(const registers& r) {
         (check_argument<A>(), ...);
+        check_stack_arguments<hidden_result ? 4u : 3u, A...>();
         check_result<R>();
         // A variadic original starts with the EABI test of CR bit 6 (bc 4,6 over its stfd f1..f8, taken when the bit is
         // clear): its outcome, for the walk of the original's path (gc_path.h) [verified on the game's variadic
@@ -544,7 +658,8 @@ bool run_guest_masked(GcrtCpu* g, u32 address, bool parkable = false) noexcept;
 #if defined(GC_DECOMP_ORACLE)
 // Oracle builds: a call of decompiled code to the function at `address` (call_guest, call_address, call): run_guest,
 // except while the caller is being compared, where the oracle compares it with the original's call and replays it
-// (`argument_gprs`, `argument_fprs`: bit n = rn / fn holds an argument of the call's C++ type).
+// (`argument_gprs`, `argument_fprs`: bit n = rn / fn holds an argument of the call's C++ type; bits 11 and up of
+// `argument_gprs`: the words of the stack arguments, bit 11 the one at 8(r1), gc_oracle_stack.h).
 bool call_function(GcrtCpu* g, u32 address, u32 argument_gprs, u32 argument_fprs) noexcept;
 // True while the oracle compares a decompiled function (its calls must go through call_function).
 bool oracle_replaying() noexcept;
@@ -700,7 +815,8 @@ template <auto Fn> export_record make_export(const char* name, u32 flags) {
                          &entry<Fn>,
                          reinterpret_cast<void (*)()>(Fn),
                          &detail::signature_tag<typename traits::pointer>::id,
-                         flags,
+                         flags | ((traits::variadic_count ? stack_words_unknown : traits::alloc.stack_words)
+                                  << flag_stack_words_shift),
                          &detail::call_count<Fn>,
                          detail::result_kind_of<typename traits::result>(),
                          &detail::guest_cost<Fn>};
@@ -731,6 +847,10 @@ public:
     // Guest address of a slot of `size` bytes left as the stack holds it (a local of the decompiled code that lives in
     // guest memory for as long as the frame is open: gcsrc.h GC_GUEST_LOCAL, GC_VA_LIST); never copied either way.
     u32 reserve(u32 size);
+    // The same, `below_entry` bytes under the current r1 (its first byte). That is the r1 the function was entered with
+    // as long as no other guest frame is open: the place is then where the original's own frame keeps the local, and what
+    // the stack held there before the call is the original's too. First slot of its frame only.
+    u32 reserve_at(u32 size, u32 below_entry);
     // Opens the frame (nothing without a slot).
     void enter() noexcept;
     // Size of the slot that starts at `address` in an open frame of this thread (the innermost first), 0 if none
@@ -762,11 +882,14 @@ private:
 namespace detail {
 // An aggregate passed by value: a guest class (gc_mem.h rules) that is neither ptr nor be.
 template <class T> inline constexpr bool is_aggregate_argument_v = is_hidden_struct_v<T>;
+
+struct no_frame {}; // call_guest without stack arguments
 } // namespace detail
 
 // One argument of a guest call as its register holds it: a pointer to an object of guest memory, its guest address;
 // a pointer to a host object (a local), the address of its slot in `frame` (copied back after the call unless const);
-// an aggregate by value, the address of a copy in `frame`; any other value, itself.
+// an aggregate by value (given by reference: a C++ copy of it would lose the source), the address of a copy in `frame`;
+// any other value, itself.
 template <class T> ptr<T> frame_argument(guest_frame& frame, T* object) {
     static_assert(!std::is_function_v<T>, "gc_abi: a host function is not a guest argument");
     if (object == nullptr)
@@ -790,7 +913,25 @@ template <class T>
 ptr<const T> frame_argument(guest_frame& frame, const T& value) {
     static_assert(sizeof(T) % 4 == 0 && sizeof(T) <= guest_frame::max_slot_size,
                   "gc_abi: an aggregate passed by value is copied by words into a slot of at most 0x40 bytes");
-    return ptr_from_guest_address<const T>(frame.place(&value, sizeof(T), nullptr));
+    // A slot of its own (never shared with the object itself or another copy of it), filled by whole words as the
+    // original does: padding included, which a C++ copy of T may lose (gc_mem.h, "Structure assignment").
+    const u32 copy = frame.reserve(sizeof(T));
+    const auto store_word = [copy](u32 offset, u32 word) {
+        store(*ptr_from_guest_address<gc::be<u32>>(copy + offset), word);
+    };
+    u32 source = 0;
+    if (::gc::detail::guest_of(&value, sizeof(T), &source)) {
+        for (u32 i = 0; i < sizeof(T); i += 4)
+            store_word(i, load(*ptr_from_guest_address<gc::be<u32>>(source + i))); // the observer sees these reads
+    } else {
+        // A host object: its padding is whatever the host stack held, 0 in the copy (the assignment goes field by
+        // field, be<T>'s is never trivial).
+        alignas(T) unsigned char bytes[sizeof(T)] = {};
+        reinterpret_cast<T&>(bytes) = value;
+        for (u32 i = 0; i < sizeof(T); i += 4)
+            store_word(i, static_cast<u32>(::gc::detail::big_endian_bytes(bytes + i, 4)));
+    }
+    return ptr_from_guest_address<const T>(copy);
 }
 template <class T>
     requires(!detail::is_aggregate_argument_v<T> && !std::is_pointer_v<T>)
@@ -807,13 +948,29 @@ template <class R, class... A> R call_guest(u32 address, A... args) {
     static_assert(!detail::is_hidden_struct_v<R>, "gc_abi: call_guest does not return structures yet");
     // static: read by the lambdas below (oracle builds).
     static constexpr auto alloc = detail::allocation<A...>::compute(3u);
-    static_assert(alloc.next_gpr <= 11u && alloc.next_fpr <= 9u, "gc_abi: stack arguments not supported");
+    detail::check_stack_arguments<3u, A...>();
     GcrtCpu* g = detail::current_cpu();
     const registers r = registers_of(g);
     if constexpr (alloc.next_fpr > 1u)
         detail::claim_fpu_if_off(); // before writing them: the callee's own exception would reload the registers
     unsigned i = 0;
-    ((detail::write_value<A>(r, alloc.slots[i++], args)), ...);
+    // The stack arguments: words from 8(r1) of a guest frame of their own, under those already open (the slots of the
+    // call's other arguments), until the end of this function, which puts r1 back.
+    [[maybe_unused]] std::conditional_t<alloc.stack_words != 0u, guest_frame, detail::no_frame> frame;
+    if constexpr (alloc.stack_words == 0u) {
+        ((detail::write_value<A>(r, alloc.slots[i++], args)), ...);
+    } else {
+        frame.reserve(4u * alloc.stack_words);
+        frame.enter();
+        const auto write = [&](const auto& v, detail::slot s) {
+            using T = std::remove_cvref_t<decltype(v)>;
+            if (s.kind == detail::slot_stack)
+                detail::write_stack<T>(detail::stack_argument_address(r.gpr[1], s.reg), v);
+            else
+                detail::write_value<T>(r, s, v);
+        };
+        (write(args, alloc.slots[i++]), ...);
+    }
     (void)i;
     // CR bit 6: a floating-point argument in f1..f8 or not (see the EABI notes at the top).
     *r.cr = alloc.next_fpr > 1u ? (*r.cr | cr_bit6) : (*r.cr & ~cr_bit6);
@@ -822,9 +979,9 @@ template <class R, class... A> R call_guest(u32 address, A... args) {
     constexpr u32 gprs = [] {
         u32 m = 0;
         for (std::size_t k = 0; k < sizeof...(A); k++)
-            if (alloc.slots[k].kind != detail::slot_fpr)
+            if (alloc.slots[k].kind != detail::slot_fpr && alloc.slots[k].kind != detail::slot_stack)
                 m |= (alloc.slots[k].kind == detail::slot_pair ? 3u : 1u) << alloc.slots[k].reg;
-        return m;
+        return m | (((1u << alloc.stack_words) - 1u) << 11);
     }();
     constexpr u32 fprs = [] {
         u32 m = 0;

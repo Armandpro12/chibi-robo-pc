@@ -326,9 +326,11 @@ def exposed(name: str, registered: set[str], anc: dict[str, set[str]]) -> bool:
 
 # --- the game's graph ----------------------------------------------------------------------------------------------------
 
-def closure(entry: int, scan, natives: frozenset[int], declared: dict) -> tuple[set[int], int]:
+def closure(entry: int, scan, natives: frozenset[int], declared: dict,
+            observed: dict[int, set[int]] | None = None) -> tuple[set[int], int]:
     """(addresses reached, unknown places) of the static closure of `entry`: the walk of
-    tools/decomp_functions.py switching_reach (same order and rules, without observed targets), keeping what it reached.
+    tools/decomp_functions.py switching_reach (same order and rules), keeping what it reached. `observed`: targets
+    the oracle saw at sites without a proof, followed while the site stays unknown.
     `scan(address)` gives the cached _local_scan of an address."""
     parent: dict[int, int | None] = {entry: None}
     queue = [entry]
@@ -351,6 +353,10 @@ def closure(entry: int, scan, natives: frozenset[int], declared: dict) -> tuple[
                             queue.append(c)
                 else:
                     unknown.add(site)
+                    for c in sorted((observed or {}).get(site, ())):
+                        if c not in parent:
+                            parent[c] = f
+                            queue.append(c)
             unknown.update(s.outside)
             unresolved.update(s.unresolved)
             for c in sorted(s.callees):
@@ -385,6 +391,7 @@ def version_graph(game: str, game_cfg: dict, version: str) -> dict:
     entries = df.resolve(game_cfg, version, disc_root, layout)
     hooks.update({a: "decomp" for a, _ in entries})
     declared = df.indirect_call_targets(game_cfg, version, dol, layout)
+    observed, _ = df.observed_call_targets(game_cfg, version, dol, allow_stale=True)
     # Code and proven jump tables as tools/build.py closure_reach gives them to switching_reach.
     ranges = list(sy.Image.from_dol(dol).ranges)
     sections = [(addr, len(blob), lambda: df.dol_memory(dol)) for addr, blob in ranges]
@@ -410,7 +417,7 @@ def version_graph(game: str, game_cfg: dict, version: str) -> dict:
     direct: dict[str, set[str]] = {}
     partial: dict[str, int] = {}
     for a, f in entries:
-        reached, unknown = closure(a, scan, natives, declared)
+        reached, unknown = closure(a, scan, natives, declared, observed)
         reach[f.name] = {name_at[x] for x in reached if x in name_at and (x != a or a in scan(a).callees)}
         # Direct calls and tail branches of the original: the decompiled version makes them with GC_CALL
         # (gc::abi::call<&Fn>), which needs Fn registered in the build; a call through a pointer (call_address) or
@@ -439,7 +446,7 @@ def version_graph(game: str, game_cfg: dict, version: str) -> dict:
         def from_index(a: int) -> int:
             return next((a - d for lo, hi, d in shifts if lo + d <= a < hi + d), a)
 
-        rel_bounds = [(a, a + f.size) for a, f in entries if f.module != "dol"]  # ProgramIndex knows the DOL's only
+        rel_bounds = [(a, a + f.size_in(version)) for a, f in entries if f.module != "dol"]  # ProgramIndex knows the DOL's only
 
         def function_of(at: int) -> int | None:
             return next((lo for lo, hi in rel_bounds if lo <= at < hi), None) or index.function_of(at)

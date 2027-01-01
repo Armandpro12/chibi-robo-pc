@@ -16,6 +16,9 @@
 extern "C" {
 s32 JointTurn_Update(JointTurn* turn, u32 frames);
 void JointTurn_Init(JointTurn* turn, CXObjIntp* object, s32 depth, const s32* path, char axis);
+u8 CXObjIntp_UpdateScale(CXObjIntp* object, u32 frames);
+u8 CXObjIntp_UpdateTranslate(CXObjIntp* object, u32 frames);
+u8 CXObjIntp_UpdateRotation(CXObjIntp* object, u32 frames);
 void CXObjIntp_ResetJoints(CXObj* object);
 void CXObjIntp_AddJointValue(CXObjIntp* object, HSD_JObj* jobj, u32 kind, f32 value);
 void CXObj_RemoveAnimation(CXObjIntp* object);
@@ -23,6 +26,8 @@ void CXObj_TurnToY(CXObj* object, f32 angle, f32 speed);
 u8 CXObj_UpdateScale(CXObj* object, u32 frames);
 u8 CXObj_UpdateTranslate(CXObj* object, u32 frames);
 u8 CXObj_UpdateRotation(CXObj* object, u32 frames);
+void CXObj_SetJObj(CXObj* object, HSD_JObj* jobj);
+void CXObjIntp_Reset(CXObjIntp* object, u32 word_38);
 void XCObjInfoInit(void);
 u8 CObjVec_Update(MovingVec* moving, u32 frames);
 void JObj_ClearPObjFlags(HSD_JObj* jobj, u32 flags);
@@ -37,6 +42,7 @@ void TriangleRef_GetVertices(TriangleRef* triangle, Vec* vertices);
 // Functions of other units and libraries this unit calls.
 void XCObjMakeTExp(void);
 void JObj_ResetTree(HSD_Joint* description, HSD_JObj* jobj);
+void CXObj_ReadJointGroups(CXObj* object);
 void HSD_JObjSetMtxDirtySub(HSD_JObj* jobj);
 void HSD_JObjRemoveAnimAll(HSD_JObj* jobj);
 HSD_DObj* HSD_JObjGetDObj(HSD_JObj* jobj);
@@ -87,11 +93,8 @@ static char init_function_name[] = "Init";
 
 // --- jobj.h's inline functions, as this unit uses them --------------------------------------------------------------
 
-static inline void AssertJObj(PTR(HSD_JObj) jobj, s32 line)
-{
-    if (GC_FALLS_THROUGH(jobj == NULL))
-        __assert(GC_TEXT(cobj_file_jobj_h, "jobj.h"), line, GC_TEXT(cobj_jobj, "jobj"));
-}
+#define JOINT_INLINES_READ
+#include "../joint_inlines.h"
 
 static inline bool HSD_JObjMtxIsDirty(PTR(HSD_JObj) jobj)
 {
@@ -116,7 +119,7 @@ static inline void HSD_JObjSetTranslate(PTR(HSD_JObj) jobj, PTR(Vec) translate)
 {
     AssertJObj(jobj, 937);
     if (GC_FALLS_THROUGH(translate == NULL))
-        __assert(GC_TEXT(cobj_file_jobj_h, "jobj.h"), 938, GC_TEXT(cobj_translate, "translate"));
+        __assert(GC_TEXT(jobj_h_file, "jobj.h"), 938, GC_TEXT(jobj_h_translate, "translate"));
     jobj->translate.x = translate->x;
     jobj->translate.y = translate->y;
     jobj->translate.z = translate->z;
@@ -127,7 +130,7 @@ static inline void HSD_JObjSetScale(PTR(HSD_JObj) jobj, PTR(Vec) scale)
 {
     AssertJObj(jobj, 790);
     if (GC_FALLS_THROUGH(scale == NULL))
-        __assert(GC_TEXT(cobj_file_jobj_h, "jobj.h"), 791, GC_TEXT(cobj_scale, "scale"));
+        __assert(GC_TEXT(jobj_h_file, "jobj.h"), 791, GC_TEXT(jobj_h_scale, "scale"));
     jobj->scale.x = scale->x;
     jobj->scale.y = scale->y;
     jobj->scale.z = scale->z;
@@ -148,7 +151,7 @@ static inline void HSD_JObjSetRotation(PTR(HSD_JObj) jobj, PTR(Quaternion) rotat
 {
     AssertJObj(jobj, 656);
     if (GC_FALLS_THROUGH(rotate == NULL))
-        __assert(GC_TEXT(cobj_file_jobj_h, "jobj.h"), 657, GC_TEXT(cobj_rotate, "rotate"));
+        __assert(GC_TEXT(jobj_h_file, "jobj.h"), 657, GC_TEXT(jobj_h_rotate, "rotate"));
     StoreRotation(jobj, rotate);
 }
 
@@ -157,20 +160,6 @@ static inline void HSD_JObjSetRotationFromLocal(PTR(HSD_JObj) jobj, PTR(Quaterni
 {
     AssertJObj(jobj, 656);
     StoreRotation(jobj, rotate);
-}
-
-static inline PTR(HSD_JObj) HSD_JObjGetChild(PTR(HSD_JObj) jobj)
-{
-    if (GC_FALLS_THROUGH(jobj == NULL))
-        return NULL;
-    return jobj->child;
-}
-
-static inline PTR(HSD_JObj) HSD_JObjGetNext(PTR(HSD_JObj) jobj)
-{
-    if (GC_FALLS_THROUGH(jobj == NULL))
-        return NULL;
-    return jobj->next;
 }
 
 // --- the transformation of an object given to its joint --------------------------------------------------------------
@@ -376,6 +365,32 @@ void JointTurn_Init(PTR(JointTurn) turn, PTR(CXObjIntp) object, s32 depth, PTR(c
 
 // --- objects --------------------------------------------------------------------------------------------------------
 
+// These three are the ones of CXObj below, which also give the scale, the position or the angles to the second joint
+// when the object has one.
+u8 CXObjIntp_UpdateScale(PTR(CXObjIntp) object, u32 frames)
+{
+    u8 has_moved = GC_CALL(CXObj_UpdateScale)(object, frames);
+    if (GC_FALLS_THROUGH(object->interpolated.jobj != NULL))
+        GC_VIRTUAL_CALL(&object->interpolated, SetJointScale)(GC_ADDRESS_OF(object->group3_object_vec), 0);
+    return has_moved;
+}
+
+u8 CXObjIntp_UpdateTranslate(PTR(CXObjIntp) object, u32 frames)
+{
+    u8 has_moved = GC_CALL(CXObj_UpdateTranslate)(object, frames);
+    if (GC_FALLS_THROUGH(object->interpolated.jobj != NULL))
+        GC_VIRTUAL_CALL(&object->interpolated, SetJointTranslate)(GC_ADDRESS_OF(object->group1_object_vec), 0);
+    return has_moved;
+}
+
+u8 CXObjIntp_UpdateRotation(PTR(CXObjIntp) object, u32 frames)
+{
+    u8 has_moved = GC_CALL(CXObj_UpdateRotation)(object, frames);
+    if (GC_FALLS_THROUGH(object->interpolated.jobj != NULL))
+        GC_VIRTUAL_CALL(&object->interpolated, SetJointRotation)(GC_ADDRESS_OF(object->group2_object_vec), 0);
+    return has_moved;
+}
+
 // Puts the joints back as the model describes them, then gives the object's transformation to the first one.
 void CXObjIntp_ResetJoints(PTR(CXObj) object)
 {
@@ -448,6 +463,38 @@ u8 CXObj_UpdateRotation(PTR(CXObj) object, u32 frames)
     if (GC_FALLS_THROUGH(object->rotate.DiffersFrom(object->group2_object_vec)))
         ApplyRotation(object);
     return has_moved;
+}
+
+// Gives a joint to the object, which reads its transformation, then the start and the targets of its three groups of
+// vectors.
+void CXObj_SetJObj(PTR(CXObj) object, PTR(HSD_JObj) jobj)
+{
+    object->jobj = jobj;
+    object->ReadJoint();
+    CXObj_ReadJointGroups(object);
+}
+
+// Forgets the archive and gives the fields their first values: at the origin, not turned, at the model's own size, no
+// animation. The joints and the values to give to them are left as they are.
+void CXObjIntp_Reset(PTR(CXObjIntp) object, u32 word_38)
+{
+    GC_VIRTUAL_CALL(&object->archive, Reset)();
+    object->word_38 = word_38;
+    object->word_3c = 0;
+    object->group1_object_vec.Set(0.0f, 0.0f, 0.0f);
+    object->group1_vec_a.Set(0.0f, 0.0f, 0.0f);
+    object->group1_vec_b.Set(0.0f, 0.0f, 0.0f);
+    object->group2_object_vec.Set(0.0f, 0.0f, 0.0f);
+    object->group2_vec_a.Set(0.0f, 0.0f, 0.0f);
+    object->group2_vec_b.Set(0.0f, 0.0f, 0.0f);
+    object->group3_object_vec.Set(1.0f, 1.0f, 1.0f);
+    object->group3_vec_a.Set(1.0f, 1.0f, 1.0f);
+    object->group3_vec_b.Set(0.0f, 0.0f, 0.0f);
+    object->animation = -1;
+    object->float_160 = 0.0f;
+    object->float_15c = 0.0f;
+    object->second_color = 0;
+    object->first_color = 0xFFFFFF00;
 }
 
 // --- the class x_cobj -----------------------------------------------------------------------------------------------

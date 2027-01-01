@@ -9,10 +9,11 @@
 // The other constructors are defined in game.cpp; another unit defines the ones it calls as guest calls.
 //
 // Class names: the game's type descriptors (RTTI), except the ones marked [hypothesis]. Field names are [hypothesis]:
-// they say what the constructors and the few methods decompiled so far do with the field. Only the fields this code
-// reaches are named: fields_not_used_here holds the bytes between them. Where such bytes separate two objects, which of
-// the two they belong to is [hypothesis]. Every vtable starts with the class's destructor (slot 0), the only virtual
-// function declared here: the others are not decompiled as methods yet. Written from the disassembly of both versions;
+// they say what the constructors and the few methods decompiled so far do with the field, or give its offset when its
+// role is not known (word_54, float_e4). Only the fields this code reaches are named: fields_not_used_here holds the
+// bytes between them. Where such bytes separate two objects, which of the two they belong to is [hypothesis]. Every
+// vtable starts with the class's destructor (slot 0); the other virtual functions are declared (GC_VIRTUAL) only when
+// decompiled code calls them, and none is decompiled as a method yet. Written from the disassembly of both versions;
 // the layouts are the same in US and PAL.
 #ifndef GAME_GAME_H
 #define GAME_GAME_H
@@ -43,6 +44,18 @@ using gc::u64;
 #else
 #define GAME_DESTRUCTOR(Class)
 #endif
+
+// The places of a vtable between the virtual functions declared here: the original compiler counts the functions to
+// find the place of each one. GAME_DESTRUCTOR takes the first two places. Scaffolding again: these functions are never
+// defined nor called, and each goes when the function of its place is declared. GAME_SLOTS_OF_TEN(4): 40 to 49.
+#if GC_ORIGINAL_COMPILER
+#define GAME_SLOT(number) virtual void FunctionNotDeclaredYet##number();
+#else
+#define GAME_SLOT(number)
+#endif
+#define GAME_SLOTS_OF_TEN(ten)                                                                                         \
+    GAME_SLOT(ten##0) GAME_SLOT(ten##1) GAME_SLOT(ten##2) GAME_SLOT(ten##3) GAME_SLOT(ten##4)                          \
+    GAME_SLOT(ten##5) GAME_SLOT(ten##6) GAME_SLOT(ten##7) GAME_SLOT(ten##8) GAME_SLOT(ten##9)
 
 // --- vectors --------------------------------------------------------------------------------------------------------
 
@@ -156,6 +169,14 @@ public:
 #else
     void gc_construct_CJObj_from_joint(PTR(HSD_JObj) joint); // the same stores (xobjchr.cpp)
 #endif
+    // The table of a CJObj has 17 places. These three are CJObj_SetTranslate, CJObj_SetScale and CJObj_SetRotation.
+    GAME_SLOT(2) GAME_SLOT(3) GAME_SLOT(4) GAME_SLOT(5) GAME_SLOT(6) GAME_SLOT(7) GAME_SLOT(8) GAME_SLOT(9)
+    GC_VIRTUAL(SetJointTranslate, 10) void SetJointTranslate(PTR(const Vec) translate, s32 force);
+    GAME_SLOT(11)
+    GC_VIRTUAL(SetJointScale, 12) void SetJointScale(PTR(const Vec) scale, s32 force);
+    GAME_SLOT(13)
+    GC_VIRTUAL(SetJointRotation, 14) void SetJointRotation(PTR(const Vec) rotate, s32 force);
+    GAME_SLOT(15) GAME_SLOT(16)
 };
 
 // An archive and what is taken from one of its scenes (CJArchive_SetScene). Its constructor stores the vtable only.
@@ -177,7 +198,10 @@ public:
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CJArchive);
-    GAME_DESTRUCTOR(CJArchive)
+#if GC_ORIGINAL_COMPILER
+    virtual ~CJArchive() {}
+#endif
+    GC_VIRTUAL(Reset, 1) void Reset(); // forgets the archive and what was taken from it [hypothesis on the name]
 };
 
 class CJAnim : public CJArchive {
@@ -190,8 +214,9 @@ public:
 // translation, rotation and scale? [hypothesis]).
 class CXObj : public CJObj {
 public:
-    BE(u32) word_38; // role not known yet
-    BE(u8) fields_not_used_here[0x48 - 0x3C];
+    BE(u32) word_38; // roles not known yet
+    BE(u32) word_3c; // 0 at first (CXObjIntp_Reset)
+    BE(u8) fields_not_used_here[0x48 - 0x40];
     CJArchive archive;
     CObjVec group1_object_vec;
     CVec group1_vec_a;
@@ -218,7 +243,8 @@ struct JointValue {
 class CXObjIntp : public CXObj {
 public:
     BE(s32) animation; // the number of an animation [hypothesis]
-    BE(u8) fields_not_used_here[0x164 - 0x15C];
+    BE(f32) float_15c;    // 0 at first (CXObjIntp_Reset); roles not known yet
+    BE(f32) float_160;
     BE(u32) second_color; // red, green, blue in its three high bytes (XObj_FadeColors), the last one 0
     BE(u32) first_color;
     BE(s32) has_joint_values; // not zero once a value has been added
@@ -242,9 +268,13 @@ public:
 // Records of the game's tables an object designates; only what the code reaches is described [hypothesis on the names].
 struct ObjectCoord {
     BE(s32) id;
+    BE(s32) position_x, position_y, position_z; // in hundredths
+    BE(s32) angle_x, angle_y, angle_z;          // in degrees
 };
 struct ObjectAttribute {
-    BE(u8) fields_not_used_here[0x14];
+    BE(u8) fields_not_used_here[0xC];
+    BE(u32) shadow_size; // 0: no shadow
+    BE(u8) fields_not_used_here_b[0x14 - 0x10];
     BE(s16) type;
     BE(s16) subtype;
 };
@@ -313,8 +343,8 @@ public:
     CStack stack_a;
     CStack stack_b;
     CStack stack_c;
-    BE(u8) fields_not_used_here[4];
-    BE(u32) word_54;  // the same
+    PTR(struct MessageWindow) message_window; // the window of msg.h, or null
+    BE(u32) word_54;  // the same as word_0c
     BE(s16) short_58; // two numbers given with the event, -1: none [hypothesis]
     BE(s16) short_5a;
     BE(u8) fields_not_used_here_b[4];
@@ -395,6 +425,23 @@ public:
 
     GC_CONSTRUCTOR(XObj);
     GAME_DESTRUCTOR(XObj)
+    // Virtual functions of the object and of its bases, whose own ones are not told apart here, except the first 17,
+    // CJObj's. The table of an XObj has 81 places: the next one, 81, is the first of a class derived from it.
+    GAME_SLOT(17) GAME_SLOT(18) GAME_SLOT(19)
+    GAME_SLOT(20) GAME_SLOT(21) GAME_SLOT(22)
+    GC_VIRTUAL(SetTranslate, 23) void SetTranslate(PTR(const Vec) translate, s32 force); // CXObj_SetTranslate
+    GAME_SLOT(24) GAME_SLOT(25) GAME_SLOT(26) GAME_SLOT(27) GAME_SLOT(28) GAME_SLOT(29)
+    GAME_SLOT(30) GAME_SLOT(31) GAME_SLOT(32) GAME_SLOT(33) GAME_SLOT(34)
+    GC_VIRTUAL(ResetState, 35) void ResetState(); // XObj_NoOp35
+    GC_VIRTUAL(Reset, 36) void Reset();           // XObj_Reset
+    GAME_SLOT(37) GAME_SLOT(38) GAME_SLOT(39)
+    GAME_SLOTS_OF_TEN(4)
+    GAME_SLOTS_OF_TEN(5)
+    GAME_SLOTS_OF_TEN(6)
+    GAME_SLOT(70) GAME_SLOT(71) GAME_SLOT(72)
+    // Gives color_fades[fade] its target; at once if `seconds` is 0, else by a step for each frame.
+    GC_VIRTUAL(StartColorFade, 73) void StartColorFade(s32 fade, u8 red, u8 green, u8 blue, f32 seconds);
+    GAME_SLOT(74) GAME_SLOT(75) GAME_SLOT(76) GAME_SLOT(77) GAME_SLOT(78) GAME_SLOT(79) GAME_SLOT(80)
 };
 
 // --- cursors --------------------------------------------------------------------------------------------------------
@@ -445,7 +492,7 @@ public:
     BE(f32) fov; // CCamera_SetFov
     BE(u8) fields_not_used_here_d[0xE4 - 0xDC];
     BE(f32) float_e4; // the distance between the two [hypothesis]
-    BE(u8) fields_not_used_here_e[0x118 - 0xE8];
+    Mtx34 view_matrix; // given to the drawing functions
     CVec scale;         // CCamera_SetScale
     Mtx34 scale_matrix; // the scaling matrix of `scale`
     BE(u8) fields_not_used_here_c[0x190 - 0x158];
@@ -461,6 +508,12 @@ public:
         GC_CONSTRUCT(CVec, scale);
     }
     GAME_DESTRUCTOR(CCamera)
+    GAME_SLOT(2) GAME_SLOT(3) GAME_SLOT(4) GAME_SLOT(5) GAME_SLOT(6) GAME_SLOT(7) GAME_SLOT(8) GAME_SLOT(9)
+    GAME_SLOTS_OF_TEN(1)
+    GC_VIRTUAL(SetVec94, 20) void SetVec94(f32 x, f32 y, f32 z); // CCamera_SetVec94: vec_a
+    GC_VIRTUAL(SetVecA4, 21) void SetVecA4(f32 x, f32 y, f32 z); // CCamera_SetVecA4: vec_b
+    GAME_SLOT(22)
+    GC_VIRTUAL(SetVecC4, 23) void SetVecC4(f32 x, f32 y, f32 z); // CCamera_SetVecC4
 };
 
 // Four 8-bit components, red first (GXColor of the graphics library).
@@ -520,17 +573,20 @@ public:
 
     GC_CONSTRUCTOR(CLight);
     GAME_DESTRUCTOR(CLight)
+    GAME_SLOT(2) GAME_SLOT(3)
+    GC_VIRTUAL(SetPosition, 4) void SetPosition(f32 x, f32 y, f32 z); // CLight_SetPosition
+    GAME_SLOT(5)
+    GC_VIRTUAL(SetInterest, 6) void SetInterest(f32 x, f32 y, f32 z); // CLight_SetInterest
 };
 
 // A texture (0x100 bytes).
 class CTexObj {
 public:
     BE(u32) gx_texture[8]; // the graphics library's texture object (GXTexObj, 0x20 bytes)
-    BE(u32) word_20; // roles of these six words not known yet; the two of pair_28 are copied together
-    BE(u32) word_24;
-    BE(u32) pair_28[2];
-    BE(u32) word_30;
-    BE(u32) word_34;
+    PTR(struct TextureHeader) image_header;          // both are in the image file (system/ctpl.h)
+    PTR(struct ColorTableHeader) color_table_header; // null: the image has no table of colours
+    BE(u32) gx_color_table[3]; // the graphics library's object for that table (GXTlutObj)
+    BE(u32) color_table_id;    // the place that library loads the table into
     BE(u32) reset_word; // cleared by CTexObj_Init; role not known yet
     Mtx34 matrices[4]; // identity at first (CTexObj_Init)
     GC_VTABLE_POINTER
@@ -661,7 +717,12 @@ public:
     GC_VTABLE_POINTER
 
     GC_CONSTRUCTOR(CInterfaceInterpolation) { GC_SET_VTABLE(CInterfaceInterpolation_vtable); }
-    GAME_DESTRUCTOR(CInterfaceInterpolation)
+    GC_VIRTUAL_DESTRUCTOR(CInterfaceInterpolation)
+    // Starts from a value toward a target, in a time; 0 when the time is not positive.
+    GC_VIRTUAL(Start, 1) s32 Start(f32 value, f32 target, f32 duration);
+    GC_VIRTUAL(Update, 2) u8 Update(f32 elapsed); // one step; 1 when the target is reached
+    GC_VIRTUAL(UpdateSteps, 3) u8 UpdateSteps(u32 steps, f32 elapsed);
+    GC_VIRTUAL(GetValue, 4) f32 GetValue();
 };
 
 class CInterpolationNone : public CInterfaceInterpolation {
@@ -716,6 +777,30 @@ struct CCameraAction {
     BE(s32) result; // what CCameraAction_GetResult returns
 };
 
+// The root of the classes of the camera's actions (its name is the game's, RTTI): its vtable pointer comes after the
+// fields of CCameraAction, a name the game does not have. Its constructor is in xobjleticker.h. Its table has 23
+// places: the next ones, from 23, are those of the classes derived from it.
+class CInterfaceCameraAction : public CCameraAction {
+public:
+    GC_VTABLE_POINTER
+
+    GC_CONSTRUCTOR(CInterfaceCameraAction);
+    GAME_DESTRUCTOR(CInterfaceCameraAction)
+    GAME_SLOT(2) GAME_SLOT(3) GAME_SLOT(4) GAME_SLOT(5)
+    GC_VIRTUAL(NoOp6, 6) void NoOp6(); // CCameraActionAnim_NoOp6; role not known yet
+    GAME_SLOT(7) GAME_SLOT(8)
+    GC_VIRTUAL(SetVecA, 9) void SetVecA(f32 x, f32 y, f32 z); // CCameraAction_SetVecA
+    GC_VIRTUAL(SetVecB, 10) void SetVecB(f32 x, f32 y, f32 z);
+    GC_VIRTUAL(SetVecC, 11) void SetVecC(f32 x, f32 y, f32 z);
+    // These three give the vector's components to the functions of the places 9, 10 and 11 (CCameraAction_SetVecA...).
+    GC_VIRTUAL(SetVecAFrom, 12) void SetVecAFrom(PTR(const Vec) vec);
+    GC_VIRTUAL(SetVecBFrom, 13) void SetVecBFrom(PTR(const Vec) vec);
+    GC_VIRTUAL(SetVecCFrom, 14) void SetVecCFrom(PTR(const Vec) vec);
+    GC_VIRTUAL(SetFloat30, 15) void SetFloat30(f32 value); // CCameraAction_SetFloat30: float_a
+    GC_VIRTUAL(SetFloat34, 16) void SetFloat34(f32 value); // CCameraAction_SetFloat34: float_b
+    GAME_SLOT(17) GAME_SLOT(18) GAME_SLOT(19) GAME_SLOT(20) GAME_SLOT(21) GAME_SLOT(22)
+};
+
 // A box whose sides are walls [hypothesis on the name].
 struct WallBox {
     BE(u8) fields_not_used_here[4];
@@ -729,6 +814,8 @@ struct GameWork {
     BE(f32) camera_area_distance;
     BE(u8) fields_not_used_here_b[0x1C - 0x14];
     PTR(WallBox) wall_boxes;
+    BE(u8) fields_not_used_here_c[0x2034 - 0x20];
+    BE(s32) word_2034; // copied into the action of an area when it starts; role not known yet
 };
 
 // A record constructed when the program starts (0x18 bytes); roles of the fields not known yet.
@@ -749,5 +836,29 @@ struct GameRecord {
         second_count = 0;
     }
 };
+
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+static_assert(offsetof(ObjectCoord, position_x) == 0x4 && offsetof(ObjectCoord, position_y) == 0x8 &&
+                  offsetof(ObjectCoord, position_z) == 0xC && offsetof(ObjectCoord, angle_x) == 0x10 &&
+                  offsetof(ObjectCoord, angle_y) == 0x14 && offsetof(ObjectCoord, angle_z) == 0x18,
+              "guest layout of ObjectCoord");
+static_assert(offsetof(ObjectAttribute, shadow_size) == 0xC && offsetof(ObjectAttribute, type) == 0x14,
+              "guest layout of ObjectAttribute");
+static_assert(offsetof(CEvt, message_window) == 0x50 && offsetof(CEvt, word_54) == 0x54,
+              "guest layout of CEvt");
+static_assert(offsetof(CCamera, view_matrix) == 0xE8 && offsetof(CCamera, scale) == 0x118,
+              "guest layout of CCamera");
+static_assert(offsetof(CTexObj, image_header) == 0x20 && offsetof(CTexObj, color_table_header) == 0x24 &&
+                  offsetof(CTexObj, gx_color_table) == 0x28 && offsetof(CTexObj, color_table_id) == 0x34 &&
+                  offsetof(CTexObj, reset_word) == 0x38,
+              "guest layout of CTexObj");
+static_assert(offsetof(CInterfaceCameraAction, gc_vtable) == 0x3C,
+              "guest layout of CInterfaceCameraAction");
+static_assert(offsetof(GameWork, word_2034) == 0x2034,
+              "guest layout of GameWork");
+#pragma clang diagnostic pop
+#endif
 
 #endif

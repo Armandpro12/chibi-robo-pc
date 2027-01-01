@@ -707,7 +707,7 @@ def cmd_hash(args) -> int:
 
 # --- report and promotion --------------------------------------------------------------------------------------------
 
-FRAME_COUNTERS = ("frame_pointer_words", "frame_objects_by_pointer")
+FRAME_COUNTERS = ("frame_pointer_words", "frame_objects_by_pointer", "frame_arguments_inside")
 
 
 def new_aggregate(rec: dict) -> dict:
@@ -717,7 +717,7 @@ def new_aggregate(rec: dict) -> dict:
             "synthetic_not_compared": 0, "synthetic_no_return": 0, "blocks": None, "block_hits": {}, "dead_blocks": None,
             "dead_block_hits": {}, "results": set(), "results_count": 0, "path_count": 0, "synthetic_labels": set(),
             "journal_reattached": 0, "restore_errors": 0, "fpu_declined": 0, "fmadds_dolphin_divergent": 0,
-            "fpu_reclaimed_in_original": 0, "parked_in_original": 0, "label_compared": {},
+            "fpu_reclaimed_in_original": 0, "parked_in_original": 0, "stack_words_unchecked": 0, "label_compared": {},
             **dict.fromkeys(FRAME_COUNTERS, 0), "frame_counters_unknown": 0}
 
 
@@ -864,7 +864,8 @@ def read_results(bench: Path, game: str, labels: list[str], version: str,
                     for k in ("calls", "compared", "mismatches", "not_compared", "synthetic_compared",
                               "synthetic_mismatches", "synthetic_not_compared", "synthetic_no_return",
                               "journal_reattached", "fpu_declined",
-                              "fmadds_dolphin_divergent", "fpu_reclaimed_in_original", "parked_in_original"):
+                              "fmadds_dolphin_divergent", "fpu_reclaimed_in_original", "parked_in_original",
+                              "stack_words_unchecked"):
                         a[k] += int(rec.get(k, 0))
                     # Information only, never part of a verdict (gc_oracle_compare.h frame_pairs). A record of an
                     # older executable says nothing about them: unknown, not 0.
@@ -1139,6 +1140,69 @@ def verdict(a: dict | None, min_cases: int, saturation: int = 0, problems: list[
         return False, (f"{n} distinct cases < {min_cases} in {a['compared']} comparisons{in_one} (< {saturation} in "
                        f"one label to call them saturated): add a scenario that reaches other states")
     return True, f"{a['compared']} comparisons, {n} distinct cases, {cov}, 0 differences"
+
+
+STACK_REVIEWS = "stack_calls_reviewed.tsv"  # next to the functions table
+
+
+def unchecked_stack_calls(game_cfg: dict, versions: list[str], results: dict[str, dict]) -> tuple[list[str], dict]:
+    """(lines for the report, {name: reasons not to promote it}) of the functions that made a call whose stack arguments
+    the oracle could not check (stack_words_unchecked: a word left out was not seen). In each version, such a function is
+    promoted only if it is byte-matched (decomp/matching.tsv, every row at its address), or if the call was read against
+    the assembly: a row `name version digest note` of STACK_REVIEWS, whose digest is that of the function's source unit
+    (decomp_proof.unit_digest), so that a changed source asks for a new reading."""
+    import decomp_proof
+    folder = df.config(game_cfg)[0].parent
+    rows = {n: [ln.split("\t") for ln in (folder / n).read_text(encoding="utf-8").splitlines() if ln and ln[0] != "#"]
+            if (folder / n).exists() else [] for n in ("matching.tsv", STACK_REVIEWS)}
+    status: dict[tuple[str, str], set[str]] = {}
+    for p in rows["matching.tsv"]:
+        if len(p) > 3:
+            status.setdefault((p[1], p[2]), set()).add(p[3])
+    reviewed = {tuple(p[:3]) for p in rows[STACK_REVIEWS] if len(p) > 3 and p[3].strip()}
+    roots, units = decomp_proof.source_roots(game_cfg), decomp_proof.source_units(game_cfg)
+    lines, refused = [], {}
+    for f in df.read_table(game_cfg):
+        for v in versions:
+            count = (results[v].get(f.name) or {}).get("stack_words_unchecked", 0)
+            if not count:
+                continue
+            address = f"{f.addresses.get(v) or 0:08X}"
+            unit = units.get(f.name, [])
+            digest = (decomp_proof.unit_digest(f, v, decomp_proof.unit_files(unit[0], roots), roots)
+                      if len(unit) == 1 else "no-single-source-unit")
+            if status.get((v, address if f.module == "dol" else f"{f.module}:{address}")) == {"matched"}:
+                state = "matched"
+            elif len(unit) == 1 and (f.name, v, digest) in reviewed:
+                state = f"read against the assembly ({STACK_REVIEWS})"
+            else:
+                state = f"NOT PROMOTED: neither matched nor read against the assembly ({STACK_REVIEWS}: {f.name} {v} {digest})"
+                refused.setdefault(f.name, []).append(f"{v}: {count} calls whose stack arguments are not checked, neither "
+                                                      f"matched nor read against the assembly")
+            lines.append(f"  {f.name} {v}: {count} calls, {state}")
+    return lines, refused
+
+
+def unproven_calls(game_cfg: dict, versions: list[str], results: dict[str, dict]) -> tuple[list[str], dict]:
+    """(lines for the report, {name: reasons not to promote it}) of the enabled functions that call a function whose address
+    in a version is only proven by its callers (tools/decomp_callees.py, route `callers`). Such a call is evidence only if
+    the oracle of that version saw it: each of these instructions must be in a stored, compared case of the game (call_targets
+    of read_results: no synthetic case, whose calls are simulated), with that address as its only target. One instruction
+    never seen refuses the function, even if another one reaches the same target."""
+    import decomp_callees
+    enabled = [f for f in df.read_table(game_cfg) if f.kind != "listed"]
+    lines, refused = [], {}
+    for v in versions:
+        for name, by_target in decomp_callees.opened_sites(game_cfg, v, enabled).items():
+            seen = (results[v].get(name) or {}).get("call_targets", {})
+            for target, sites in by_target.items():
+                missing = [f"{s:08X}" for s in sites if seen.get(s) != {target}]
+                lines.append(f"  {name} {v}: {len(sites) - len(missing)} of {len(sites)} calls to {target:08X} run and compared"
+                             + (f", NOT PROMOTED: {', '.join(missing)}" if missing else ""))
+                if missing:
+                    refused.setdefault(name, []).append(f"{v}: calls to {target:08X}, an address proven by its callers only, "
+                                                        f"never run and compared at {', '.join(missing)}")
+    return lines, refused
 
 
 # Problem of read_results (its count and the function's name before it).
@@ -1520,6 +1584,10 @@ def cmd_report(args) -> int:
         if all(registered[v].get(label) is None for label in labels) and not p:
             problems.append(f"{v}: none of the labels {', '.join(labels)} holds results for this version (run "
                             f"--versions, or add a label of {v})")
+    if not args.record_observed:
+        kept = sorted({(r["version"], r["function"]) for r in df.read_observed_calls(game_cfg)})
+        problems += [f"{v}: {name} has lines in observed_calls and a callee of it waited here: report --record-observed "
+                     "removes them" for v, name in kept if waited_calls(results.get(v, {}).get(name, {}))]
     after = {v: after_no_return(game, game_cfg, v) for v in versions}
     for v in versions:
         if isinstance(after[v], dict):
@@ -1613,10 +1681,15 @@ def cmd_report(args) -> int:
                 if a["parked_in_original"]:
                     print(f"{'':44}parked in a callee of the original (guest fibers: other threads ran during the "
                           f"call; counted apart, neither compared nor not compared): {a['parked_in_original']}")
+                if a["stack_words_unchecked"]:
+                    print(f"{'':44}calls to a function whose stack arguments are not known (variable arguments, or code "
+                          f"outside the DOL): a word left out there is not seen, to be read in the source: "
+                          f"{a['stack_words_unchecked']}")
                 if a["frame_counters_unknown"] or any(a[k] for k in FRAME_COUNTERS):
-                    words, objects = (a[k] for k in FRAME_COUNTERS)
+                    words, objects, inside = (a[k] for k in FRAME_COUNTERS)
                     known = (f"{words} words compared as pointers (translated), {objects} objects known only by a "
-                             f"pointer to them (contents and first offset not checked)")
+                             f"pointer to them (contents and first offset not checked), {inside} arguments that "
+                             f"point inside an object given by its first byte (same place required)")
                     old = a["frame_counters_unknown"]
                     print(f"{'':44}original's stack frame, information only: "
                           + (f"unknown in {old} of {a['runs']} runs (oracle executable older than these counters)"
@@ -1636,6 +1709,11 @@ def cmd_report(args) -> int:
             ok_all = False
             reasons.append("not every version was read (--versions)")
         proposed[f.name] = (ok_all, reasons)
+    stack_lines, stack_refused = unchecked_stack_calls(game_cfg, versions, results)
+    opened_lines, opened_refused = unproven_calls(game_cfg, versions, results)
+    for name, reasons in [*stack_refused.items(), *opened_refused.items()]:
+        if name in proposed:
+            proposed[name] = (False, [*proposed[name][1], *reasons])
     import decomp_grid
     triage = Path(args.grid_triage) if args.grid_triage else game_cfg["_dir"] / "decomp" / "grid_triage.tsv"
     grid = None
@@ -1657,8 +1735,9 @@ def cmd_report(args) -> int:
         addresses = {f.name: f.addresses[v] for f in functions if f.module == "dol" and f.addresses.get(v) is not None}
         grid_results[v], p = read_grid_results(bench, game, grid_labels, v, current["sources"], seen, addresses, kinds)
         unread += [f"grid: {x}" for x in p]
+    grid_stack_refused = unchecked_stack_calls(game_cfg, versions, grid_results)[1]
     for f in functions if not unread else ():
-        if f.kind != "replaced" or proposed[f.name][0]:
+        if f.kind != "replaced" or proposed[f.name][0] or f.name in {**stack_refused, **grid_stack_refused, **opened_refused}:
             continue
         pairs = [(results[v].get(f.name), grid_results[v].get(f.name)) for v in versions]
         if all(fully_compared(a, g, args.max_not_compared) for a, g in pairs):
@@ -1689,6 +1768,14 @@ def cmd_report(args) -> int:
         else:
             state = f"stays {f.status}: " + " | ".join(reasons)
         print(f"{f.name}: {state}")
+    if stack_lines:
+        print("\nCalls whose stack arguments the oracle cannot check (callee with variable arguments, or outside the DOL): "
+              "a word left out was not seen")
+        print("\n".join(stack_lines))
+    if opened_lines:
+        print("\nCalls to an address proven by its callers only (tools/decomp_callees.py, route callers): the oracle must have "
+              "run and compared each of them in the game")
+        print("\n".join(opened_lines))
     if args.closure:
         import build  # noqa: E402  (tools/build.py)
         print("\nCall closure (tools/decomp_functions.py switching_reach, proven jump tables followed):")
@@ -1717,6 +1804,14 @@ def cmd_report(args) -> int:
     # Required kinds: information only, printed whatever the promotion says.
     if not args.no_kinds:
         decomp_grid.report_kinds(sys.modules[__name__], game_cfg, bench, game, labels + grid_labels, versions)
+    if args.record_observed:
+        waited, unread_waits = waits(bench, game, labels, versions, results, expected["sources"])
+        refused = problems + unread_waits
+        if refused:
+            print(f"--record-observed refused: {refused[0]}{' ...' if len(refused) > 1 else ''}")
+            return 2
+        for line in record_observed(game_cfg, versions, results, waited, labels, expected["sources"], args.dry_run):
+            print(line)
     if args.record_covered:
         refused = unread or weaker or temporary_disables(game_cfg)
         if refused:
@@ -1774,6 +1869,106 @@ def cmd_report(args) -> int:
     return exit_code
 
 
+def waited_calls(rec: dict) -> int:
+    """Calls of a summary or an aggregate in which a callee of the original waited: its thread was parked, or the switch
+    could not happen there and was refused."""
+    return int(rec.get("parked_in_original", 0)) + int(rec.get("refused_switches", 0))
+
+
+def waits(bench: Path, game: str, given: list[str], versions: list[str], results: dict,
+          sources: str) -> tuple[dict[tuple[str, str], str], list[str]]:
+    """({(version, function): label} of the functions a callee of which waited, what could not be read): in the results
+    of the report, and in every other label of the bench made from `sources`, so that leaving a label out hides
+    nothing."""
+    out = {(v, name): "this report" for v in versions for name, a in results[v].items() if waited_calls(a)}
+    unread = []
+    root = oracle_dir(bench, game, "x", "x").parent.parent
+    skip = {folder_key(root / label / v) for label in given for v in versions}
+    for v in versions:
+        for path in sorted(root.glob(f"*/{v}/oracle-*.jsonl")):
+            if folder_key(path.parent) in skip:
+                continue
+            with path.open("rb") as f:
+                try:
+                    if json.loads(f.readline()).get("sources") != sources:
+                        continue
+                    for line in f:
+                        kind = RECORD_KIND.search(line)
+                        if kind and kind[1] == b"summary":
+                            cut = line.find(b',"fingerprints":[')  # the starting states, most of the line
+                            rec = json.loads(line if cut < 0 else line[:cut] + b"}")
+                            if waited_calls(rec):
+                                out.setdefault((v, rec["function"]), f"label {path.parent.parent.name}")
+                except (ValueError, KeyError, TypeError, AttributeError) as e:
+                    unread.append(f"label {path.parent.parent.name}/{v}, {path.name}: unreadable ({e})")
+    return out, unread
+
+
+def record_observed(game_cfg: dict, versions: list[str], results: dict, waited: dict[tuple[str, str], str],
+                    labels: list[str], sources: str, dry_run: bool) -> list[str]:
+    """Adds to [decomp] observed_calls the targets the oracle saw at indirect calls without a proof, and returns what to
+    print. Kept: a target of the DOL, called by the original of a function compared with no difference in that version.
+    A function of `waited` (waits) is left out and loses the rows it had: one of its callees waits, and nothing says
+    which. Any other row stays (an old target can still refuse), replaced when it is seen again."""
+    import symbols as sy  # noqa: E402
+    path = df.observed_calls_path(game_cfg)
+    if path is None:
+        raise SystemExit("--record-observed: no [decomp] observed_calls in game.toml")
+    rows = {(r["version"], r["site"], r["target"]): r for r in df.read_observed_calls(game_cfg)}
+    table = {f.name: f for f in df.read_table(game_cfg)}
+    before = dict(rows)
+    out = []
+    for v in versions:
+        manifest = tc.ROOT / "generated" / game_cfg["_dir"].name / v / "manifest.json"
+        disc = Path(json.loads(manifest.read_text(encoding="utf-8"))["disc_root"])
+        dol = disc / game_cfg["code"]["dol"]
+        proven = df.indirect_call_targets(game_cfg, v, dol, df._layout(game_cfg, disc))
+        ranges = sy.Image.from_dol(dol).ranges
+        known = df.known_entries(game_cfg, v).sizes
+        seen, elsewhere = 0, 0
+        dropped = [key for key, r in rows.items() if r["version"] == v and (v, r["function"]) in waited]
+        for key in dropped:
+            del rows[key]
+        left_out = sorted(name for version, name in waited if version == v and results[v].get(name, {}).get("call_targets"))
+        for name, a in sorted(results[v].items()):
+            f = table.get(name)
+            if f is None or f.module != "dol" or f.addresses.get(v) is None or a["mismatches"] or not a["compared"] \
+                    or (v, name) in waited:
+                continue
+            sites = {}
+            for site, targets in a.get("call_targets", {}).items():
+                base, blob = df._code_of(ranges, site)
+                if site not in proven and f.addresses[v] <= site < f.addresses[v] + f.size_in(v) \
+                        and blob is not None and df.is_indirect_call(df._word(blob, site - base)):
+                    sites[site] = targets
+            for site, targets in sites.items():
+                for t in targets:
+                    if ("dol", t) not in known:
+                        elsewhere += 1
+                        continue
+                    seen += 1
+                    rows[v, site, t] = {"version": v, "site": site, "target": t, "function": name,
+                                        "label": ",".join(labels), "sources": sources[:12],
+                                        "switching": df.thread_switching_digest()}
+        out.append(f"--record-observed, {v}: {seen} targets seen without a wait at indirect calls without a proof"
+                   + (f"; {elsewhere} not a known function of the DOL, not recorded" if elsewhere else "")
+                   + (f"; {len(dropped)} rows removed, a callee waits" if dropped else "")
+                   + (f"; left out, a callee waits: {', '.join(f'{n} ({waited[v, n]})' for n in left_out)}"
+                      if left_out else ""))
+    # Counted against the file as it was, so that a reviewer can check them against its diff.
+    counts = (f"{len(rows.keys() - before.keys())} added, "
+              f"{sum(r != rows[key] for key, r in before.items() if key in rows)} changed, "
+              f"{len(before.keys() - rows.keys())} removed")
+    if dry_run:
+        return out + [f"--record-observed --dry-run: nothing written ({counts})"]
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    head = [line for line in text.splitlines() if line.startswith("#")]
+    body = ["\t".join(f"{r[c]:08X}" if c in ("site", "target") else r[c] for c in df.OBSERVED_COLUMNS)
+            for _, r in sorted(rows.items())]
+    path.write_text("\n".join([*head, "\t".join(df.OBSERVED_COLUMNS), *body]) + "\n", encoding="utf-8", newline="\n")
+    return out + [f"--record-observed: {path.name} holds {len(rows)} rows ({counts})"]
+
+
 def temporary_disables(game_cfg: dict) -> list[str]:
     """Rows the working functions table disables while the committed one (git HEAD) enables them: a table changed
     for building another oracle executable (lesson L-006). Empty when git or a committed table is not there."""
@@ -1829,7 +2024,8 @@ def write_status(game_cfg: dict, names: list[str], versions: list[str]) -> None:
         if not raw.strip() or raw.startswith("#"):
             continue
         cells = raw.split("\t")
-        cells += ["-"] * (len(header) - len(cells))
+        # Padded up to the oracle columns only: a row may leave out the size columns after them.
+        cells += ["-"] * (max((header.index(c) + 1 for c in oracle_cols.values()), default=0) - len(cells))
         if cells[header.index("name")] in names:
             cells[header.index("status")] = "verified"
             for col in oracle_cols.values():
@@ -2487,6 +2683,8 @@ def main() -> int:
                    help="write the proposed statuses (refused with thresholds weaker than the defaults)")
     k.add_argument("--record-covered", action="store_true", help="write the list of the functions fully compared but "
                    "not verified, with their digests, to the local file tools/decomp_progress.py counts them from")
+    k.add_argument("--record-observed", action="store_true", help="write the targets seen at the indirect calls without a "
+                   "proof to [decomp] observed_calls: what lets tools/build.py accept a partial closure")
     k.add_argument("--dry-run", action="store_true", help="with --promote or --record-covered: write nothing "
                    "(--promote shows what it would write)")
     k.add_argument("--set-aside", action="append", default=[], metavar="LABEL=REASON",

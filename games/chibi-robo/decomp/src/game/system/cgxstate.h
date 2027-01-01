@@ -9,11 +9,25 @@
 #define GAME_SYSTEM_CGXSTATE_H
 
 #include "decomp/gcsrc.h"
+// A unit of game/ includes "system/ccircle.h" before this header: see game.h.
+#ifndef GAME_SYSTEM_CCIRCLE_H
 #include "ccircle.h"
+#endif
 
-// A colour channel (0x30 bytes); only its address is used here.
+// A colour channel (0x30 bytes).
 struct HSD_Chan {
-    BE(u8) fields_not_used_here[0x30];
+    PTR(HSD_Chan) next;
+    BE(s32) chan;
+    BE(u32) flags;
+    GXColor amb_color;
+    GXColor mat_color;
+    BE(u8) enable;
+    BE(s32) amb_src;
+    BE(s32) mat_src;
+    BE(s32) light_mask;
+    BE(s32) diff_fn;
+    BE(s32) attn_fn;
+    BE(u32) last_word; // cleared with the channel; role not known yet
 };
 
 // The settings of the colour channels.
@@ -114,7 +128,15 @@ struct HSD_PEDesc {
     BE(u8) alpha_op;
     BE(u8) alpha_comp1;
 };
-enum { PE_COLOR_UPDATE = 0x1, PE_ALPHA_UPDATE = 0x2, PE_DST_ALPHA = 0x4, PE_Z_COMPARE = 0x10, PE_Z_UPDATE = 0x20 };
+enum {
+    PE_COLOR_UPDATE = 0x1,
+    PE_ALPHA_UPDATE = 0x2,
+    PE_DST_ALPHA = 0x4,
+    PE_Z_BEFORE_TEXTURE = 0x8,
+    PE_Z_COMPARE = 0x10,
+    PE_Z_UPDATE = 0x20,
+    PE_DITHER = 0x40
+};
 
 // The settings of the pixel engine and of the primitives.
 struct CGXPixel {
@@ -128,6 +150,45 @@ struct CGXPixel {
     BE(s32) line_texture_offset;
     BE(u8) point_size;
     BE(s32) point_texture_offset;
+};
+
+// What CGXPixel_Init receives, each one by value: the arguments of GXSetBlendMode, GXSetAlphaCompare, GXSetDstAlpha and
+// GXSetZMode, then the size of the lines or of the points.
+struct PixelBlend {
+    BE(s32) type;
+    BE(s32) source_factor;
+    BE(s32) destination_factor;
+    BE(s32) logic_operation;
+};
+struct PixelAlphaCompare {
+    BE(s32) comparison0;
+    BE(u8) reference0;
+    BE(s32) operation;
+    BE(s32) comparison1;
+    BE(u8) reference1;
+};
+struct PixelDstAlpha {
+    BE(u8) enable;
+    BE(u8) alpha;
+};
+struct PixelZMode {
+    BE(u8) compare;
+    BE(s32) comparison;
+    BE(u8) update;
+};
+struct PixelSize {
+    BE(u8) size;
+    BE(s32) texture_offset;
+};
+
+// A sprite: where it is, its texture and the centre of its square. It is the class CSprite of the game's type
+// descriptors, which game.h describes with another texture in front of it.
+struct TexturedSprite {
+    PrimitiveTransform transform;
+    PTR(const BE(u32)) vtable;
+    PTR(CTexObj) texture; // null: nothing to draw
+    BE(u8) fields_not_used_here[0x17C - 0x16C];
+    Vec centre;
 };
 
 #endif

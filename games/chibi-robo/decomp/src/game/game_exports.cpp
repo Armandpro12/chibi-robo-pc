@@ -15,6 +15,14 @@
 
 namespace game_game {
 
+// Not built here yet. The European address of a function the first two call is not proven (the preparation of the
+// game's state, the search of a stage by its name: tools/decomp_callees.py). The two versions of the third one are not
+// of the same length, and tools/decomp_globals.py refuses the places where it calls CGXPixel_Apply, CGXTev_Apply and
+// CGXChannels_Apply.
+#define GAME_PREPARES_GAME_WORK 0
+#define GAME_PARSES_STAGE_DATA 0
+#define GAME_SETS_UP_DISPLAY 0
+
 // The vtables (the game's, in its memory) come before the header: its inline constructors store them.
 #define GAME_VTABLE(name, id, words) constexpr gc::global<gc::array<BE(u32), words>, id> name{};
 GAME_VTABLE(CInterpolationNone_vtable, global_id::game_vt_18_c_interpolation_none, 0x7)
@@ -72,7 +80,9 @@ GAME_VTABLE(XObjReadAnm_vtable, global_id::xobjs_vt_11_x_obj_read_anm, 0x8)
 #undef GAME_VTABLE
 
 #include "game.h"
+#include "game_types.h"
 #include "main_game.h"
+#include "xobjchr.h"
 #include "xobjlight.h"
 #include "xobjmap.h"
 
@@ -153,6 +163,23 @@ static_assert(offsetof(CCameraAction, vec_b) == 0x10 && offsetof(CCameraAction, 
                   offsetof(CCameraAction, float_a) == 0x30 && offsetof(CCameraAction, result) == 0x38 &&
                   offsetof(GameWork, camera_area_distance) == 0x10 && sizeof(GameRecord) == 0x18,
               "guest layout of the camera actions and of the game's records");
+static_assert(offsetof(CVectorEaseInOutInterpolation, x) == 4 && offsetof(CVectorEaseInOutInterpolation, y) == 0x20 &&
+                  offsetof(CVectorEaseInOutInterpolation, z) == 0x3C &&
+                  offsetof(CVectorEaseInOutInterpolation, finished) == 0x58 &&
+                  sizeof(CVectorEaseInOutInterpolation) == 0x5C,
+              "guest layout of the interpolation of a vector");
+static_assert(offsetof(CGame, pixel_settings) == (VERSION == 1 ? 0x294 : 0x290) && offsetof(CGame, movie) == 0xFF3A4 &&
+                  offsetof(CGame, movie_x) == 0xFF460 && offsetof(CGame, movie_height) == 0xFF46C &&
+                  offsetof(CGXPixel, description_changed) == 0xC && offsetof(CGXTev, stage_changed) == 0x74 &&
+                  offsetof(CGXChannels, changed) == 0x30,
+              "fields read to draw the movie");
+static_assert(offsetof(DisplayDefaults, z_mode) == 0x6C && offsetof(DisplayDefaults, tev) == 0x78 &&
+                  offsetof(DisplayDefaults, color0) == 0xCC && sizeof(DisplayDefaults) == 0xFC,
+              "guest layout of the settings of the display");
+static_assert(offsetof(DrawContext, vi_height) == 0x10 && offsetof(DrawContext, render_mode) == 0x3C &&
+                  offsetof(DrawContext, current_camera) == (VERSION == 1 ? 0x48 : 0x44) &&
+                  offsetof(DrawContext, pixel) == offsetof(CGame, pixel_settings),
+              "guest layout of the settings the game draws with");
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -165,6 +192,27 @@ constexpr gc::global<gc::array<BE(u32), 8>, global_id::game_aram_block_table> ar
 #define game_record (*game_record_global)
 #define vec_zero_template (*vec_zero_template_global)
 #define game_work (*game_work_global)
+constexpr gc::global<CGame, global_id::main_game> main_game_global{};
+constexpr gc::global<gc::array<BE(s32), 3>, global_id::game_microphone_sample_steps> microphone_sample_steps_global{};
+constexpr gc::global<gc::array<BE(s32), 3>, global_id::game_microphone_sample_thresholds>
+    microphone_sample_thresholds_global{};
+constexpr gc::global<BE(s32), global_id::game_microphone_peak> microphone_peak_global{};
+constexpr gc::global<BE(s32), global_id::game_microphone_peak_above_1000> microphone_peak_above_1000_global{};
+constexpr gc::global<gc::array<BE(u32), 2>, global_id::game_microphone_positions> microphone_positions_global{};
+#define MainGame (*main_game_global)
+#define microphone_sample_steps (*microphone_sample_steps_global)
+#define microphone_sample_thresholds (*microphone_sample_thresholds_global)
+#define microphone_peak (*microphone_peak_global)
+#define microphone_peak_above_1000 (*microphone_peak_above_1000_global)
+#define microphone_positions (*microphone_positions_global)
+#if VERSION == 1
+constexpr gc::global<BE(s32), global_id::game_frames_per_second> frames_per_second_global{};
+#define frames_per_second (*frames_per_second_global)
+#endif
+
+// The bits of a float.
+#define FLOAT_WORD(x) ::std::bit_cast<s32>(x)
+#include "float_guest.h"
 
 // Texts of the unit (GC_TEXT names).
 template <std::size_t N, auto Id> using text = gc::global<gc::array<BE(u8), N>, Id>;
@@ -200,7 +248,83 @@ GAME_GUEST(void, HSD_ShadowSetActive, global_id::hsd_shadow_set_active)
 GAME_GUEST(void, HSD_JObjSetMtxDirtySub, global_id::hsd_jobj_set_mtx_dirty_sub)
 GAME_GUEST(void, HSD_VIDrawDoneXFB, global_id::hsd_vi_draw_done_xfb)
 GAME_GUEST(s32, EulerToQuat, global_id::euler_to_quat)
+GAME_GUEST(s32, Microphone_GetChannel, global_id::microphone_get_channel)
+GAME_GUEST(s32, Microphone_GetSampleCount, global_id::microphone_get_sample_count)
+GAME_GUEST(void, Microphone_ReadSamples, global_id::microphone_read_samples)
+GAME_GUEST(void, Microphone_SkipSamples, global_id::microphone_skip_samples)
+GAME_GUEST(s32, CMovie_PrepareFrame, global_id::c_movie_prepare_frame)
+GAME_GUEST(void, CMovie_DrawPreparedFrame, global_id::c_movie_draw_prepared_frame)
+GAME_GUEST(void, CMovie_FinishFrame, global_id::c_movie_finish_frame)
+GAME_GUEST(void, CMovie_DrawFrame, global_id::c_movie_draw_frame)
+GAME_GUEST(void, CGXPixel_SetColorUpdate, global_id::cgx_pixel_set_color_update)
+GAME_GUEST(void, CGXPixel_SetAlphaUpdate, global_id::cgx_pixel_set_alpha_update)
+GAME_GUEST(void, CGXPixel_SetZMode, global_id::cgx_pixel_set_z_mode)
+GAME_GUEST(void, CGXPixel_SetBlendMode, global_id::cgx_pixel_set_blend_mode)
+GAME_GUEST(void, CGXPixel_SetAlphaCompare, global_id::cgx_pixel_set_alpha_compare)
+GAME_GUEST(void, CGXPixel_Apply, global_id::cgx_pixel_apply)
+GAME_GUEST(void, CGXTev_Apply, global_id::cgx_tev_apply)
+GAME_GUEST(void, CGXChannels_Apply, global_id::cgx_channels_apply)
+GAME_GUEST(void, HSD_StateInvalidate, global_id::hsd_state_invalidate)
+GAME_GUEST(void, CLight_Init, global_id::c_light_init)
+GAME_GUEST(void, HSD_LObjSetColor, global_id::hsd_lobj_set_color)
 #undef GAME_GUEST
+
+// memset's size is a size_t for the source (64 bits here); the original passes a word.
+constexpr gc::guest_function<global_id::msl_memset> msl_memset{};
+template <class D> static void memset(D destination, s32 value, u32 size) {
+    gcsrc::call_guest<void>(msl_memset.address(), destination, value, size);
+}
+
+// The branches of the switch on the exponent of a float (all ones, zero, or another one; no sign).
+static s32 exponent_path(s32 exponent) {
+    if (!GC_TAKEN(exponent == 0x7F800000) && !GC_TAKEN(exponent >= 0x7F800000))
+        GC_TAKEN(exponent == 0);
+    return exponent;
+}
+
+// For the day the three macros are 1 (addresses proven). DrawContext_Init... receive structures by value: their wrapper
+// takes the arguments by reference, so that the padding of the structures is copied too.
+// GameWork_Prepare: its wrapper is added with its row of the globals table, once its PAL address is proven.
+#if GAME_PARSES_STAGE_DATA
+constexpr gc::global<StageData, global_id::xobjchr_stage_data> stageData_global{};
+#define stageData (*stageData_global)
+constexpr text<0x2, global_id::game_empty_2> stage_data_name_end_text{};
+constexpr text<0x6, global_id::game_stage> stage_data_stage_text{};
+constexpr text<0x2, global_id::game_empty> stage_data_value_end_text{};
+constexpr text<0x5, global_id::game_slot> stage_data_slot_text{};
+// strtok, strcmp and find_stage_index: GAME_GUEST, with the others.
+// The only branch of a switch with one case: taken when the option starts as it should.
+static u8 option_path(u8 first) {
+    (void)GC_TAKEN(first == '/');
+    return first;
+}
+#endif
+#if GAME_SETS_UP_DISPLAY
+constexpr gc::global<DisplayDefaults, global_id::game_game_constants> game_constants_global{};
+#define display_blend (game_constants_global->blend)
+#define display_alpha_compare (game_constants_global->alpha_compare)
+#define display_z_mode (game_constants_global->z_mode)
+#define display_tev_order (game_constants_global->tev.order)
+#define display_color_operation (game_constants_global->tev.color_operation)
+#define display_color_inputs (game_constants_global->tev.color_inputs)
+#define display_alpha_operation (game_constants_global->tev.alpha_operation)
+#define display_alpha_inputs (game_constants_global->tev.alpha_inputs)
+#define display_color0_control (game_constants_global->color0)
+#define display_alpha0_control (game_constants_global->alpha0)
+#define GAME_GUEST_BY_REFERENCE(result, name, id)                                                                      \
+    constexpr gc::guest_function<id> name##_function{};                                                                \
+    template <class... A> static result name(const A&... args) {                                                       \
+        return gcsrc::call_guest<result>(name##_function.address(), args...);                                          \
+    }
+GAME_GUEST_BY_REFERENCE(void, DrawContext_InitPixel, global_id::draw_context_init_pixel)
+GAME_GUEST_BY_REFERENCE(void, DrawContext_InitTev, global_id::draw_context_init_tev)
+GAME_GUEST_BY_REFERENCE(void, DrawContext_InitChannel, global_id::draw_context_init_channel)
+#undef GAME_GUEST_BY_REFERENCE
+constexpr gc::guest_function<global_id::vi_draw_done_xfb_function> vi_draw_done_xfb_function{};
+// The scalars display_... and hsd_vi: one gc::global each; DrawContext_SetRenderMode, DrawContext_SetScale,
+// HSD_SetRenderPixelFormat, HSD_ZListSetSortModes, HSD_VISetUserGXDrawDoneCallback, GXSetPixelFmt, GXSetCopyFilter and
+// GXSetClipMode: GAME_GUEST, with the others.
+#endif
 
 // Assertions stop the game.
 constexpr gc::guest_function<global_id::msl_assert> msl_assert{};
@@ -243,6 +367,14 @@ static PTR(CJObj) destroy_CJObj(PTR(CJObj) object, s16 free_memory) {
 #undef game_record
 #undef vec_zero_template
 #undef game_work
+#undef MainGame
+#undef microphone_sample_steps
+#undef microphone_sample_thresholds
+#undef microphone_peak
+#undef microphone_peak_above_1000
+#undef microphone_positions
+#undef frames_per_second
+#undef FLOAT_WORD
 
 } // namespace game_game
 
@@ -255,8 +387,11 @@ GC_DECOMP_EXPORT(get_motion_camera, game_game::GetMotionCamera, gc::abi::flag_no
 GC_DECOMP_EXPORT(c_game_get_word_before_flags, game_game::CGame_GetWordBeforeFlags, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_game_get_camera, game_game::CGame_GetCamera, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_game_get_member14, game_game::CGame_GetMember14, gc::abi::flag_none);
+GC_DECOMP_EXPORT(microphone_measure_level, game_game::Microphone_MeasureLevel, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(c_game_draw_movie, game_game::CGame_DrawMovie, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(x_obj_no_op46, game_game::XObj_NoOp46, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_light_set_position, game_game::CLight_SetPosition, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_camera_set_vec_a4_from, game_game::CCamera_SetVecA4From, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_set_vec_a4, game_game::CCamera_SetVecA4, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_vec_add, game_game::CVec_Add, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_vec_scale, game_game::CVec_Scale, gc::abi::flag_none);
@@ -267,7 +402,9 @@ GC_DECOMP_EXPORT(c_camera_set_viewport, game_game::CCamera_SetViewport, gc::abi:
 GC_DECOMP_EXPORT(c_scrn_fade_no_op1, game_game::CScrnFade_NoOp1, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_set_fov, game_game::CCamera_SetFov, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_set_float_e4, game_game::CCamera_SetFloatE4, gc::abi::flag_none);
+GC_DECOMP_EXPORT(fb_subwin_update, game_game::FbSubwin_Update, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(fb_subwin_clear, game_game::FbSubwin_Clear, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_camera_set_vec94_from, game_game::CCamera_SetVec94From, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_set_vec94, game_game::CCamera_SetVec94, gc::abi::flag_none);
 GC_DECOMP_EXPORT(fb_mirror_no_op1, game_game::FbMirror_NoOp1, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_area_get_global_distance,
@@ -275,8 +412,11 @@ GC_DECOMP_EXPORT(c_camera_action_area_get_global_distance,
 GC_DECOMP_EXPORT(c_camera_action_anim_no_op1, game_game::CCameraActionAnim_NoOp1, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_default_no_op5, game_game::CCameraActionDefault_NoOp5, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_anim_no_op6, game_game::CCameraActionAnim_NoOp6, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_camera_action_set_vec_a_from, game_game::CCameraAction_SetVecAFrom, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_set_vec_a, game_game::CCameraAction_SetVecA, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_camera_action_set_vec_b_from, game_game::CCameraAction_SetVecBFrom, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_set_vec_b, game_game::CCameraAction_SetVecB, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_camera_action_set_vec_c_from, game_game::CCameraAction_SetVecCFrom, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_set_vec_c, game_game::CCameraAction_SetVecC, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_set_float30, game_game::CCameraAction_SetFloat30, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_set_float34, game_game::CCameraAction_SetFloat34, gc::abi::flag_none);
@@ -284,8 +424,16 @@ GC_DECOMP_EXPORT(c_camera_action_return_zero18, game_game::CCameraAction_ReturnZ
 GC_DECOMP_EXPORT(c_camera_action_get_result, game_game::CCameraAction_GetResult, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_get_constant20, game_game::CCameraAction_GetConstant20, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_action_return_zero21, game_game::CCameraAction_ReturnZero21, gc::abi::flag_none);
+GC_DECOMP_EXPORT(c_vector_ease_in_out_interpolation_start,
+                 game_game::CVectorEaseInOutInterpolation_Start, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(c_vector_ease_in_out_interpolation_update_steps,
+                 game_game::CVectorEaseInOutInterpolation_UpdateSteps, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(c_vector_ease_in_out_interpolation_get_value,
+                 game_game::CVectorEaseInOutInterpolation_GetValue, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_interpolation_ease_out_divide_start,
                  game_game::CInterpolationEaseOutDivide_Start, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(c_interpolation_ease_out_divide_update_steps,
+                 game_game::CInterpolationEaseOutDivide_UpdateSteps, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(c_interpolation_ease_out_divide_update,
                  game_game::CInterpolationEaseOutDivide_Update, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(c_interpolation_ease_out_divide_get_value,
@@ -336,6 +484,8 @@ GC_DECOMP_EXPORT(ct_10_c_gs_channel_fv,
 GC_DECOMP_EXPORT(ct_11_c_gs_tev_stage_fv,
                  constructor_entry<&CGsTevStage::gc_construct_CGsTevStage>::call, gc::abi::flag_none);
 GC_DECOMP_EXPORT(sinit_game_cpp, game_game::construct_game_record, gc::abi::flag_none);
+GC_DECOMP_EXPORT(scene_lights_init_second_set, game_game::SceneLights_InitSecondSet, gc::abi::flag_none);
+GC_DECOMP_EXPORT(scene_lights_init_main_set, game_game::SceneLights_InitMainSet, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_light_set_interest, game_game::CLight_SetInterest, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_set_scale, game_game::CCamera_SetScale, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_set_vec_b4, game_game::CCamera_SetVecB4, gc::abi::flag_none);

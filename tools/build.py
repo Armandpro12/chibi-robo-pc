@@ -455,9 +455,16 @@ def closure_reach(dol: Path, layout: list[dict], hooks: dict[int, str], addresse
                                             rel_bases, decomp_functions.ProvenTables(sections), observed, declared)
 
 
+def guest_fibers_available() -> bool:
+    """Has the runtime built here guest fibers (runtime/core/platform/sources.cmake: fiber_win32.c on Windows,
+    fiber_none.c elsewhere)? Builds are made for the machine they run on."""
+    return sys.platform == "win32"
+
+
 def check_thread_switching(version: str, dol: Path, layout: list[dict], hooks: dict[int, str],
                            entries: list[tuple[int, str]], declared: dict[int, tuple[int, ...]] | None = None,
-                           forced: set[str] | frozenset[str] = frozenset()) -> None:
+                           forced: set[str] | frozenset[str] = frozenset(),
+                           observed: dict[int, set[int]] | None = None, stale: set[int] | frozenset[int] = frozenset()) -> None:
     """Issue #65 (option A): refuses a decompiled function whose static closure of calls reaches a native replacement
     that can switch threads (runtime/core/hle/thread_switching_natives.txt). Decompiled code calls recompiled code in a
     nested run of the chassis with its own frame on the host stack (hle/native_irq.c gcrt_guest_call_interruptible): a
@@ -465,32 +472,47 @@ def check_thread_switching(version: str, dol: Path, layout: list[dict], hooks: d
     [decomp] indirect_calls once their targets are proven (`declared`: a virtual call goes to the slot of the vtables
     of its class and of the derived classes; decomp_functions.indirect_call_targets). Any other indirect call or
     unproven bctr in the closure leaves it `partial`: nothing is known past that site, so the function is REFUSED
-    (P2 M2, notes/decisions.md: an unknown target may wait, as a virtual call of CFile::ReadEx did). A call whose
+    (an unknown target may wait, as a virtual call of CFile::ReadEx did), unless `observed` covers it (below). A call whose
     target is an unapplied REL relocation is refused too. Every version is built with this check, so the refusal
     holds in each of them. One exception, oracle builds only: a row enabled by --decomp-enable (`forced`: the oracle's
     own test functions, or a disabled row under test) with a partial closure is listed as a warning, as before P2 M2;
     the runtime still stops explicitly if a thread switch falls due during its guest calls (GCRT_STOP_DEFERRED_SWITCH).
-    A path to a thread-switching native refuses it like any other."""
+    A path to a thread-switching native refuses it like any other.
+    `observed` ([decomp] observed_calls, decomp_functions.observed_call_targets; the user's decision of 2026-12-15):
+    with guest fibers, a callee that waits is parked and resumed, so an indirect call without a proof is accepted when
+    the oracle saw at least one of its targets called without a wait. Every unknown site of the closure needs one; the
+    targets seen are followed, their own calls included, and refuse the function if one can reach a native of the
+    list. The runtime's explicit stop stays. No fibers in this build: nothing is accepted (an empty `observed`).
+    `stale`: sites whose observation is out of date, named in the refusal."""
     if not entries:
         return
-    reach = closure_reach(dol, layout, hooks, [a for a, _ in entries], declared=declared)
+    reach = closure_reach(dol, layout, hooks, [a for a, _ in entries], observed, declared)
     refused = []
     warned = []
+    accepted = []
+    covered = set(observed or ()) - set(stale)
     tables = 0  # bctr followed by the complete functions, the ones the last line speaks of (a table counts per function)
     for a, name in entries:
         r = reach[a]
+        unseen = [x for x in r["sites"] if x not in covered]
+        shown = f"{', '.join(f'{x:08X}' for x in unseen[:4])}{' ...' if len(unseen) > 4 else ''}"
         if r["path"]:
-            refused.append(f"{name} at {a:08X} reaches {r['path'][-1]}: {' -> '.join(r['path'])}")
+            how = f" (target seen by the oracle at {', '.join(f'{x:08X}' for x in r['observed_path'])})" \
+                if r["observed_path"] else ""
+            refused.append(f"{name} at {a:08X} reaches {r['path'][-1]}: {' -> '.join(r['path'])}{how}")
         elif r["unresolved"]:
             refused.append(f"{name} at {a:08X}: call(s) at {', '.join(f'{x:08X}' for x in r['unresolved'][:4])} "
                            "with an unapplied REL relocation, closure unknown")
-        elif r["closure"] != "complete" and name in forced:
-            warned.append(f"{name} at {a:08X}: {r['closure']}, unknown at "
-                          f"{', '.join(f'{x:08X}' for x in r['sites'][:4])}{' ...' if len(r['sites']) > 4 else ''}")
+        elif unseen and name in forced:
+            warned.append(f"{name} at {a:08X}: {r['closure']}, unknown at {shown}")
+        elif unseen:
+            old = [x for x in unseen if x in stale]
+            refused.append(f"{name} at {a:08X}: {r['closure']}, indirect call(s) with unknown targets at {shown} "
+                           "(declare them in [decomp] indirect_calls if their targets can be proven"
+                           + (f"; {len(old)} seen by the oracle with an older thread scheduling: run it and record them "
+                              "again" if old else "") + ")")
         elif r["closure"] != "complete":
-            refused.append(f"{name} at {a:08X}: {r['closure']}, indirect call(s) with unknown targets at "
-                           f"{', '.join(f'{x:08X}' for x in r['sites'][:4])}{' ...' if len(r['sites']) > 4 else ''} "
-                           "(declare them in [decomp] indirect_calls if their targets can be proven)")
+            accepted.append((name, r["sites"]))
         else:
             tables += r["tables"]
     if refused:
@@ -505,8 +527,12 @@ def check_thread_switching(version: str, dol: Path, layout: list[dict], hooks: d
         print(f"   WARNING: {version}: {len(warned)} rows enabled by --decomp-enable (oracle build) have a partial "
               f"closure: whether a callee waits is unknown past these sites (not refused in an oracle build):\n     "
               + "\n     ".join(warned))
-    print(f"   {version}: {len(entries) - len(warned)} decompiled functions: complete closure, no thread-switching "
-          f"callee{followed}")
+    if accepted:
+        sites = {s for _, found in accepted for s in found}
+        print(f"   {version}: {len(accepted)} decompiled functions accepted on what the oracle saw: {len(sites)} indirect "
+              "call(s) without a proof, each with a target called without a wait; guest fibers park any other")
+    print(f"   {version}: {len(entries) - len(warned) - len(accepted)} decompiled functions: complete closure, no "
+          f"thread-switching callee{followed}")
 
 
 def closure_report(game: str, game_cfg: dict, version: str, observed: dict[int, set[int]]) -> list[str]:
@@ -610,9 +636,11 @@ def hle_hooks(game_cfg: dict, version: str, dol: Path, layout: list[dict]) -> li
         if clash:
             raise SystemExit(f"Decompiled functions refused for {version} (address of a native HLE replacement or of "
                              f"a game.toml hook; disable the row or remove the other hook):\n  " + "\n  ".join(clash))
+        observed, stale = decomp_functions.observed_call_targets(game_cfg, version, dol, allow_stale=oracle_build) \
+            if guest_fibers_available() else ({}, set())
         check_thread_switching(version, dol, layout, hooks, decomp_entries,
                                decomp_functions.indirect_call_targets(game_cfg, version, dol, layout),
-                               set(game_cfg.get("_decomp_enable", ())) if oracle_build else set())
+                               set(game_cfg.get("_decomp_enable", ())) if oracle_build else set(), observed, stale)
     # Measurements only (tools/build.py --extra-hooks): more entry points compiled with a hook, without replacement.
     for a in game_cfg.get("_extra_hooks", []):
         hooks.setdefault(a, "extra")
@@ -1016,7 +1044,14 @@ def decomp_registry(game: str, version: str, disc_root: Path, build_dir: Path, o
                                                                                      game_cfg, version))
                                                                              if oracle else None,
                                                                              file_starts=file_starts,
-                                                                             paired=paired))
+                                                                             paired=paired,
+                                                                             stack_words={
+                                                                                 a: decomp_functions.stack_words_read(w)
+                                                                                 for a, w in words.items()},
+                                                                             stack_reads=decomp_functions
+                                                                             .stack_reads_of_program(game_cfg, version,
+                                                                                                     disc_root)
+                                                                             if oracle else None))
     print(f"== Decompiled functions: {len(entries)} registered for {version} ({path.name}), "
           f"{sum(1 for a, _ in entries if fpu.get(a))} with floating-point instructions")
     for line in unregistered_abi_calls(game, game_cfg, {f.name for _, f in entries}, oracle):
@@ -1076,9 +1111,7 @@ def decomp_globals_table(game: str, game_cfg: dict, version: str, disc_root: Pat
         return None
     # The sources this build compiles (decomp_excluded_sources), headers included: an identifier they name must
     # have an address in this version.
-    src_dir = game_cfg["_dir"] / "decomp" / "src"
-    excluded = set(decomp_excluded_sources(game, oracle))
-    sources = [p for p in sorted(src_dir.rglob("*")) if p.suffix in (".cpp", ".h") and p.resolve() not in excluded]
+    sources = decomp_built_sources(game, game_cfg, oracle)
     if oracle:
         for folder in (game_cfg["_dir"] / "decomp" / "oracle_tests", oracle.get("negative")):
             if folder and Path(folder).is_dir():
@@ -1100,6 +1133,13 @@ def decomp_version_number(game: str, version: str) -> str:
         return ""
     versions = tomllib.loads(path.read_text(encoding="utf-8")).get("versions", {})
     return str(versions.get(version, {}).get("version_number", ""))
+
+
+def decomp_built_sources(game: str, game_cfg: dict, oracle: dict | None = None) -> list[Path]:
+    """Decompiled sources that this build compiles, headers included."""
+    excluded = set(decomp_excluded_sources(game, oracle))
+    return [p for p in sorted((game_cfg["_dir"] / "decomp" / "src").rglob("*"))
+            if p.suffix in (".cpp", ".h") and p.resolve() not in excluded]
 
 
 def decomp_excluded_sources(game: str, oracle: dict | None = None) -> list[Path]:

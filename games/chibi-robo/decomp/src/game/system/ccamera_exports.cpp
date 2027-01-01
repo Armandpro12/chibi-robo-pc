@@ -38,7 +38,8 @@ static_assert(offsetof(DisplayMode, fbWidth) == 4 && offsetof(DisplayMode, efbHe
               "guest layout of a display mode");
 static_assert(offsetof(CCamera, source) == 0x90 && offsetof(CCamera, vec_a) == 0x94 &&
                   offsetof(CCamera, vec_b) == 0xA4 && offsetof(CCamera, vec_c) == 0xB4 &&
-                  offsetof(CCamera, vec_d) == 0xC4 && offsetof(CCamera, float_e4) == 0xE4 && sizeof(CCamera) == 0x194,
+                  offsetof(CCamera, vec_d) == 0xC4 && offsetof(CCamera, float_e4) == 0xE4 &&
+                  offsetof(CCamera, gc_vtable) == 0x190 && sizeof(CCamera) == 0x194,
               "guest layout of CCamera");
 static_assert(offsetof(CStack, storage) == 0 && offsetof(CStack, top) == 4 && offsetof(CStack, size) == 8,
               "guest layout of CStack");
@@ -112,6 +113,7 @@ static s32 exponent_path(s32 exponent) {
 } // namespace game_ccamera
 
 GC_DECOMP_EXPORT(c_stack_allocate, game_ccamera::CStack_Allocate, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(c_camera_set_vec_c4_from, game_ccamera::CCamera_SetVecC4From, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_set_vec_c4, game_ccamera::CCamera_SetVecC4, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_update_distance, game_ccamera::CCamera_UpdateDistance, gc::abi::flag_none);
 GC_DECOMP_EXPORT(c_camera_update_angles, game_ccamera::CCamera_UpdateAngles, gc::abi::flag_path_marked);

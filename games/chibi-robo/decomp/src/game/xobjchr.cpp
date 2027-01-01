@@ -10,16 +10,25 @@
 // the game's type descriptors (RTTI); Class_Method names say what the function was seen to do [hypothesis]; two
 // functions with the same code are told apart by a last letter. HSD, SDK and C library names are the libraries'.
 // Written from the disassembly of both versions (the same code, except the offsets of the first part of the game's
-// state).
+// state, and two functions where the European version divides by its number of frames in a second).
 #include "decomp/gcsrc.h"
 #include "main_game.h"
+#include "xobjs.h"
 #include "xobjchr.h"
+#include "xobjchrmove.h"
 
 #if GC_ORIGINAL_COMPILER
 extern "C" {
 // Functions of the unit, under the names of the tables.
+void SpiralStreaks_Draw(SpiralStreaks* effect, const CVec* position);
 void SpiralStreaks_Update(SpiralStreaks* effect, u32 frames);
 void KeyedValues_Set(KeyedValues* table, s32 key, s32 value);
+void KeyedValues_ReadItems(KeyedValues* table);
+void KeyedValues_ReadStage(KeyedValues* table);
+void KeyedValues_Update(KeyedValues* table);
+void KeyedValues_Init(KeyedValues* table);
+void SpinEffect_Update(SpinEffect* effect, u32 frames);
+s32 XObjChr_GetFloorKind(XObjChr* robot);
 void CJObj_SetChildTranslate(CJObj* object, s32 depth, const s32* path, f32 x, f32 y, f32 z);
 CVec CJObj_GetGrandchildTranslate(CJObj* object);
 CVec CJObj_GetChildTranslate(const CJObj* object, s32 depth, const s32* path);
@@ -32,6 +41,9 @@ GameBool ChrState_IsC(ChrState* self, s32 state);
 GameBool ChrState_IsD(ChrState* self, s32 state);
 CVec* __ct__4CVecFRC4CVec(CVec* self, const CVec* other);
 GameBool XObj_HasStatusBit0(XObj* object);
+void XObjChr_SetPartHidden(XObjChr* robot, s32 hidden);
+void XObjChr_SetThreePartsHidden(XObjChr* robot, s32 hidden);
+f32 XObjChr_GetSpeedFactor(XObjChr* robot);
 s32 EvtCommand_IsSfxPlaying(u32 first, u32 second, const EvtCommandArguments* arguments);
 f32 ChrInput_GetStickLength(const ChrInput* input);
 void CStatus_Clear(u32* flags);
@@ -102,18 +114,53 @@ GameBool CGame_IsFlag1AloneSet(CGame* game);
 void XObjChr_UpdateSlidingValue(XObjChr* robot, u32 frames);
 void XObjChr_ResetSlidingValue(XObjChr* robot);
 CVec CJObj_GetChildTranslateCopy(CJObj* object, s32 depth, const s32* path);
+void XObjAttachment_Hide(XObjAttachment* attachment);
+void XAction_SetRobot(ChrActionBase* action, XObjChr* robot);
 
 // Functions of other units and libraries this unit calls.
+void CGXChannels_Apply(CGXChannels* self, s32 everything);
+void CGXTev_Apply(CGXTev* self, s32 everything);
+void CGXPixel_Apply(CGXPixel* self, s32 everything);
+void CGXPixel_SetZMode(CGXPixel* self, u8 compare, u8 comparison, u8 update);
+void CGXPixel_SetBlendMode(CGXPixel* self, u8 type, u8 source_factor, u8 destination_factor, u8 logic_operation);
+void DrawContext_DrawEllipse(CGame* game, s32 side_count, u32 centre_color, u32 edge_color, f32 x, f32 y, f32 z,
+                             f32 size_x, f32 size_y, f32 angle_x, f32 angle_y, f32 angle_z);
+CVec CVec_Add(const CVec* vec, Vec other);
 s32 Sound_IsSfxPlaying(GameSound* sound, s32 sound_id);
+s32 Globals_IsLoaded(void);
+s32 Globals_GetSection18Value(s32 index);
+s32 ItemList_Find(ItemList* list, s16 id);
+s32 ChrTarget_IsSubtype10(ChrTarget* target);
+s32 ChrTarget_IsSubtype15(ChrTarget* target);
+s32 ChrTarget_IsSubtype16(ChrTarget* target);
+s32 ChrTarget_IsSubtype38(ChrTarget* target);
+s32 ChrTarget_RaisesSpeed(ChrTarget* target);
+s32 XObj_GetFloorKindAt(XObj* object, s32 first, s32 second);
+f64 fmod(f64 x, f64 y);
 f64 sin(f64 x);
 f64 cos(f64 x);
 void PSVECNormalize(const Vec* source, Vec* result);
 f32 PSVECMag(const Vec* vec);
 f32 PSVECDistance(const Vec* a, const Vec* b);
 void HSD_JObjSetMtxDirtySub(HSD_JObj* jobj);
+void HSD_JObjSetFlagsAll(HSD_JObj* jobj, u32 flags);
+void HSD_JObjClearFlagsAll(HSD_JObj* jobj, u32 flags);
 void __assert(const char* file, s32 line, const char* expression);
 
 extern CGame MainGame;
+extern StageData stageData;
+extern RobotConstants robot_constants;
+// These two functions are compiled (see xobjchr_exports.cpp).
+#define CHR_DRAWS_STREAKS 1       // SpiralStreaks_Draw
+#define CHR_UPDATES_SPIN_EFFECT 1 // SpinEffect_Update
+// A float to an unsigned word: the original compiler calls its library's __cvt_fp2unsigned.
+#define FLOAT_TO_U32(x) ((u32)(x))
+// The end of the turn `i` of the loop on the points of a streak, that the original unrolled by five.
+#define UNROLLED_POINT_PATH(i) ((void)0)
+extern JointPath5 robot_part_path;
+#if VERSION == 1
+extern s32 frames_per_second;
+#endif
 extern const u32 __vt__4CVec[3];
 extern int __float_nan[]; // the C library's NaN
 }
@@ -139,6 +186,8 @@ extern s32 grandchild_path_first;
 #define UNROLLED_LOOP_PATH(turns) ((void)0)
 // The condition of a loop the original turned into a counted one, tested before the first turn too.
 #define COUNTED_LOOP(first_turn, condition) (condition)
+// The same, when the original compiler knows that there is a first turn: no test before it.
+#define KNOWN_FIRST_TURN_LOOP(first_turn, condition) (condition)
 
 // What the constructors of CVec do on their own: here as functions, since they are compared one by one with the copies
 // the original holds, the vtable pointer is stored through a view of the object.
@@ -149,6 +198,10 @@ struct CVecView {
 #define STORE_CVEC_VTABLE(object) (((CVecView*)(object))->vtable = __vt__4CVec)
 // The end of a local CJObj, which the original compiler adds on its own (the companion writes the same stores).
 #define DESTROY_LOCAL_JOBJ(object) ((void)0)
+// The same where the original does not test the address of its first member.
+#define DESTROY_LOCAL_JOBJ_UNTESTED(object) ((void)0)
+// A local CJObj made from a joint.
+#define LOCAL_JOBJ(name, joint) CJObj name(joint)
 
 // Inlined in this unit, as the original does; game.cpp holds the copy.
 inline CJObj::~CJObj()
@@ -156,6 +209,9 @@ inline CJObj::~CJObj()
 }
 #else
 #define STORE_CVEC_VTABLE(object) GC_CONSTRUCT(CVec, *(object))
+#define LOCAL_JOBJ(name, joint)                                                                                        \
+    CJObj name;                                                                                                        \
+    name.gc_construct_CJObj_from_joint(joint)
 #define GRANDCHILD_PATH(name)                                                                                          \
     GC_GUEST_LOCAL(JointPath2, name);                                                                                  \
     name.steps[0] = grandchild_path_first;                                                                             \
@@ -183,6 +239,8 @@ struct VecWords {
 #define CHR_FDIVS(a, b) ((a) / (b))
 #define CHR_FNMSUB(a, c, b) ((b) - (a) * (c))
 #define CHR_FRSQRTE(x) __frsqrte(x)
+// A shift of 32 bits or more gives 0 on the console and is undefined in C++ (see xobjchr_exports.cpp).
+#define SHIFT_LEFT(value, count) ((value) << (count))
 #else
 #define CHR_FMADDS(a, c, b) ::gc::fp::fmadds(GC_FP_MODE, (a), (c), (b))
 #define CHR_FNMSUBS(a, c, b) single_fnmsubs((a), (c), (b))
@@ -192,6 +250,7 @@ struct VecWords {
 #endif
 
 // Flags of an HSD joint, as in game.cpp.
+#define JOBJ_HIDDEN 0x00000010u           // neither the joint nor what is under it is drawn
 #define JOBJ_MTX_DIRTY 0x00000040u        // its matrix has to be computed again
 #define JOBJ_USER_DEF_MTX 0x00800000u     // its matrix is set by the game, never computed
 #define JOBJ_MTX_NOT_FROM_SRT 0x02000000u // a new scale, rotation or translation does not change its matrix
@@ -339,7 +398,114 @@ static inline PTR(HSD_JObj) FindJoint(PTR(HSD_JObj) jobj, s32 depth, PTR(const B
     return jobj;
 }
 
+// The same for a path of a constant depth: the original has no test before the first step.
+static inline PTR(HSD_JObj) FindPart(const BE(s32)* path, PTR(HSD_JObj) jobj)
+{
+    s32 step;
+    s32 sister;
+
+    if (GC_FALLS_THROUGH(jobj == NULL))
+        return NULL;
+    for (step = 0; KNOWN_FIRST_TURN_LOOP(step == 0, step < PART_PATH_DEPTH); step++, path++) {
+        jobj = HSD_JObjGetChild(jobj);
+        for (sister = 0; COUNTED_LOOP(sister == 0, sister < *path); sister++) {
+            jobj = HSD_JObjGetNext(jobj);
+            if (GC_FALLS_THROUGH(jobj == NULL))
+                return NULL;
+        }
+    }
+    return jobj;
+}
+
 // --- two streaks of points ------------------------------------------------------------------------------------------
+
+#if CHR_DRAWS_STREAKS
+#define GX_BM_BLEND 1 // arguments of the graphics library's GXSetBlendMode and GXSetZMode
+#define GX_BL_SRCCLR 2
+#define GX_BL_SRCALPHA 4
+#define GX_BL_INVSRCALPHA 5
+#define GX_LO_SET 15
+#define GX_LEQUAL 3
+#define WHITE_CLEAR 0xFFFFFF00u // white, without its alpha
+
+// Draws the streaks around `position`. First two large white discs at the height of the highest point, whose size
+// follows the strongest point; then, at each point, a white halo and a disc of the point's color, turned by its angle.
+void SpiralStreaks_Draw(PTR(SpiralStreaks) effect, PTR(const CVec) position)
+{
+    s32 number;
+    s32 i;
+    f32 strongest;
+
+    if (GC_FALLS_THROUGH(effect->active != 0)) {
+        MainGame.drawing_shapes = 1;
+        CGXPixel_SetZMode(MainGame.pixel_settings, 1, GX_LEQUAL, 0);
+        if (GC_FALLS_THROUGH(MainGame.pixel_settings != NULL))
+            CGXPixel_Apply(MainGame.pixel_settings, 0);
+        if (GC_FALLS_THROUGH(MainGame.tev_settings != NULL))
+            CGXTev_Apply(MainGame.tev_settings, 0);
+        if (GC_FALLS_THROUGH(MainGame.channel_settings != NULL))
+            CGXChannels_Apply(MainGame.channel_settings, 0);
+
+        Vec centre = *position;
+        strongest = 0.0f;
+        number = 0;
+        do {
+            PTR(StreakPoint) points = GC_ADDRESS_OF(effect->streaks[number].points[0]);
+
+            for (i = 0; i < STREAK_POINT_COUNT; i++) {
+                if (GC_FALLS_THROUGH(points[i].strength > strongest))
+                    strongest = points[i].strength;
+                if (GC_FALLS_THROUGH(points[i].position.y > centre.y))
+                    centre.y = points[i].position.y;
+                UNROLLED_POINT_PATH(i);
+            }
+            number++;
+        } while (GC_TAKEN(number < STREAK_COUNT));
+
+        f32 radius = GC_FMULS(15.0f, strongest);
+        CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+        Vec inner_angles = robot_constants.inner_disc_angles;
+        DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 32, FLOAT_TO_U32(GC_FMULS(64.0f, strongest)) | WHITE_CLEAR,
+                                WHITE_CLEAR, centre.x, centre.y, centre.z, radius, radius, inner_angles.x,
+                                inner_angles.y, inner_angles.z);
+        CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCCLR, GX_BL_SRCALPHA, GX_LO_SET);
+        Vec outer_angles = robot_constants.outer_disc_angles;
+        DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 32, FLOAT_TO_U32(GC_FMULS(255.0f, strongest)) | WHITE_CLEAR,
+                                WHITE_CLEAR, centre.x, centre.y, centre.z, radius, radius, outer_angles.x,
+                                outer_angles.y, outer_angles.z);
+
+        number = 0;
+        do {
+            i = 0;
+            do {
+                PTR(StreakPoint) point = GC_ADDRESS_OF(effect->streaks[number].points[i]);
+                Vec place = CVec_Add(position, point->position);
+                f32 size = GC_FMULS(4.0f, point->strength);
+                u32 clear_color = point->color;
+                u32 color = clear_color | (u8)GC_FCTIWZ(GC_FMULS(255.0f, point->strength));
+                f32 angle = point->angle;
+
+                CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCCLR, GX_BL_SRCALPHA, GX_LO_SET);
+                angle = GC_FMULS(4.0f, angle);
+                f32 halo_size = GC_FMULS(2.5f, size);
+                Vec halo_angles = robot_constants.halo_angles;
+                halo_angles.z = angle;
+                DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 6, WHITE_CLEAR | 0x20, WHITE_CLEAR, place.x, place.y,
+                                        place.z, halo_size, halo_size, halo_angles.x, halo_angles.y, halo_angles.z);
+                CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA,
+                                      GX_LO_SET);
+                Vec point_angles = robot_constants.point_angles;
+                point_angles.z = angle;
+                DrawContext_DrawEllipse(GC_ADDRESS_OF(MainGame), 3, color, clear_color, place.x, place.y, place.z, size,
+                                        size, point_angles.x, point_angles.y, point_angles.z);
+                i++;
+            } while (GC_TAKEN(i < STREAK_POINT_COUNT));
+            number++;
+        } while (GC_TAKEN(number < STREAK_COUNT));
+        MainGame.drawing_shapes = 0;
+    }
+}
+#endif
 
 // Moves the streaks by `frames` frames: each point takes the place of the one before it, the first one turns around the
 // axis at a distance that grows, then shrinks as it fades, and rises. The effect ends when all the points have faded.
@@ -405,6 +571,227 @@ void KeyedValues_Set(PTR(KeyedValues) table, s32 key, s32 value)
 
     if (GC_FALLS_THROUGH(index >= 0))
         table->entries[index].value = value;
+}
+
+// Changes the value of a key, if the table has it.
+static inline void SetValueOfKey(PTR(KeyedValues) table, s32 key, s32 value)
+{
+    s32 index = FindKey(table, key);
+
+    if (GC_FALLS_THROUGH(index >= 0))
+        table->entries[index].value = value;
+}
+
+// The keys of the robot's table [hypothesis on the names]: three numbers of the stage, whether the robot has four
+// items, then one that is always cleared.
+#define KEY_STAGE_NUMBER_A 1
+#define KEY_STAGE_NUMBER_B 2
+#define KEY_STAGE_NUMBER_C 3
+#define KEY_ITEM_10 4
+#define KEY_ITEM_15 5
+#define KEY_ITEM_16 6
+#define KEY_ITEM_38 7
+#define KEY_CLEARED 8
+
+static inline PTR(ChrTarget) TargetOf(PTR(XObjChr) robot)
+{
+    return GC_PTR_CAST(ChrTarget, GC_ADDRESS_OF(robot->target_action));
+}
+
+// The robot has an item in its list, or the item is its target.
+static inline GameBool HasItem10(PTR(XObjChr) robot)
+{
+    GameBool result = 1;
+
+    if (GC_FALLS_THROUGH(ItemList_Find(GC_ADDRESS_OF(robot->items), 0x10) < 0) &&
+        GC_FALLS_THROUGH(ChrTarget_IsSubtype10(TargetOf(robot)) == 0))
+        result = 0;
+    return result;
+}
+
+static inline GameBool HasItem16(PTR(XObjChr) robot)
+{
+    GameBool result = 1;
+
+    if (GC_FALLS_THROUGH(ItemList_Find(GC_ADDRESS_OF(robot->items), 0x16) < 0) &&
+        GC_FALLS_THROUGH(ChrTarget_IsSubtype16(TargetOf(robot)) == 0))
+        result = 0;
+    return result;
+}
+
+static inline GameBool HasItem15(PTR(XObjChr) robot)
+{
+    GameBool result = 1;
+
+    if (GC_FALLS_THROUGH(ItemList_Find(GC_ADDRESS_OF(robot->items), 0x15) < 0) &&
+        GC_FALLS_THROUGH(ChrTarget_IsSubtype15(TargetOf(robot)) == 0))
+        result = 0;
+    return result;
+}
+
+static inline GameBool HasItem38(PTR(XObjChr) robot)
+{
+    GameBool result = 1;
+
+    if (GC_FALLS_THROUGH(ItemList_Find(GC_ADDRESS_OF(robot->items), 0x38) < 0) &&
+        GC_FALLS_THROUGH(ChrTarget_IsSubtype38(TargetOf(robot)) == 0))
+        result = 0;
+    return result;
+}
+
+// Writes whether the robot has each of the four items, and clears the last key.
+void KeyedValues_ReadItems(PTR(KeyedValues) table)
+{
+    PTR(XObjChr) robot = GC_PTR_CAST(XObjChr, MainGame.object_bc);
+
+    SetValueOfKey(table, KEY_ITEM_10, HasItem10(robot) != 0);
+    SetValueOfKey(table, KEY_ITEM_16, HasItem16(robot) != 0);
+    SetValueOfKey(table, KEY_ITEM_15, HasItem15(robot) != 0);
+    SetValueOfKey(table, KEY_ITEM_38, HasItem38(robot) != 0);
+    SetValueOfKey(table, KEY_CLEARED, 0);
+}
+
+// The three numbers of the stage, as it packs them.
+#define PACKED_NUMBER_A ((stageData.packed_numbers >> 4) & 3)
+#define PACKED_NUMBER_B ((stageData.packed_numbers >> 2) & 3)
+#define PACKED_NUMBER_C (stageData.packed_numbers & 3)
+
+// A number of the stage, or the one of the game's files when the stage does not say.
+static inline s32 StageNumberOrDefault(s32 packed, s32 index)
+{
+    if (GC_FALLS_THROUGH(packed != 0))
+        return packed - 1;
+    return Globals_GetSection18Value(index);
+}
+
+// The same without the files: zero. The original has no branch here.
+static inline s32 StageNumberOrZero(s32 packed)
+{
+    return packed != 0 ? packed - 1 : 0;
+}
+
+// Writes the three numbers of the stage.
+void KeyedValues_ReadStage(PTR(KeyedValues) table)
+{
+    if (GC_FALLS_THROUGH(Globals_IsLoaded() != 0)) {
+        SetValueOfKey(table, KEY_STAGE_NUMBER_A, StageNumberOrDefault(PACKED_NUMBER_A, 0));
+        SetValueOfKey(table, KEY_STAGE_NUMBER_B, StageNumberOrDefault(PACKED_NUMBER_B, 1));
+        SetValueOfKey(table, KEY_STAGE_NUMBER_C, StageNumberOrDefault(PACKED_NUMBER_C, 2));
+    } else {
+        SetValueOfKey(table, KEY_STAGE_NUMBER_A, StageNumberOrZero(PACKED_NUMBER_A));
+        SetValueOfKey(table, KEY_STAGE_NUMBER_B, StageNumberOrZero(PACKED_NUMBER_B));
+        SetValueOfKey(table, KEY_STAGE_NUMBER_C, StageNumberOrZero(PACKED_NUMBER_C));
+    }
+}
+
+void KeyedValues_Update(PTR(KeyedValues) table)
+{
+    GC_CALL(KeyedValues_ReadStage)(table);
+    GC_CALL(KeyedValues_ReadItems)(table);
+}
+
+// Gives their keys to the first eight entries, then their values. The ninth entry is left as it is.
+void KeyedValues_Init(PTR(KeyedValues) table)
+{
+    table->entries[0].key = KEY_STAGE_NUMBER_A;
+    table->entries[1].key = KEY_STAGE_NUMBER_B;
+    table->entries[2].key = KEY_STAGE_NUMBER_C;
+    table->entries[3].key = KEY_ITEM_10;
+    table->entries[4].key = KEY_ITEM_15;
+    table->entries[5].key = KEY_ITEM_16;
+    table->entries[6].key = KEY_ITEM_38;
+    table->entries[7].key = KEY_CLEARED;
+    GC_CALL(KeyedValues_Update)(table);
+}
+
+// --- an effect that appears, turns and fades ------------------------------------------------------------------------
+
+// What the strength gains or loses at each frame, to go from 0 to 1 in three tenths of a second. The European version
+// computes it from its number of frames in a second.
+// version-differs: spin_effect_update (the step is computed from the number of frames in a second in GGTP01)
+#if VERSION == 1
+#define SPIN_EFFECT_STEP CHR_FDIVS(1.0f, GC_FMULS(0.3f, (f32)frames_per_second))
+#else
+#define SPIN_EFFECT_STEP (1.0f / 18.0f)
+#endif
+
+#if CHR_UPDATES_SPIN_EFFECT
+// Moves the effect by `frames` frames: 6 degrees a frame as long as it is seen; the phase goes on when the strength has
+// come to 1.
+void SpinEffect_Update(PTR(SpinEffect) effect, u32 frames)
+{
+    f32 value;
+
+    if (GC_FALLS_THROUGH(effect->active != 0)) {
+        if (GC_FALLS_THROUGH(effect->strength < 1.0f)) {
+            value = CHR_FMADDS(SPIN_EFFECT_STEP, (f32)frames, effect->strength);
+            effect->strength = value;
+            if (GC_FALLS_THROUGH(value >= 1.0f))
+                effect->strength = 1.0f;
+            effect->phase = effect->strength;
+        }
+    } else if (GC_FALLS_THROUGH(effect->strength > 0.0f)) {
+        value = CHR_FNMSUBS(SPIN_EFFECT_STEP, (f32)frames, effect->strength);
+        effect->strength = value;
+        if (GC_FALLS_THROUGH(value <= 0.0f))
+            effect->strength = 0.0f;
+    }
+
+    if (GC_FALLS_THROUGH(effect->strength > 0.0f)) {
+        effect->angle = GC_FRSP(fmod(GC_FADDS(effect->angle, (f32)(frames * 6)), 360.0));
+        if (GC_FALLS_THROUGH(effect->strength >= 1.0f)) {
+            value = CHR_FMADDS(SPIN_EFFECT_STEP, (f32)frames, effect->phase);
+            effect->phase = value;
+            if (GC_FALLS_THROUGH(value >= 2.0f))
+                effect->phase = GC_FRSP(fmod(effect->phase, 2.0));
+        }
+    }
+}
+#endif
+
+// --- what the robot walks on ----------------------------------------------------------------------------------------
+
+#define ACTION_STATE_ON_OBJECT 5 // the robot is on the action's object [hypothesis]
+#define FLOOR_KIND_COUNT 13
+
+// The kind of floor under the robot, from 0 to 12. First the one of an object, the object of an action or the one under
+// the robot: the kind of its first shape, or of the highest of its shapes that is at most 1 above the robot. Then, when
+// there is none, the one of the scene at the two numbers the robot keeps.
+s32 XObjChr_GetFloorKind(PTR(XObjChr) robot)
+{
+    s32 kind = 0;
+
+    if (GC_FALLS_THROUGH(robot->word_ac4 == ACTION_STATE_ON_OBJECT) && GC_FALLS_THROUGH(robot->object_ae0 != NULL)) {
+        kind = robot->object_ae0->shapes->second_half;
+    } else if (GC_FALLS_THROUGH(robot->action_kind == ACTION_STATE_ON_OBJECT) &&
+               GC_FALLS_THROUGH(robot->action_object != NULL)) {
+        kind = robot->action_object->shapes->second_half;
+    } else if (GC_FALLS_THROUGH(robot->word_b68 == ACTION_STATE_ON_OBJECT) &&
+               GC_FALLS_THROUGH(robot->object_b84 != NULL)) {
+        kind = robot->object_b84->shapes->second_half;
+    } else if (GC_FALLS_THROUGH(robot->floor_object >= 0)) {
+        PTR(XObj) object = MainGame.objects[robot->floor_object];
+        f32 highest = C_LIBRARY_NAN;
+        s32 i;
+
+        for (i = 0; GC_TAKEN(object->shapes[i].type != -1); i++) {
+            if (GC_FALLS_THROUGH((object->enabled_shapes & SHIFT_LEFT(1, i)) != 0) &&
+                (GC_TAKEN(class_of_float(highest) == FLOAT_IS_NAN) ||
+                 GC_FALLS_THROUGH(object->shape_heights[i] > highest)) &&
+                GC_FALLS_THROUGH(object->shape_heights[i] <= GC_FADDS(1.0f, robot->group1_object_vec.y))) {
+                highest = object->shape_heights[i];
+                kind = object->shapes[i].second_half;
+            }
+        }
+    }
+
+    kind = (u8)kind;
+    if (GC_FALLS_THROUGH(kind == 0) && GC_FALLS_THROUGH(robot->word_788 >= 0) &&
+        GC_FALLS_THROUGH(robot->word_78c >= 0))
+        kind = XObj_GetFloorKindAt(MainGame.object_d0, robot->word_78c, robot->word_788);
+    if (GC_FALLS_THROUGH(kind >= FLOOR_KIND_COUNT))
+        kind = 0;
+    return kind;
 }
 
 // --- joints found by their path -------------------------------------------------------------------------------------
@@ -529,6 +916,75 @@ PTR(CVec) __ct__4CVecFRC4CVec(PTR(CVec) self, PTR(const CVec) other)
 GameBool XObj_HasStatusBit0(PTR(XObj) object)
 {
     return (object->status.flags & 1) != 0;
+}
+
+// --- parts of the robot ---------------------------------------------------------------------------------------------
+
+static inline void SetHidden(const CJObj& part, s32 hidden)
+{
+    if (GC_FALLS_THROUGH(hidden != 0))
+        HSD_JObjSetFlagsAll(part.jobj, JOBJ_HIDDEN);
+    else
+        HSD_JObjClearFlagsAll(part.jobj, JOBJ_HIDDEN);
+}
+
+// Hides or shows a part of the robot, if the robot has its joints.
+void XObjChr_SetPartHidden(PTR(XObjChr) robot, s32 hidden)
+{
+    if (GC_FALLS_THROUGH((robot->status.flags & 1) != 0)) {
+        JointPath5 path = robot_part_path;
+        LOCAL_JOBJ(part, FindPart(path.steps, robot->jobj));
+
+        SetHidden(part, hidden);
+        DESTROY_LOCAL_JOBJ_UNTESTED(part);
+    }
+}
+
+// The same for three other parts together.
+void XObjChr_SetThreePartsHidden(PTR(XObjChr) robot, s32 hidden)
+{
+    PTR(RobotConstants) constants = GC_ADDRESS_OF(robot_constants);
+
+    if (GC_FALLS_THROUGH((robot->status.flags & 1) != 0)) {
+        JointPath5 path_a = constants->part_paths[0];
+        LOCAL_JOBJ(part_a, FindPart(path_a.steps, robot->jobj));
+        JointPath5 path_b = constants->part_paths[1];
+        LOCAL_JOBJ(part_b, FindPart(path_b.steps, robot->jobj));
+        JointPath5 path_c = constants->part_paths[2];
+        LOCAL_JOBJ(part_c, FindPart(path_c.steps, robot->jobj));
+
+        if (GC_FALLS_THROUGH(hidden != 0)) {
+            HSD_JObjSetFlagsAll(part_a.jobj, JOBJ_HIDDEN);
+            HSD_JObjSetFlagsAll(part_b.jobj, JOBJ_HIDDEN);
+            HSD_JObjSetFlagsAll(part_c.jobj, JOBJ_HIDDEN);
+        } else {
+            HSD_JObjClearFlagsAll(part_a.jobj, JOBJ_HIDDEN);
+            HSD_JObjClearFlagsAll(part_b.jobj, JOBJ_HIDDEN);
+            HSD_JObjClearFlagsAll(part_c.jobj, JOBJ_HIDDEN);
+        }
+        DESTROY_LOCAL_JOBJ_UNTESTED(part_c);
+        DESTROY_LOCAL_JOBJ_UNTESTED(part_b);
+        DESTROY_LOCAL_JOBJ_UNTESTED(part_a);
+    }
+}
+
+// How fast the robot goes [hypothesis]: a little faster in one state of the action on its target. The European version
+// makes up for its longer frames.
+f32 XObjChr_GetSpeedFactor(PTR(XObjChr) robot)
+{
+    f32 factor;
+
+    if (GC_FALLS_THROUGH(robot->target_action_state == 4) &&
+        GC_FALLS_THROUGH(ChrTarget_RaisesSpeed(TargetOf(robot)) != 0))
+        factor = 1.135f;
+    else
+        factor = 1.0f;
+    // version-differs: x_obj_chr_get_speed_factor (the factor is scaled by 60 / frames in a second in GGTP01)
+#if VERSION == 1
+    return GC_FMULS(factor, CHR_FDIVS(60.0f, (f32)frames_per_second));
+#else
+    return factor;
+#endif
 }
 
 // A command of the event scripts [hypothesis]: is the sound still playing? -1 yes, 0 no.
@@ -978,4 +1434,21 @@ void XObjChr_ResetSlidingValue(PTR(XObjChr) robot)
 CVecResult CJObj_GetChildTranslateCopy(RESULT_PARAMETER PTR(CJObj) object, s32 depth, PTR(const BE(s32)) path)
 {
     RETURN_CALL(CJObj_GetChildTranslate)(RESULT_ARGUMENT object, depth, path);
+}
+
+// Slot 81 of the vtable of the robot's attachments: hides one, joints included when it has them.
+void XObjAttachment_Hide(PTR(XObjAttachment) attachment)
+{
+    attachment->shown = 0;
+    if (GC_FALLS_THROUGH((attachment->status.flags & 1) != 0))
+        HSD_JObjSetFlagsAll(attachment->jobj, JOBJ_HIDDEN);
+}
+
+// --- the robot's actions --------------------------------------------------------------------------------------------
+
+// Slot 0 of the vtable of several actions: gives the action its robot, then calls the next slot, which resets it.
+void XAction_SetRobot(PTR(ChrActionBase) action, PTR(XObjChr) robot)
+{
+    action->robot = robot;
+    GC_VIRTUAL_CALL(action, EndReset)();
 }

@@ -2,7 +2,9 @@
 
 The table (`[decomp] functions`, a TSV file in games/<game>/) lists, for every decompiled function, the identifier of
 its export record (GC_DECOMP_EXPORT in the decompiled code), its module, its address in each version (one column per
-version, named in `[decomp.columns]`), its size and its status. Only names, addresses and sizes: no game data.
+version, named in `[decomp.columns]`), its size and its status. Only names, addresses and sizes: no game data. A
+function whose size is not the same in every version gives the other version's size in that version's own column
+(`[decomp.size_columns]`, the last cells of the line, left out by the rows of one size).
 
 This tool:
   * reads and checks the table (columns, one line per name, statuses). Statuses are read as tools/decomp_progress.py
@@ -19,9 +21,9 @@ This tool:
        (a) an address that <ID>-gaps.tsv gives at the level position or sized is refused unless the row's oracle
            column for that version ([decomp.oracle_columns]) is "yes" (the oracle has passed on that version); a
            level other than strong, graph, position or sized is refused;
-       (b) the row's size must equal the size of the function in that version (gap target size first, otherwise the
-           sizes the other sources give, which must agree; a transposition size only for an identical match): an
-           unknown or different size is refused, and so is a range holding another known function start of that
+       (b) the row's size for that version must equal the size of the function there (gap target size first,
+           otherwise the sizes the other sources give, which must agree; a transposition size only for an identical
+           match): an unknown or different size is refused, and so is a range holding another known function start of that
            version strictly inside it;
        (c) an address found in none of the sources is refused;
        (d) pairing: in a version other than the reference, the address must be the one that version's
@@ -80,10 +82,21 @@ class Function:
     line: int
     oracle: dict[str, bool] = field(default_factory=dict)  # version -> oracle column "yes" ([decomp.oracle_columns])
     kind: str = "listed"  # done, replaced or listed
+    sizes: dict[str, int] = field(default_factory=dict)  # version -> size, only where it differs from `size`
 
     @property
     def enabled(self) -> bool:
         return self.kind in ENABLED_KINDS
+
+    def size_in(self, version: str) -> int:
+        """Size of the original in `version` (`size` is the reference version's)."""
+        return self.sizes.get(version, self.size)
+
+    def hash_line(self, versions: list[str]) -> str:
+        """Name, module, addresses and sizes, for the fingerprints of the oracle. A row of one size gives the line it
+        gave before the size columns existed."""
+        return "\t".join([self.name, self.module, *(f"{self.addresses.get(v) or 0:08X}" for v in versions),
+                          f"{self.size:X}", *(f"{v}={s:X}" for v, s in sorted(self.sizes.items()))])
 
 
 def config(game_cfg: dict) -> tuple[Path, dict[str, str]]:
@@ -97,6 +110,18 @@ def config(game_cfg: dict) -> tuple[Path, dict[str, str]]:
         raise SystemExit(f"game.toml [decomp.columns]: one column per version expected ({sorted(versions)}), "
                          f"got {sorted(columns)}")
     return game_cfg["_dir"] / d["functions"], columns
+
+
+def size_columns(game_cfg: dict) -> dict[str, str]:
+    """{version ID: column name} of [decomp.size_columns]: the versions, other than the reference, that may have a size
+    of their own."""
+    d = game_cfg.get("decomp", {})
+    columns = dict(d.get("size_columns", {}))
+    allowed = set(d.get("columns", {})) - {d.get("reference")}
+    if not set(columns) <= allowed:
+        raise SystemExit(f"game.toml [decomp.size_columns]: versions other than the reference expected "
+                         f"({sorted(allowed)}), got {sorted(columns)}")
+    return columns
 
 
 def guest_cost_path(game_cfg: dict) -> Path | None:
@@ -173,6 +198,8 @@ def read_table(game_cfg: dict) -> list[Function]:
         return []
     sets = dc.status_sets(game_cfg.get("decomp", {}))
     oracle_cols = dc.oracle_columns(game_cfg.get("decomp", {}))
+    size_cols = size_columns(game_cfg)
+    optional = 0  # size columns at the end of the header: a row may stop before them
     header = None
     out: list[Function] = []
     seen: dict[str, int] = {}
@@ -189,8 +216,10 @@ def read_table(game_cfg: dict) -> list[Function]:
             missing = [c for c in need if c not in header]
             if missing:
                 raise SystemExit(f"{path}:{n}: missing columns {missing} (header: {header})")
+            while optional < len(header) and header[-1 - optional] in size_cols.values():
+                optional += 1
             continue
-        if len(cells) != len(header):
+        if not len(header) - optional <= len(cells) <= len(header):
             errors.append(f"{path}:{n}: {len(cells)} cells, {len(header)} columns")
             continue
         row = dict(zip(header, cells))
@@ -231,12 +260,26 @@ def read_table(game_cfg: dict) -> list[Function]:
             size = 0
         if size <= 0 or size % 4:
             errors.append(f"{path}:{n}: size {row['size']!r} must be a positive multiple of 4")
+        sizes: dict[str, int] = {}
+        for version, column in size_cols.items():
+            value = row.get(column, "").strip()
+            if value in ABSENT:
+                continue
+            try:
+                own = int(value, 0)
+            except ValueError:
+                own = 0
+            if own <= 0 or own % 4 or own == size:
+                errors.append(f"{path}:{n}: {column} {value!r} must be a positive multiple of 4 other than the size "
+                              f"column (one size in every version: leave the cell out)")
+                continue
+            sizes[version] = own
         if kind in ENABLED_KINDS:
             absent = [v for v, a in addresses.items() if a is None]
             if absent:
                 errors.append(f"{path}:{n}: {name} is {status} but has no address for {', '.join(absent)}: a "
                               f"function without an address in every version cannot be enabled (status disabled)")
-        out.append(Function(name, row["module"].strip(), addresses, size, status, n, oracle, kind))
+        out.append(Function(name, row["module"].strip(), addresses, size, status, n, oracle, kind, sizes))
     unknown = sorted(forced - set(seen))
     if unknown:
         errors.append(f"--decomp-enable: {', '.join(unknown)} not in {path.name}")
@@ -426,13 +469,15 @@ def check_sources(game_cfg: dict, version: str, f: Function, addr: int, known: K
             return (f"the {version} sources disagree on its size ("
                     f"{', '.join(f'{k} 0x{v:X}' for k, v in found.items() if v is not None)})")
         size = given.pop()
-    inside = sorted(a for (m, a) in known.sizes if m == f.module and addr < a < addr + f.size)
+    listed = f.size_in(version)
+    inside = sorted(a for (m, a) in known.sizes if m == f.module and addr < a < addr + listed)
     if inside:
-        return (f"range 0x{addr:X}+0x{f.size:X} holds another known {version} function start "
+        return (f"range 0x{addr:X}+0x{listed:X} holds another known {version} function start "
                 f"({', '.join(f'{a:X}' for a in inside[:4])})")
-    if f.size != size:
-        return (f"size 0x{f.size:X} differs from the {version} size 0x{size:X} (one size column: a function whose "
-                f"size differs between versions cannot be enabled)")
+    if listed != size:
+        column = size_columns(game_cfg).get(version)
+        return (f"size 0x{listed:X} differs from the {version} size 0x{size:X}"
+                + (f" (a size of its own goes in the column {column})" if column else ""))
     return check_pairing(game_cfg, version, f, addr, known)
 
 
@@ -1161,6 +1206,7 @@ def paired_saves_of(words: dict[int, list[int]], names: dict[int, str]) -> dict[
 ORACLE_HASHED_TOOLS = ["tools/decomp_functions.py", "tools/decomp_common.py", "tools/decomp_globals.py",
                        "tools/symbols.py", "tools/build.py",
                        "tools/patches/dolrecomp", "runtime/core/cpu", "runtime/core/hle/native_os.c",
+                       "runtime/core/hle/native_irq.c", "runtime/core/hle/guest_fibers.c",
                        "runtime/core/cmake/GcrtDecomp.cmake", "runtime/core/cmake/GcrtRecomp.cmake", "CMakeLists.txt"]
 
 
@@ -1175,6 +1221,106 @@ def thread_switching_natives(path: Path = THREAD_SWITCHING_NATIVES) -> set[str]:
         if line:
             out.add(line)
     return out
+
+
+# What decides whether a thread switches while a decompiled function calls guest code: an observation made with other
+# versions of these files says nothing about a wait today. All in ORACLE_HASHED_TOOLS, so results read against the
+# current sources come from an executable made of the current ones.
+THREAD_SWITCHING_SOURCES = ("native_os.c", "native_irq.c", "guest_fibers.c")
+OBSERVED_COLUMNS = ("version", "site", "target", "function", "label", "sources", "switching")
+
+
+def thread_switching_digest() -> str:
+    """Digest of THREAD_SWITCHING_SOURCES (runtime/core/hle), line ends normalized."""
+    import hashlib
+    h = hashlib.sha1()
+    for name in THREAD_SWITCHING_SOURCES:
+        h.update(name.encode() + b"\0" + (THREAD_SWITCHING_NATIVES.parent / name).read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return h.hexdigest()[:12]
+
+
+def observed_calls_path(game_cfg: dict) -> Path | None:
+    """[decomp] observed_calls (relative to games/<game>/), None if the key is missing."""
+    rel = game_cfg.get("decomp", {}).get("observed_calls")
+    return game_cfg["_dir"] / rel if rel else None
+
+
+def read_observed_calls(game_cfg: dict) -> list[dict]:
+    """Rows of [decomp] observed_calls, one per (version, call site, target) that the oracle saw, columns
+    OBSERVED_COLUMNS (tools/decomp_oracle.py report --record-observed writes them): `function` the row of the functions
+    table whose original holds the site, `label` and `sources` the oracle run, `switching` the
+    thread_switching_digest() of the runtime that ran it."""
+    path = observed_calls_path(game_cfg)
+    if path is None or not path.exists():
+        return []
+    _, columns = config(game_cfg)
+    header, out, errors = None, [], []
+    for n, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        cells = raw.split("\t")
+        if header is None:
+            header = tuple(cells)
+            if header != OBSERVED_COLUMNS:
+                raise SystemExit(f"{path}:{n}: columns {', '.join(OBSERVED_COLUMNS)} expected (found {cells})")
+            continue
+        row = dict(zip(OBSERVED_COLUMNS, cells))
+        try:
+            if len(cells) != len(OBSERVED_COLUMNS) or not all(cells) or row["version"] not in columns \
+                    or not re.fullmatch("[0-9a-f]{12}", row["sources"]):
+                raise ValueError
+            row["site"], row["target"] = int(row["site"], 16), int(row["target"], 16)
+        except ValueError:
+            errors.append(f"{path}:{n}: malformed row {raw[:80]!r}")
+            continue
+        out.append(row)
+    if errors:
+        raise SystemExit("Table of observed calls refused:\n  " + "\n  ".join(errors))
+    return out
+
+
+def is_indirect_call(word: int) -> bool:
+    """bctrl or blrl: a call through a register (a bctr may be a jump table: never an observed call)."""
+    return word >> 26 == 19 and word & 1 == 1 and (word >> 1) & 0x3FF in (16, 528)
+
+
+def observed_call_targets(game_cfg: dict, version: str, dol: Path,
+                          allow_stale: bool = False) -> tuple[dict[int, set[int]], set[int]]:
+    """({site: targets}, the stale sites) of [decomp] observed_calls for `version`: the targets the oracle saw
+    called there without the thread being parked. Seen, not proven: tools/build.py check_thread_switching says what
+    that allows (every target is followed, those of a stale site too: they can only refuse). Each row is checked against the program: the site is an indirect call of the original of `function`
+    and the target is a known function start of the DOL (a target in a REL is never recorded); a row that does not
+    hold refuses the build. That the oracle really ran is not checked here: a row is written by the tool, not by hand. A row made with another thread_switching_digest() is out of date; a site
+    with no other row is stale, except with `allow_stale` (an oracle build, the one that records it again)."""
+    rows = [r for r in read_observed_calls(game_cfg) if r["version"] == version]
+    if not rows:
+        return {}, set()
+    import symbols as sy  # noqa: E402
+    ranges = sy.Image.from_dol(dol).ranges
+    table = {f.name: f for f in read_table(game_cfg)}
+    known = known_entries(game_cfg, version).sizes
+    current = thread_switching_digest()
+    out: dict[int, set[int]] = {}
+    fresh: set[int] = set()
+    errors = []
+    for r in rows:
+        site, target, f = r["site"], r["target"], table.get(r["function"])
+        start = f.addresses.get(version) if f is not None and f.module == "dol" else None
+        base, blob = _code_of(ranges, site)
+        if start is None or not start <= site < start + f.size_in(version):
+            errors.append(f"{site:08X}: not in {r['function']}, a function of the functions table")
+        elif blob is None or site % 4 or not is_indirect_call(_word(blob, site - base)):
+            errors.append(f"{site:08X} in {r['function']}: not an indirect call")
+        elif ("dol", target) not in known:
+            errors.append(f"{site:08X}: target {target:08X} is not the start of a known function of the DOL")
+        else:
+            out.setdefault(site, set()).add(target)
+            if allow_stale or r["switching"] == current:
+                fresh.add(site)
+    if errors:
+        raise SystemExit(f"observed calls of {version} refused (record them again: tools/decomp_oracle.py report "
+                         "--record-observed):\n  " + "\n  ".join(errors))
+    return out, set(out) - fresh
 
 
 class ProvenTables:
@@ -1554,7 +1700,7 @@ class VirtualSources:
     def classes(self, version: str, site: int, slot: int) -> tuple[set[str], str]:
         """(static types of the objects of the calls of `slot`, where) or (empty set, why none could be read)."""
         holder = [f for f in self.rows if f.addresses.get(version) is not None
-                  and f.addresses[version] <= site < f.addresses[version] + f.size]
+                  and f.addresses[version] <= site < f.addresses[version] + f.size_in(version)]
         if len(holder) != 1:
             return set(), f"{len(holder)} rows of the functions table hold the site (one expected)"
         name = holder[0].name
@@ -2940,13 +3086,33 @@ def oracle_hash_inputs(game_cfg: dict, negative: Path | None = None) -> list[tup
     return out
 
 
+def known_size_lines(game_cfg: dict) -> list[str]:
+    """One line per known function start of each version, with the sizes its sources give (known_entries: symbol maps,
+    transposition reports, gap tables). They decide what the oracle is told of a callee's stack arguments
+    (stack_reads_of_program). The sizes as read, not the text of the files: a comment, a name or a similarity that
+    changes says nothing about a verdict. A version whose sources are missing has one line that says so (its build is
+    refused by known_entries itself)."""
+    out = []
+    for v in sorted(v["game_id"] for v in game_cfg.get("versions", [])):
+        try:
+            sizes = known_entries(game_cfg, v).sizes
+        except SystemExit:
+            out.append(f"{v} no symbol sources")
+            continue
+        for (module, address), by in sorted(sizes.items()):
+            out.append(f"{v} {module} {address:08X} {','.join(f'{s:X}' for s in sorted({s for s in by.values() if s}))}")
+    return out
+
+
 def hash_shared_inputs(h, game_cfg: dict, dolrecomp: str) -> None:
     """Adds to `h` the inputs of an oracle verdict that are not files: `dolrecomp` (dolrecomp_state), the functions
-    that never return and the globals table. Also read by tools/decomp_proof.py common_hash."""
+    that never return, the known sizes (known_size_lines) and the globals table. Also read by tools/decomp_proof.py
+    common_hash."""
     h.update(b"dolrecomp " + dolrecomp.encode() + b"\n")
     # Functions that never return ([decomp.no_return]): they decide the assertion blocks of the report.
     for name, per_version in sorted((game_cfg.get("decomp", {}).get("no_return") or {}).items()):
         h.update(f"no_return {name} {sorted((per_version or {}).items())}\n".encode())
+    h.update("\n".join(["known sizes", *known_size_lines(game_cfg), ""]).encode())
     # The globals table (tools/decomp_globals.py): the addresses the decompiled code reads and writes.
     import decomp_globals  # noqa: E402
     gpath = decomp_globals.table_path(game_cfg)
@@ -2958,7 +3124,8 @@ def oracle_sources_hash(game_cfg: dict, negative: Path | None = None) -> str:
     """SHA-1 of what an oracle verdict is about: the decompiled sources (games/<game>/decomp/src, every file), the
     oracle and gateway code (runtime/core/decomp), the wrong variants of a negative build, the tools and runtime
     files that decide the block analysis, the block hooks and how the original runs (ORACLE_HASHED_TOOLS), the state
-    of the DolRecomp checkout (dolrecomp_state), the globals table ([decomp] globals, tools/decomp_globals.py),
+    of the DolRecomp checkout (dolrecomp_state), the known function sizes (known_size_lines), the globals table
+    ([decomp] globals, tools/decomp_globals.py),
     and the name, module, addresses and size of every row of the functions table (not its status columns, which the
     promotion writes).
     Line ends are normalized (a checkout with CRLF gives the same hash). tools/build.py --oracle compiles it into the
@@ -2972,8 +3139,7 @@ def oracle_sources_hash(game_cfg: dict, negative: Path | None = None) -> str:
     hash_shared_inputs(h, game_cfg, dolrecomp_state())
     _, columns = config(game_cfg)
     for f in read_table(game_cfg):
-        h.update("\t".join([f.name, f.module, *(f"{f.addresses.get(v) or 0:08X}" for v in sorted(columns)),
-                             f"{f.size:X}"]).encode() + b"\n")
+        h.update(f.hash_line(sorted(columns)).encode() + b"\n")
     return h.hexdigest()
 
 
@@ -3030,7 +3196,7 @@ def resolve(game_cfg: dict, version: str, disc_root: Path, layout: list[dict],
     for f in functions:
         if not f.enabled:
             continue
-        addr = f.addresses[version]
+        addr, size = f.addresses[version], f.size_in(version)
         assert addr is not None  # read_table refuses an enabled function with an absent address
         located = _locate(f, addr, dol, rels)
         # Guest address of the entry (a REL row gives an offset in its module); a DOL row whose code check fails is
@@ -3046,30 +3212,30 @@ def resolve(game_cfg: dict, version: str, disc_root: Path, layout: list[dict],
             errors.append(located)
             continue
         ranges, guest = located
-        reason = check_sources(game_cfg, version, f, addr, known) or check_code(ranges, guest, f.size)
+        reason = check_sources(game_cfg, version, f, addr, known) or check_code(ranges, guest, size)
         analysis = JumpAnalysis()
-        if not reason and has_indirect_jump(ranges, guest, f.size):
+        if not reason and has_indirect_jump(ranges, guest, size):
             if f.module not in memories:
                 memories[f.module] = module_memory(game_cfg, disc_root, f.module, rels)
-            analysis = jump_analysis(memories[f.module], guest, f.size)
+            analysis = jump_analysis(memories[f.module], guest, size)
             if analysis.refused:
                 site, why = sorted(analysis.refused.items())[0]
                 reason = f"jump table of the bctr at {site:08X} not proven: {why}"
         if reason:
-            errors.append(f"{f.name} ({version} {f.module} {addr:08X}, size 0x{f.size:X}): {reason}")
+            errors.append(f"{f.name} ({version} {f.module} {addr:08X}, size 0x{size:X}): {reason}")
         if blocks is not None:
-            blocks[guest] = code_blocks(ranges, guest, f.size, analysis.tables, no_return)
+            blocks[guest] = code_blocks(ranges, guest, size, analysis.tables, no_return)
         if after_no_return is not None:
-            after_no_return[guest] = after_no_return_blocks(ranges, guest, f.size, no_return, analysis.tables)
+            after_no_return[guest] = after_no_return_blocks(ranges, guest, size, no_return, analysis.tables)
         if fpu is not None:
-            fpu[guest] = fpu_instructions(ranges, guest, f.size)
+            fpu[guest] = fpu_instructions(ranges, guest, size)
         if calls is not None:
-            calls[guest] = call_sites(ranges, guest, f.size)
+            calls[guest] = call_sites(ranges, guest, size)
         if asserts is not None:
-            asserts[guest] = assertion_blocks(ranges, guest, f.size, no_return, analysis.tables)
+            asserts[guest] = assertion_blocks(ranges, guest, size, no_return, analysis.tables)
         if words is not None and not reason:
             base, blob = _code_of(ranges, guest)
-            words[guest] = FunctionWords([_word(blob, guest - base + 4 * i) for i in range(f.size // 4)], analysis)
+            words[guest] = FunctionWords([_word(blob, guest - base + 4 * i) for i in range(size // 4)], analysis)
         out.append((guest, f))
     addresses = [a for a, _ in out]
     for a in sorted({a for a in addresses if addresses.count(a) > 1}):
@@ -3079,6 +3245,50 @@ def resolve(game_cfg: dict, version: str, disc_root: Path, layout: list[dict],
     return sorted(out, key=lambda e: e[0])
 
 
+MAX_STACK_WORDS, STACK_WORDS_UNKNOWN = 8, 15  # runtime/core/decomp/gc_abi.h max_stack_words, stack_words_unknown
+
+
+def stack_words_read(words: list[int]) -> int:
+    """Number of words of stack arguments (from 8(r1) on entry) the original (its instruction `words`) reads, up to the
+    last one: loads relative to r1, moved once by the prologue (stwu r1,-N(r1)). STACK_WORDS_UNKNOWN for a function that
+    takes the address of that area (variadic: its C++ version gets it from gc::abi::variable_arguments), for a frame
+    allocated by stwux (too large for stwu, not followed) and for more words than the gateway passes."""
+    frame = count = 0
+    for word in words:
+        op, rt, ra = word >> 26, (word >> 21) & 31, (word >> 16) & 31
+        offset = (word & 0xFFFF) - ((word & 0x8000) << 1)
+        if ra != 1:
+            continue
+        if op == 37 and rt == 1 and not frame:  # stwu r1, -N(r1)
+            frame = -offset
+            continue
+        if op == 31 and (word >> 1) & 0x3FF == 183 and rt == 1:  # stwux r1, r1, rB
+            return STACK_WORDS_UNKNOWN
+        start = offset - frame - 8
+        if start < 0:
+            continue
+        if op == 14 and rt != 1:  # addi: va_start
+            return STACK_WORDS_UNKNOWN
+        if op in (32, 34, 40, 42, 48, 50):  # lwz, lbz, lhz, lha, lfs, lfd (two words)
+            count = max(count, start // 4 + (2 if op == 50 else 1))
+    return count if count <= MAX_STACK_WORDS else STACK_WORDS_UNKNOWN
+
+
+def stack_reads_of_program(game_cfg: dict, version: str, disc_root: Path) -> dict[int, int]:
+    """{address: stack_words_read()} of every function of the DOL whose size is known in `version` (one that is not in
+    the result, a function of a REL included, is not known to the oracle: gc_oracle_stack.h)."""
+    import symbols as sy  # noqa: E402
+    ranges = sy.Image.from_dol(disc_root / game_cfg["code"]["dol"]).ranges
+    out = {}
+    for (module, address), by_source in known_entries(game_cfg, version).sizes.items():
+        sizes = {s for s in by_source.values() if s}
+        base, blob = _code_of(ranges, address)
+        if module == "dol" and len(sizes) == 1 and blob is not None:
+            size = min(sizes.pop(), base + len(blob) - address)
+            out[address] = stack_words_read([_word(blob, address - base + i) for i in range(0, size - 3, 4)])
+    return out
+
+
 def registry_source(version: str, entries: list[tuple[int, Function]], oracle: bool = False,
                     records: dict[str, str] | None = None,
                     blocks: dict[int, tuple[list[int], list[int]]] | None = None, sources_hash: str = "",
@@ -3086,7 +3296,8 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                     asserts: dict[int, list[int]] | None = None, globals: list[str] | None = None,
                     costs: dict[str, int] | None = None, paths: list[str] | None = None,
                     path_names: dict[int, str] | None = None, no_return: list[int] | None = None,
-                    file_starts: list[int] | None = None, paired: dict[int, int] | None = None) -> str:
+                    file_starts: list[int] | None = None, paired: dict[int, int] | None = None,
+                    stack_words: dict[int, int] | None = None, stack_reads: dict[int, int] | None = None) -> str:
     """C++ registration table of `version` (build folder only: it holds addresses). `oracle`: oracle build
     (tools/build.py --oracle), the table also gives the oracle each function's size, its basic blocks (`blocks`,
     code_blocks(): reachable starts, then unreachable ones marked by bit 0) and the hash of the sources
@@ -3105,7 +3316,10 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
     oracle by gcrt_decomp_oracle_no_return (a synthetic case ends at a call to one of them). `file_starts`: oracle
     builds, the addresses where an enabled function goes on in another file of the generated code
     (decomp_path_cost.file_starts_for), given by gcrt_decomp_oracle_file_starts (each heads a cost group). `paired`:
-    paired_saves_of() these functions (registration::paired_fprs), one entry each; None: nothing given back (tests)."""
+    paired_saves_of() these functions (registration::paired_fprs), one entry each; None: nothing given back (tests).
+    `stack_words`: stack_words_read() of these functions, in registration::flags: the gateway stops at start when the
+    C++ parameters leave out words the original reads; None: not checked (tests). `stack_reads`: oracle builds,
+    stack_reads_of_program(), given to the oracle by gcrt_decomp_oracle_stack_reads."""
     records = records or {}
     blocks = blocks or {}
     # Oracle builds: call_sites() (the oracle records the calls made at these instructions) and assertion_blocks()
@@ -3126,6 +3340,7 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                       "const unsigned* block_first, const unsigned* blocks, const unsigned* call_first, const unsigned* calls, "
                       "const char* sources_hash);",
                   'extern "C" void gcrt_decomp_oracle_no_return(const unsigned* addresses, unsigned count);',
+                  'extern "C" void gcrt_decomp_oracle_stack_reads(const unsigned* pairs, unsigned count);',
                   'extern "C" void gcrt_decomp_oracle_file_starts(const unsigned* addresses, unsigned count);']
     lines += ["", "namespace {"]
     if globals is not None:
@@ -3137,6 +3352,8 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
         for a, f in entries:
             uses_fpu = bool(fpu.get(a)) if fpu is not None else True
             flags = "::gc::abi::registration_uses_fpu" if uses_fpu else "::gc::abi::registration_none"
+            if stack := (stack_words or {}).get(a, 0):
+                flags += f" | ({stack}u << ::gc::abi::flag_stack_words_shift)"
             first = f"first floating-point instruction {fpu[a][0]:08X}" if fpu and fpu.get(a) else (
                 "no floating-point instruction" if fpu is not None else "not scanned")
             cost = (costs or {}).get(f.name, 0)
@@ -3150,7 +3367,7 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
         lines += ["};", "constexpr unsigned k_count = sizeof(k_table) / sizeof(k_table[0]);"]
         if oracle:
             lines.append("const unsigned k_addresses[] = {" + ", ".join(f"0x{a:08X}u" for a, _ in entries) + "};")
-            lines.append("const unsigned k_sizes[] = {" + ", ".join(f"0x{f.size:X}u" for _, f in entries) + "};")
+            lines.append("const unsigned k_sizes[] = {" + ", ".join(f"0x{f.size_in(version):X}u" for _, f in entries) + "};")
             lines.append("const char* const k_names[] = {" + ", ".join(f'"{f.name}"' for _, f in entries) + "};")
             # Basic blocks of each function (code_blocks): k_blocks[k_block_first[i] .. k_block_first[i + 1]), the
             # starts of the reachable blocks (bit 1 set for an assertion block), then the unreachable ones with bit 0
@@ -3182,6 +3399,10 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
             fs = sorted(file_starts or [])
             lines.append("const unsigned k_file_starts[] = {" + ", ".join(f"0x{x:08X}u" for x in fs + [0]) + "};")
             lines.append(f"constexpr unsigned k_file_start_count = {len(fs)};")
+            reads = sorted((stack_reads or {}).items())
+            lines.append("const unsigned k_stack_reads[] = {" + ", ".join(f"0x{a:08X}u, {n}" for a, n in reads + [(0, 0)])
+                         + "};")
+            lines.append(f"constexpr unsigned k_stack_read_count = {len(reads)};")
     else:
         lines += ["const ::gc::abi::registration* const k_table = nullptr;", "constexpr unsigned k_count = 0;"]
     lines += ["} // namespace", "",
@@ -3194,6 +3415,7 @@ def registry_source(version: str, entries: list[tuple[int, Function]], oracle: b
                      f'k_block_first, k_blocks, k_call_first, k_calls, "{sources_hash}");')
         lines.append("    gcrt_decomp_oracle_no_return(k_no_return, k_no_return_count);")
         lines.append("    gcrt_decomp_oracle_file_starts(k_file_starts, k_file_start_count);")
+        lines.append("    gcrt_decomp_oracle_stack_reads(k_stack_reads, k_stack_read_count);")
     lines += ["    gcrt_decomp_install_table(g, k_table, k_count);", "}", ""]
     return "\n".join(lines)
 
@@ -3270,7 +3492,7 @@ def main() -> int:
         if args.action == "list":
             for a, f in entries:
                 fp = f"fpu={len(fpu[a])}@{fpu[a][0]:08X}" if fpu.get(a) else "fpu=0"
-                print(f"  {a:08X} {f.size:#06x} {f.module:8} {f.status:10} {fp:16} {f.name}")
+                print(f"  {a:08X} {f.size_in(version):#06x} {f.module:8} {f.status:10} {fp:16} {f.name}")
     return 1 if args.strict and parity["refused"] else 0
 
 

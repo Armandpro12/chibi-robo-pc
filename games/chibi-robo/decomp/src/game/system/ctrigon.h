@@ -1,4 +1,4 @@
-// Types of game/system/ctrigon.cpp: how the vertices of a display list are described.
+// Types of game/system/ctrigon.cpp: how the vertices of a display list are described, and what sorts triangles.
 //
 // One header for two compilers (runtime/core/decomp/gcsrc.h). HSD_VtxDescList and the attribute names are the ones of
 // sysdolphin/baselib/pobj.h, which the original compiler cannot include from this folder. Written from the disassembly
@@ -6,7 +6,8 @@
 #ifndef GAME_SYSTEM_CTRIGON_H
 #define GAME_SYSTEM_CTRIGON_H
 
-#include "decomp/gcsrc.h"
+#include "cfile.h"
+#include "../game.h"
 
 // How one attribute of a vertex is given (0x18 bytes); a list of them ends with the attribute GX_VA_NULL.
 struct HSD_VtxDescList {
@@ -15,6 +16,21 @@ struct HSD_VtxDescList {
     BE(u8) fields_not_used_here[4];
     BE(s32) comp_type; // format of the components, here of a colour
     BE(u8) fields_not_used_here_b[8];
+};
+
+// The three vertices of a triangle.
+struct TriangleCorners {
+    Vec vertices[3];
+};
+
+// Triangles given one at a time, and how many of them were kept [hypothesis].
+struct TriangleFilter {
+    BE(u8) fields_not_used_here[0xC];
+    // Writes the vertices of the current triangle.
+    GC_FUNCTION_POINTER(void, get_vertices, (PTR(TriangleFilter) self, PTR(Vec) vertices));
+    BE(u8) fields_not_used_here_b[0x24 - 0x10];
+    BE(u32) accepted_count;
+    BE(u32) rejected_count;
 };
 
 // Attributes of a vertex (GXAttr of the SDK).

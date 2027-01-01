@@ -153,6 +153,16 @@ void install(GcrtCpu* g, const registration* table, unsigned count) {
             std::fflush(stderr);
             std::abort();
         }
+        // A parameter forgotten: the original reads a word of its stack arguments that the C++ function does not take.
+        if (stack_words_of(r.flags) > stack_words_of(r.record->flags)) {
+            std::fprintf(stderr, "gc_abi: %s (%08X): the original reads %u words of stack arguments, the C++ "
+                                 "parameters hold %u (15: variable arguments): stopping\n", r.record->name,
+                         static_cast<unsigned>(r.address),
+                         static_cast<unsigned>(stack_words_of(r.flags)),
+                         static_cast<unsigned>(stack_words_of(r.record->flags)));
+            std::fflush(stderr);
+            std::abort();
+        }
     }
     // Guest cost of each function (registration::guest_cost_256ths, gc_abi.h "Guest time"), kept in the function's own
     // state (export_record::cost) so that a call charges it without a lookup. GCRT_DECOMP_GUEST_COST=0, read in every
@@ -575,6 +585,17 @@ u32 guest_frame::reserve(u32 size) {
         low_ = entry_r1_ & ~7u;
     }
     low_ = (low_ - size) & ~7u;
+    slots_[count_++] = slot{nullptr, nullptr, low_, size};
+    return low_;
+}
+
+u32 guest_frame::reserve_at(u32 size, u32 below_entry) {
+    if (count_ != 0 || entered_ || below_entry < size || below_entry % 4 != 0)
+        gc::detail::fault("gc_abi: a local placed as in the original's frame must be the frame's only slot, whole under "
+                          "the entry r1",
+                          below_entry, size);
+    entry_r1_ = detail::current_cpu()->state.gpr[1];
+    low_ = entry_r1_ - below_entry;
     slots_[count_++] = slot{nullptr, nullptr, low_, size};
     return low_;
 }

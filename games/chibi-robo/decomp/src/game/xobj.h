@@ -2,7 +2,7 @@
 #ifndef GAME_XOBJ_H
 #define GAME_XOBJ_H
 
-#include "game.h"
+#include "main_game.h"
 
 // The fields this unit reaches of HSD records that sysdolphin/baselib/dobj.h and mobj.h describe whole (the
 // original compiler does not find these headers' own includes from this folder).
@@ -36,5 +36,23 @@ struct BoxCorners {
 struct QuadCorners {
     Vec corners[QUAD_CORNER_COUNT];
 };
+
+// The edge of an object's shadow: a strip of triangles around it, two points for each of its 12 sides, and the first
+// two again.
+struct ColoredVertex {
+    Vec position;
+    BE(u32) color; // red, green, blue, alpha
+};
+#define SHADOW_SIDE_COUNT 12
+struct ShadowEdgePoints {
+    ColoredVertex inner;
+    ColoredVertex outer;
+};
+struct ShadowEdge {
+    ShadowEdgePoints points[SHADOW_SIDE_COUNT + 1];
+};
+
+#define OBJECT_STATUS_SHADOW 0x8                      // the object has a shadow [hypothesis]
+#define OBJECT_STATUS_ANIMATED 0x0008000000000000ULL // cleared when the object loses its animation [hypothesis]
 
 #endif // GAME_XOBJ_H

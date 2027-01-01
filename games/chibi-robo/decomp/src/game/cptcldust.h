@@ -13,6 +13,19 @@ struct ParticleSet {
     PTR(BE(u8)) particles;
     BE(s32) stride;
     BE(s32) count;
+    BE(s32) word_0c; // cleared by ParticleSet_Init, role not known yet
+};
+
+// A particle seen by ParticleSet_Init: the classes derived from CPtclOne each have their own slot 1.
+class ParticleWithReset {
+public:
+    BE(u8) fields_not_used_here[0x4C];
+    GC_VTABLE_POINTER
+
+#if GC_ORIGINAL_COMPILER
+    virtual ~ParticleWithReset();
+#endif
+    GC_VIRTUAL(Reset, 1) void Reset(); // [hypothesis on the name]
 };
 
 #endif

@@ -7,16 +7,11 @@
 
 #include "xobjs.h"
 
-class CInterfaceCameraAction : public CCameraAction {
-public:
-    GC_VTABLE_POINTER
-
-    GC_CONSTRUCTOR(CInterfaceCameraAction)
-    {
-        GC_SET_VTABLE(CInterfaceCameraAction_vtable);
-    }
-    GAME_DESTRUCTOR(CInterfaceCameraAction)
-};
+// The class is in game.h; its constructor is here because, under clang, it needs the companion's vtable.
+inline GC_CONSTRUCTOR_OF(CInterfaceCameraAction)
+{
+    GC_SET_VTABLE(CInterfaceCameraAction_vtable);
+}
 
 class CCameraActionLadr : public CInterfaceCameraAction {
 public:

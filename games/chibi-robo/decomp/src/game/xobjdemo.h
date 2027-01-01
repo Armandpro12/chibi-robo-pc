@@ -7,6 +7,12 @@
 
 #include "main_game.h"
 
+#if GC_ORIGINAL_COMPILER
+typedef signed long long s64;
+#else
+using gc::s64;
+#endif
+
 class XObjDemo : public XObj {
 public:
     BE(s32) word_980; // reset to 0, 0, -1 and 0; roles not known yet
@@ -24,7 +30,9 @@ public:
 struct CardScreen {
     BE(u8) fields_not_used_here[4];
     BE(s32) state;
-    BE(u8) fields_not_used_here_b[0x37CC - 8];
+    BE(u8) fields_not_used_here_b[0x37A8 - 8];
+    BE(s32) selects_latest; // not zero: the slot of the latest save is selected first [hypothesis on the name]
+    BE(u8) fields_not_used_here_e[0x37CC - 0x37AC];
     BE(f32) message_offset; // set with a message's state; role not known yet
     BE(s32) card_free_files;
     BE(s32) card_free_blocks;
@@ -58,6 +66,20 @@ struct SaveSlotSummary {
     BE(s32) word_40;
     BE(u8) has_word_a8;
     BE(u8) fields_not_used_here_b[3];
+};
+
+// A date, as the console's library divides it (OSCalendarTime, public name).
+struct OSCalendarTime {
+    BE(s32) sec;
+    BE(s32) min;
+    BE(s32) hour;
+    BE(s32) mday;
+    BE(s32) mon;
+    BE(s32) year;
+    BE(s32) wday;
+    BE(s32) yday;
+    BE(s32) msec;
+    BE(s32) usec;
 };
 
 // A pointer to a member function, as the original compiler stores it.

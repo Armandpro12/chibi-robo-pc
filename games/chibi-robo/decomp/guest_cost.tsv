@@ -7,7 +7,7 @@
 # it makes, charged where they run); a whole number when every call costs the same, otherwise the mean to 4 decimals
 # (the gateway charges it in 1/256 cycle and carries the remainder: a mean is off by at most 1/512 cycle per call).
 # Numbers about the game's code only, like the size column of functions.tsv. Path-dependent originals (least and most
-# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01), l4m3-o1 (mobj_setup_tev: load-game), fibd-o1 (mobj_release: new-game and load-game in GGTE01, new-game in GGTP01, with hsd_mobj_remove left recompiled so that its calls reach the comparison); mobj_info_init: the constant cost of its original's path graph (tools/decomp_path_cost.py, checked by tools/build.py), never called outside another comparison. l5m1-o1 (rows of aobj.c, lot 5 M1: new-game then load-game); hsd_aobj_free: called only by the decompiled HSD_AObjRemove (a direct call, never through the oracle), so never measured: its cell is the cycles of its path graph for a non-null animation (10..14, tools/decomp_path_cost.py), charged only after a path error since the gateway walks its graph. Lot 5 M2 (dobj.c): l5m2-o2 (load-game, which runs new-game first, US and PAL); dobj_release and dobj_info_init: the constant cost of their original's path graph (never called outside another comparison). Lot 6 M1b (texp.c): l6m1b-o1 (load-game, which runs new-game first, US and PAL) for the six rows of texp.c enabled then. Lot 6 M1c/M1e (texpdag.c): l6m1c-o2 and l6m1e-o1 (GGTE01) / l6m1e-o1p (GGTP01), load-game; Lot 6 M1f (texp.c): l6m1f-o2 (GGTE01) and l6m1f-o2p (GGTP01), load-game. Lot 6 M2 (class.c): l6m2b-o1 (GGTE01) and l6m2b-o1p (GGTP01), load-game, which runs new-game first; hsd_class_info_init: never called outside another comparison, its cost (39) is the constant cost of its original's path graph. Lot 6 M2c: get_memory_entry from l6m2c-o1 (GGTE01) and l6m2c-o1p (GGTP01), load-game, measured with its decompiled callers (hsd_alloc_mem_piece, hsd_free_mem_piece, hsd_class_destroy) left recompiled so that its calls reach the comparison; those three from l6m2b-o1 and l6m2b-o1p. Track B (ForeachAnim, aobj.c): hsd_foreach_anim from trbt-o1 (5 scenarios, 979 calls per version, the same cost on every call); cobj/lobj/dobj/jobj_foreach_anim: never called by any scenario, so never measured: their cell is the cycles of the shortest entry-to-return path of their original's graph (tools/decomp_path_cost.py, the path of a null object), charged only after a path error since the gateway walks their graph. Lot 7 (wobj.c): wobj_load, hsd_wobj_init, hsd_wobj_alloc from l7b-o1 (title-boot); wobj_release and wobj_info_init from l7c-o1 (load-game, which runs new-game first, US and PAL), measured with their decompiled callers left recompiled; the same label gives the rows of class.c enabled in lot 7 (hsd_init_class_info, hsd_class_alloc, hsd_is_descendant_of), and those of texp.c and texpdag.c (hsd_texp_free_list, hsd_texp_color_in_sub, hsd_texp_setup_tev, texpdag_assign_reg, texpdag_calc_distance); hsd_texp_make_dag from l7c-o2 (load-game, US and PAL). Lot 8 (the other HSD base units, from tobj.c to jobj.c): l8t-o1 (5 scenarios) and l8tx1 to l8tx15 (load-game, their decompiled callers left recompiled), US and PAL; obj_info_init: never called by any scenario, its cost (18) is the constant cost of its original's path graph.
+# of one call differ) are listed below the table: their charge is a mean, exact only on average. Measured on: mpt-o1, mpu-o1 (rows from earlier branches), l3t-o1 (rows of lot 3), l4m1-o1 (rows of lot 4: load-game, and the part of new-game before its stop in GGTE01), l4m3-o1 (mobj_setup_tev: load-game), fibd-o1 (mobj_release: new-game and load-game in GGTE01, new-game in GGTP01, with hsd_mobj_remove left recompiled so that its calls reach the comparison); mobj_info_init: the constant cost of its original's path graph (tools/decomp_path_cost.py, checked by tools/build.py), never called outside another comparison. l5m1-o1 (rows of aobj.c, lot 5 M1: new-game then load-game); hsd_aobj_free: called only by the decompiled HSD_AObjRemove (a direct call, never through the oracle), so never measured: its cell is the cycles of its path graph for a non-null animation (10..14, tools/decomp_path_cost.py), charged only after a path error since the gateway walks its graph. Lot 5 M2 (dobj.c): l5m2-o2 (load-game, which runs new-game first, US and PAL); dobj_release and dobj_info_init: the constant cost of their original's path graph (never called outside another comparison). Lot 6 M1b (texp.c): l6m1b-o1 (load-game, which runs new-game first, US and PAL) for the six rows of texp.c enabled then. Lot 6 M1c/M1e (texpdag.c): l6m1c-o2 and l6m1e-o1 (GGTE01) / l6m1e-o1p (GGTP01), load-game; Lot 6 M1f (texp.c): l6m1f-o2 (GGTE01) and l6m1f-o2p (GGTP01), load-game. Lot 6 M2 (class.c): l6m2b-o1 (GGTE01) and l6m2b-o1p (GGTP01), load-game, which runs new-game first; hsd_class_info_init: never called outside another comparison, its cost (39) is the constant cost of its original's path graph. Lot 6 M2c: get_memory_entry from l6m2c-o1 (GGTE01) and l6m2c-o1p (GGTP01), load-game, measured with its decompiled callers (hsd_alloc_mem_piece, hsd_free_mem_piece, hsd_class_destroy) left recompiled so that its calls reach the comparison; those three from l6m2b-o1 and l6m2b-o1p. Track B (ForeachAnim, aobj.c): hsd_foreach_anim from trbt-o1 (5 scenarios, 979 calls per version, the same cost on every call); cobj/lobj/dobj/jobj_foreach_anim: never called by any scenario, so never measured: their cell is the cycles of the shortest entry-to-return path of their original's graph (tools/decomp_path_cost.py, the path of a null object), charged only after a path error since the gateway walks their graph. Lot 7 (wobj.c): wobj_load, hsd_wobj_init, hsd_wobj_alloc from l7b-o1 (title-boot); wobj_release and wobj_info_init from l7c-o1 (load-game, which runs new-game first, US and PAL), measured with their decompiled callers left recompiled; the same label gives the rows of class.c enabled in lot 7 (hsd_init_class_info, hsd_class_alloc, hsd_is_descendant_of), and those of texp.c and texpdag.c (hsd_texp_free_list, hsd_texp_color_in_sub, hsd_texp_setup_tev, texpdag_assign_reg, texpdag_calc_distance); hsd_texp_make_dag from l7c-o2 (load-game, US and PAL). Lot 8 (the other HSD base units, from tobj.c to jobj.c): l8t-o1 (5 scenarios) and l8tx1 to l8tx15 (load-game, their decompiled callers left recompiled), US and PAL; obj_info_init: never called by any scenario, its cost (18) is the constant cost of its original's path graph. Batches 12 (first part) and 13, and the functions reopened with them: l13o (5 scenarios), l13oplay (party, house-exit) and l13ox1 to l13ox14 (load-game, some decompiled callers left recompiled), US and PAL; save_manager_read_save_to and save_manager_read_save: never compared by any scenario, so never measured: the cycles of the shortest entry-to-return path of their original's graph (tools/decomp_path_cost.py), charged only after a path error since the gateway walks their graph.
 name	GGTP01	GGTE01
 mode_owner_is_mode_in_effect	9	9
 state_cell_is_state_active	6.0280	6.0318
@@ -903,6 +903,144 @@ sinit_msg2_cpp	20	20
 hsd_synth_sfx_compute_mix	236.4163	240.6160
 ps_setup_tev	15.2590	15.2567
 ps_create_generator_from_bank	202.6228	202.6246
+c_vec_scale	33	33
+hsd_pad_renew_raw_status	159.1569	159.2893
+draw_shape_anim	300310.0112	302473.0093
+cgx_pixel_init	87	87
+c_sprite_draw_texture	52	52
+draw_context_set_scale	5	5
+draw_context_draw_vertex_arrays	112	112
+draw_context_init_channel	74.5641	74.5641
+draw_context_init_tev	84	84
+draw_context_init_pixel	88	88
+draw_context_init	607	607
+save_slot_is_valid	101	101
+save_manager_open_save	54.9412	54.9412
+save_manager_probe_card	10	10
+save_manager_get_saved_stage	3	3
+save_manager_poll_thread	15.0078	15.0098
+save_manager_init	28	28
+c_circle_init	87	87
+primitive_transform_init	73	73
+c_tex_obj_init_from_entry	72.0021	72
+particle_set_init	679.5455	679.5455
+x_obj_remove_animation	21	21
+cam_info_set_update_area	1924	1924
+cam_info_set_find_areas	2293.6816	1879.2787
+cam_info_set_find_flagged_area	1909	1906
+cam_info_set_update_distance	26.1020	26.0988
+stage_set_background_color	25	25
+c_menu_load_texture	248	248
+menu_cursor_reset	9	9
+menu_status_init	30	30
+menu_item_init	30	30
+menu_stage_select_init	25	25
+menu_draw_time	1160	1160
+menu_draw_number	1167.9019	1167.9426
+menu_save_init	30	30
+menu_get_text	10	10
+menu_record_state_is_not_one	6	6
+menu_record_reset	17	17
+menu_pc_init	31	31
+menu_is_file_flag_set	23	23
+c_scrn_wipe_tex_draw	42	42
+c_scrn_wipe_start	185.7368	191.3158
+c_scrn_wipe_start_one_color	102	102
+c_scrn_color_draw	71.8324	67.7342
+c_pad_one_init	16	16
+c_camera_set_vec_c4_from	16	16
+c_interpolation_ease_in_out_update_times	47.3916	47.7890
+c_sprite_init	88	88
+c_tile_init	87	87
+primitive_init	73	73
+pad_set_update	87	87
+pad_set_init	91	91
+cx_obj_intp_update_scale	19.2763	19.2773
+cx_obj_intp_update_translate	19.2763	19.2773
+cx_obj_intp_update_rotation	19.2762	19.2771
+cx_obj_set_jobj	53	53
+cx_obj_intp_reset	59	59
+screen_noise_update	163.5831	163.5453
+screen_outline_init	95	95
+screen_blur_update	11	11
+screen_blur_init	51	51
+triangle_filter_accepts	106.3903	106.3903
+tobj_make_texp	126.4122	126.4122
+display_particle_with_app_srt	226.9678	227.3404
+message_text_init	18432	18432
+x_obj_attachment_reset_state	15	15
+x_obj_plug_reset	113.2344	113.2344
+chr_action_reset	59	59
+chr_action_leave_state2_or5_or16	14	14
+chr_action_leave_state4_or12_or15	19.0189	19.0445
+chr_action_release_target	33	33
+keyed_values_read_items	209	209
+keyed_values_read_stage	76.7500	76.7500
+keyed_values_update	14	14
+keyed_values_init	25	25
+spin_effect_update	25.4364	25.2470
+x_obj_chr_get_floor_kind	87.4297	86.9283
+x_obj_chr_set_part_hidden	81.6667	81.6667
+x_obj_chr_set_three_parts_hidden	450.7365	452.8316
+x_obj_chr_get_speed_factor	39.0006	12.0037
+x_obj_attachment_hide	20	20
+x_action_set_robot	14	14
+c_camera_action_map_get_word44	2	2
+c_camera_action_chase_reset_numbers	5	5
+c_camera_action_evt_start	59	59
+c_camera_action_evt_list_interpolations	37	37
+c_camera_action_scroll2_set_record	13	13
+c_camera_action_scroll2_clear_tables	584	584
+c_camera_action_eye_no_op5	1	1
+c_camera_action_anim_set_object	13.9211	13.9211
+c_camera_action_anim_forget_object	3	3
+x_obj_spider_small_reset_fields	186	186
+x_obj_spider_small_reset_state	741	741
+evt_command_end	24.7186	24.7017
+evt_command_call_entry	30	30
+evt_command_call_place	23	23
+evt_reset	133.4828	129.6667
+c_evt_data_find_object	42.3962	42.5878
+x_obj_actor_toy_reset_action	339.3867	339.3867
+x_obj_actor_toy_reset	48.7756	48.7756
+x_obj_actor_toy_reset_state	27	27
+info_point_reset	62.3333	62.3333
+hud_clock_show	49.2826	49.2826
+hud_state_draw_scan_lines	42	42
+hud_state_get_icon_position	25	25
+hud_state_reset	172	172
+c_motion_control_camera_get_fov_ratio	42	42
+c_motion_control_camera_is_action	11	11
+c_motion_control_camera_call_action_slot6	16	16
+x_obj_actor3_reset_state	9	9
+x_obj_actor3_reset	14	14
+x_obj_actor3_reset_fields	114.9874	114.9874
+x_obj_actor3_update_display_request	18.0017	18.0017
+x_obj_actor3_update_item_count	37	37
+x_obj_actor3_update_rank_request	16	16
+x_obj_h_box_draw_shadow	18	18
+x_obj_h_box_reset	26	26
+x_obj_h_box_reset_state	14	14
+card_screen_check_read_all	158.4375	158.4375
+c_camera_action_map_set_angles_from_target	95.9513	95.9569
+c_camera_action_map_find_area	116.0031	115.7983
+find_box_hits	1485	1485
+notice_screen_draw	106.3403	117.7041
+microphone_measure_level	42	42
+c_game_draw_movie	35	35
+c_camera_set_vec_a4_from	16	16
+fb_subwin_update	10	10
+c_camera_set_vec94_from	16	16
+c_camera_action_set_vec_a_from	16	16
+c_camera_action_set_vec_b_from	16	16
+c_camera_action_set_vec_c_from	16	16
+c_vector_ease_in_out_interpolation_update_steps	51.0100	51.0084
+c_vector_ease_in_out_interpolation_get_value	51	51
+c_interpolation_ease_out_divide_update_steps	48.3912	48.2303
+scene_lights_init_second_set	55	55
+scene_lights_init_main_set	121	121
+save_manager_read_save_to	53	53
+save_manager_read_save	55	55
 # Not measured (batches 9 to 11): the 19 rows from hsd_id_init_alloc_data to hsd_robj_alloc. No scenario calls them
 # (cobj_release: not in GGTE01). Computed by tools/decomp_path_cost.py: the constant cost of the original or, when it
 # depends on the path, its cheapest path (as the *_foreach_anim rows); the gateway then charges the path really taken.
@@ -1391,3 +1529,94 @@ ps_create_generator_from_bank	202.6228	202.6246
 #   ps_setup_tev GGTE01: 15..50 cycles per call, mean 15.2567 over 8032427 calls
 #   ps_create_generator_from_bank GGTP01: 187..278 cycles per call, mean 202.6228 over 562 calls
 #   ps_create_generator_from_bank GGTE01: 187..278 cycles per call, mean 202.6246 over 562 calls
+#   hsd_pad_renew_raw_status GGTP01: 144..195 cycles per call, mean 159.1569 over 12332 calls
+#   hsd_pad_renew_raw_status GGTE01: 144..195 cycles per call, mean 159.2893 over 9510 calls
+#   draw_shape_anim GGTP01: 300310..300315 cycles per call, mean 300310.0112 over 14685 calls
+#   draw_shape_anim GGTE01: 302473..302478 cycles per call, mean 302473.0093 over 17721 calls
+#   cgx_pixel_init GGTP01: 86..88 cycles per call, mean 87.0000 over 4 calls
+#   cgx_pixel_init GGTE01: 86..88 cycles per call, mean 87.0000 over 4 calls
+#   draw_context_init_channel GGTP01: 70..100 cycles per call, mean 74.5641 over 78 calls
+#   draw_context_init_channel GGTE01: 70..100 cycles per call, mean 74.5641 over 78 calls
+#   save_manager_open_save GGTP01: 53..70 cycles per call, mean 54.9412 over 34 calls
+#   save_manager_open_save GGTE01: 53..70 cycles per call, mean 54.9412 over 34 calls
+#   save_manager_poll_thread GGTP01: 15..23 cycles per call, mean 15.0078 over 160651 calls
+#   save_manager_poll_thread GGTE01: 15..23 cycles per call, mean 15.0098 over 127377 calls
+#   c_tex_obj_init_from_entry GGTP01: 72..79 cycles per call, mean 72.0021 over 12386636 calls
+#   particle_set_init GGTP01: 665..825 cycles per call, mean 679.5455 over 1122 calls
+#   particle_set_init GGTE01: 665..825 cycles per call, mean 679.5455 over 1122 calls
+#   cam_info_set_find_areas GGTP01: 56..10679 cycles per call, mean 2293.6816 over 669 calls
+#   cam_info_set_find_areas GGTE01: 56..10679 cycles per call, mean 1879.2787 over 757 calls
+#   cam_info_set_update_distance GGTP01: 26..101 cycles per call, mean 26.1020 over 3021 calls
+#   cam_info_set_update_distance GGTE01: 26..101 cycles per call, mean 26.0988 over 3116 calls
+#   menu_draw_number GGTP01: 999..1713 cycles per call, mean 1167.9019 over 23435 calls
+#   menu_draw_number GGTE01: 999..1713 cycles per call, mean 1167.9426 over 23340 calls
+#   c_scrn_wipe_start GGTP01: 54..258 cycles per call, mean 185.7368 over 152 calls
+#   c_scrn_wipe_start GGTE01: 106..238 cycles per call, mean 191.3158 over 152 calls
+#   c_scrn_color_draw GGTP01: 40..140 cycles per call, mean 71.8324 over 286672 calls
+#   c_scrn_color_draw GGTE01: 40..140 cycles per call, mean 67.7342 over 228154 calls
+#   c_interpolation_ease_in_out_update_times GGTP01: 34..50 cycles per call, mean 47.3916 over 2786 calls
+#   c_interpolation_ease_in_out_update_times GGTE01: 34..50 cycles per call, mean 47.7890 over 3171 calls
+#   cx_obj_intp_update_scale GGTP01: 19..27 cycles per call, mean 19.2763 over 10867850 calls
+#   cx_obj_intp_update_scale GGTE01: 19..27 cycles per call, mean 19.2773 over 10862864 calls
+#   cx_obj_intp_update_translate GGTP01: 19..27 cycles per call, mean 19.2763 over 10867850 calls
+#   cx_obj_intp_update_translate GGTE01: 19..27 cycles per call, mean 19.2773 over 10862864 calls
+#   cx_obj_intp_update_rotation GGTP01: 19..27 cycles per call, mean 19.2762 over 10357430 calls
+#   cx_obj_intp_update_rotation GGTE01: 19..27 cycles per call, mean 19.2771 over 10362884 calls
+#   screen_noise_update GGTP01: 27..300 cycles per call, mean 163.5831 over 54193 calls
+#   screen_noise_update GGTE01: 27..302 cycles per call, mean 163.5453 over 54326 calls
+#   triangle_filter_accepts GGTP01: 44..123 cycles per call, mean 106.3903 over 66070 calls
+#   triangle_filter_accepts GGTE01: 44..123 cycles per call, mean 106.3903 over 66070 calls
+#   tobj_make_texp GGTP01: 112..133 cycles per call, mean 126.4122 over 148317 calls
+#   tobj_make_texp GGTE01: 112..133 cycles per call, mean 126.4122 over 148316 calls
+#   display_particle_with_app_srt GGTP01: 217..359 cycles per call, mean 226.9678 over 7276691 calls
+#   display_particle_with_app_srt GGTE01: 217..359 cycles per call, mean 227.3404 over 7351373 calls
+#   x_obj_plug_reset GGTP01: 65..182 cycles per call, mean 113.2344 over 192 calls
+#   x_obj_plug_reset GGTE01: 65..182 cycles per call, mean 113.2344 over 192 calls
+#   chr_action_leave_state4_or12_or15 GGTP01: 19..54 cycles per call, mean 19.0189 over 54198 calls
+#   chr_action_leave_state4_or12_or15 GGTE01: 19..71 cycles per call, mean 19.0445 over 54331 calls
+#   keyed_values_read_stage GGTP01: 73..78 cycles per call, mean 76.7500 over 8 calls
+#   keyed_values_read_stage GGTE01: 73..78 cycles per call, mean 76.7500 over 8 calls
+#   spin_effect_update GGTP01: 25..125 cycles per call, mean 25.4364 over 54199 calls
+#   spin_effect_update GGTE01: 25..75 cycles per call, mean 25.2470 over 54332 calls
+#   x_obj_chr_get_floor_kind GGTP01: 23..185 cycles per call, mean 87.4297 over 54199 calls
+#   x_obj_chr_get_floor_kind GGTE01: 23..185 cycles per call, mean 86.9283 over 54332 calls
+#   x_obj_chr_set_part_hidden GGTP01: 27..191 cycles per call, mean 81.6667 over 105 calls
+#   x_obj_chr_set_part_hidden GGTE01: 27..191 cycles per call, mean 81.6667 over 105 calls
+#   x_obj_chr_set_three_parts_hidden GGTP01: 44..471 cycles per call, mean 450.7365 over 759 calls
+#   x_obj_chr_set_three_parts_hidden GGTE01: 44..471 cycles per call, mean 452.8316 over 849 calls
+#   x_obj_chr_get_speed_factor GGTP01: 39..43 cycles per call, mean 39.0006 over 108080 calls
+#   x_obj_chr_get_speed_factor GGTE01: 12..17 cycles per call, mean 12.0037 over 108396 calls
+#   x_obj_attachment_hide GGTP01: 19..22 cycles per call, mean 20.0000 over 36 calls
+#   x_obj_attachment_hide GGTE01: 19..22 cycles per call, mean 20.0000 over 36 calls
+#   c_camera_action_anim_set_object GGTP01: 13..14 cycles per call, mean 13.9211 over 38 calls
+#   c_camera_action_anim_set_object GGTE01: 13..14 cycles per call, mean 13.9211 over 38 calls
+#   evt_command_end GGTP01: 22..60 cycles per call, mean 24.7186 over 725 calls
+#   evt_command_end GGTE01: 22..60 cycles per call, mean 24.7017 over 724 calls
+#   evt_reset GGTP01: 19..185 cycles per call, mean 133.4828 over 29 calls
+#   evt_reset GGTE01: 19..185 cycles per call, mean 129.6667 over 30 calls
+#   c_evt_data_find_object GGTP01: 12..69 cycles per call, mean 42.3962 over 371 calls
+#   c_evt_data_find_object GGTE01: 12..69 cycles per call, mean 42.5878 over 393 calls
+#   x_obj_actor_toy_reset_action GGTP01: 327..340 cycles per call, mean 339.3867 over 75 calls
+#   x_obj_actor_toy_reset_action GGTE01: 327..340 cycles per call, mean 339.3867 over 75 calls
+#   x_obj_actor_toy_reset GGTP01: 44..50 cycles per call, mean 48.7756 over 566 calls
+#   x_obj_actor_toy_reset GGTE01: 44..50 cycles per call, mean 48.7756 over 566 calls
+#   info_point_reset GGTP01: 61..65 cycles per call, mean 62.3333 over 6 calls
+#   info_point_reset GGTE01: 61..65 cycles per call, mean 62.3333 over 6 calls
+#   hud_clock_show GGTP01: 10..1807 cycles per call, mean 49.2826 over 46 calls
+#   hud_clock_show GGTE01: 10..1807 cycles per call, mean 49.2826 over 46 calls
+#   x_obj_actor3_reset_fields GGTP01: 114..116 cycles per call, mean 114.9874 over 1900 calls
+#   x_obj_actor3_reset_fields GGTE01: 114..116 cycles per call, mean 114.9874 over 1900 calls
+#   x_obj_actor3_update_display_request GGTP01: 18..36 cycles per call, mean 18.0017 over 52999 calls
+#   x_obj_actor3_update_display_request GGTE01: 18..36 cycles per call, mean 18.0017 over 53101 calls
+#   card_screen_check_read_all GGTP01: 75..216 cycles per call, mean 158.4375 over 32 calls
+#   card_screen_check_read_all GGTE01: 75..216 cycles per call, mean 158.4375 over 32 calls
+#   c_camera_action_map_set_angles_from_target GGTP01: 95..96 cycles per call, mean 95.9513 over 1274 calls
+#   c_camera_action_map_set_angles_from_target GGTE01: 95..96 cycles per call, mean 95.9569 over 1438 calls
+#   c_camera_action_map_find_area GGTP01: 116..117 cycles per call, mean 116.0031 over 637 calls
+#   c_camera_action_map_find_area GGTE01: 113..117 cycles per call, mean 115.7983 over 719 calls
+#   notice_screen_draw GGTP01: 20..526 cycles per call, mean 106.3403 over 134671 calls
+#   notice_screen_draw GGTE01: 35..526 cycles per call, mean 117.7041 over 107416 calls
+#   c_vector_ease_in_out_interpolation_update_steps GGTP01: 51..60 cycles per call, mean 51.0100 over 14347 calls
+#   c_vector_ease_in_out_interpolation_update_steps GGTE01: 51..60 cycles per call, mean 51.0084 over 17092 calls
+#   c_interpolation_ease_out_divide_update_steps GGTP01: 34..50 cycles per call, mean 48.3912 over 680 calls
+#   c_interpolation_ease_out_divide_update_steps GGTE01: 34..50 cycles per call, mean 48.2303 over 725 calls

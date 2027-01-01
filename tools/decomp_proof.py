@@ -21,10 +21,12 @@ it is because the signatures of tools/sdksig.py and the transpositions of tools/
   unknown  the comparison could not be made (no address in a version, disc not extracted, range outside the code)
 Never read `same` as "the same behavior", and read the share of `differs` as a floor: see PARITY_IGNORES. REL rows are
 compared in the REL files, relocations not applied (the words they fill hold zeroes), without the constants.
-  A `differs` asks for a version condition in the C++ (a comment `version-differs: <name>` in the row's source unit: the
-file of its export and the headers it includes, which is how this tool finds it) or a reason in the table below; without
-one it is a warning, and so is an `unknown` on an enabled row. check --parity --strict refuses them on enabled rows,
-except an `unknown` that only says a disc is not extracted (notes/decisions.md, 2026-11-02).
+  A `differs` asks for a version condition in the C++ (a comment `version-differs: <name>` in the row's source unit:
+the file of its export and the headers it includes, which is how this tool finds it; `#if VERSION == N` (or !=) must
+come right after the comment, with nothing but other comment lines between them, or the comment does not count; what
+the condition changes is the author's word, as a reason is) or a reason in the table below; without one it is a
+warning, and so is an `unknown` on an enabled row. check --parity --strict refuses them on enabled rows, except an
+`unknown` that only says a disc is not extracted (notes/decisions.md, 2026-11-02).
   [decomp] version_parity (optional, relative to games/<game>/) names a tracked table, with no game data: one line per
 row, columns `name`, `batch` and `reason` ("-" or empty = none). A row that is not in it has no known batch.
 
@@ -35,7 +37,8 @@ function and version:
   unit    SHA-256 of the row (name, module, address in that version, size) and of the function's source unit: the file
           that holds its GC_DECOMP_EXPORT and the headers it includes from the decompiled folders, transitively
   common  SHA-1 of what every function shares: oracle_hash_inputs of tools/decomp_functions.py without the units and
-          without the rows of the table, plus the checkout of the recompiler, [decomp.no_return] and the globals table.
+          without the rows of the table, plus the checkout of the recompiler, [decomp.no_return], the known function
+          sizes and the globals table.
           Not oracle_sources_hash: that one holds every unit and every row, so one changed line would touch all
   sources oracle_sources_hash of the promoted results and the labels: where the line comes from, never compared
 The file only grows: a line is about one state of the code, so going back to that code finds its proof again.
@@ -78,7 +81,11 @@ FRESH, STALE_UNIT, STALE_SHARED = "fresh", "stale-unit", "stale-shared"
 NO_BATCH = "(no batch)"
 EXPORT = re.compile(r"^[ \t]*GC_DECOMP_EXPORT\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,", re.M)
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.M)
-VERSION_MARK = re.compile(r"//.*\bversion-differs:\s*([A-Za-z_][A-Za-z0-9_]*)")
+VERSION_MARK = re.compile(r"^[ \t]*//.*\bversion-differs:\s*([A-Za-z_][A-Za-z0-9_]*)")
+COMMENT_LINE = re.compile(r"^[ \t]*//")
+VERSION_IF = re.compile(r"^[ \t]*#[ \t]*if[ \t]+VERSION[ \t]*[!=]=[ \t]*\d+[ \t]*(?://.*)?$")
+CONDITIONAL = re.compile(r"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b[ \t]*(.*?)[ \t]*(?://.*)?$")
+COMMENT_OR_TEXT = re.compile(r"""//(?:\\\n|[^\n])*|/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 DIGEST_COLUMNS = ["name", "version", "unit", "common", "sources", "labels"]
@@ -256,8 +263,8 @@ def masked_code(code: VersionCode, f: df.Function, version: str) -> list[int] | 
     image = code.image(f.module)
     if isinstance(image, str):
         return f"{version}: {image}"
-    words = parity_words(image, address, f.size)
-    return words if words else f"{version} {address:08X}+0x{f.size:X} is outside the code"
+    words = parity_words(image, address, f.size_in(version))
+    return words if words else f"{version} {address:08X}+0x{f.size_in(version):X} is outside the code"
 
 
 def compare_row(f: df.Function, reference: str, codes: dict[str, VersionCode]) -> tuple[str, str]:
@@ -273,12 +280,14 @@ def compare_row(f: df.Function, reference: str, codes: dict[str, VersionCode]) -
         if isinstance(other, str):
             unknown = unknown or other
             continue
+        if len(base) != len(other):
+            return DIFFERS, f"{version}: {len(other)} compared words, {len(base)} in {reference}"
         changed = [4 * i for i, (a, b) in enumerate(zip(base, other)) if a != b]
         if changed:
             return DIFFERS, f"{version}: {len(changed)} of {len(base)} compared words, first at +0x{changed[0]:X}"
         if f.module == "dol":
-            ours = constants(codes[reference], f.addresses[reference], f.size)
-            theirs = constants(code, f.addresses[version], f.size)
+            ours = constants(codes[reference], f.addresses[reference], f.size_in(reference))
+            theirs = constants(code, f.addresses[version], f.size_in(version))
             moved = sorted(o for o in ours.keys() | theirs.keys() if ours.get(o) != theirs.get(o))
             if moved:
                 return DIFFERS, f"{version}: same compared words, {len(moved)} constants differ, first at +0x{moved[0]:X}"
@@ -314,9 +323,44 @@ def read_parity_table(game_cfg: dict) -> dict[str, tuple[str, str]]:
     return out
 
 
+def version_marks(text: str) -> set[str]:
+    """Names of the comments `version-differs: <name>` of `text` that an `#if VERSION == N` follows, other comment lines
+    apart. A comment left behind when its condition goes away proves nothing; nor does one the compiler does not read
+    (in a block comment, under `#if 0`) or that swallows the next line (a backslash at its end)."""
+    out: set[str] = set()
+    waiting: set[str] = set()
+    text = COMMENT_OR_TEXT.sub(lambda m: "\n" * m[0].count("\n") if m[0].startswith("/*") else m[0], text)
+    ones: list[bool] = []  # one per open conditional: does it start with `#if 1`?
+    dead: list[bool] = []  # one per open conditional: is this branch `#if 0`, or the other side of `#if 1`?
+    swallowed = False
+    for line in text.splitlines():
+        part_of_comment, swallowed = swallowed, line.endswith("\\")
+        if part_of_comment or swallowed:
+            waiting = set()
+            continue
+        if step := CONDITIONAL.match(line):
+            if step[1].startswith("if"):
+                dead.append(step[1] == "if" and step[2] == "0")
+                ones.append(step[1] == "if" and step[2] == "1")
+            elif dead and step[1] == "endif":
+                dead.pop(), ones.pop()
+            elif dead:
+                dead[-1] = ones[-1]
+        if any(dead):
+            waiting = set()
+            continue
+        if VERSION_IF.match(line):
+            out |= waiting
+        if not COMMENT_LINE.match(line):
+            waiting = set()
+        elif mark := VERSION_MARK.match(line):
+            waiting.add(mark[1])
+    return out
+
+
 def version_conditions(game_cfg: dict, names: set[str], src: Path | None) -> set[str]:
-    """`names` that a comment `version-differs: <name>` of their own source unit marks as written for both versions: a
-    comment elsewhere says nothing of them."""
+    """`names` that a comment `version-differs: <name>` of their own source unit marks as written for both versions, next
+    to its `#if` on VERSION (version_marks): a comment elsewhere says nothing of them."""
     src = src or decomp_sources(game_cfg)
     units, roots = source_units(game_cfg, src), source_roots(game_cfg, src)
     marks: dict[Path, set[str]] = {}
@@ -324,7 +368,7 @@ def version_conditions(game_cfg: dict, names: set[str], src: Path | None) -> set
     for name in names:
         for path in (p for unit in units.get(name, ()) for p in unit_files(unit, roots)):
             if path not in marks:
-                marks[path] = set(VERSION_MARK.findall(path.read_text(encoding="utf-8", errors="replace")))
+                marks[path] = version_marks(path.read_text(encoding="utf-8", errors="replace"))
             if name in marks[path]:
                 out.add(name)
     return out
@@ -334,9 +378,9 @@ def masked_twins(game_cfg: dict, functions: list[df.Function], codes: dict[str, 
     """Rows whose compared words are those of another function of the symbol maps, in a version: a wrong address on that
     function reads `same`. None when no version could be read."""
     map_dir = game_cfg["_dir"] / game_cfg.get("symbols", {}).get("map_dir", "symbols")
-    keys = {(f.module, f.size) for f in functions}
     exposed, read = set(), False
     for version, code in codes.items():
+        keys = {(f.module, f.size_in(version)) for f in functions}
         entries = {**df._map_entries(map_dir / f"{version}.map"), **df._map_entries(map_dir / f"{version}-rel.tsv")}
         holders: dict[tuple, set[tuple[str, int]]] = {}
         for (module, address), size in entries.items():
@@ -348,8 +392,8 @@ def masked_twins(game_cfg: dict, functions: list[df.Function], codes: dict[str, 
         for f in functions:
             address = f.addresses.get(version)
             image = code.image(f.module)
-            words = parity_words(image, address, f.size) if address is not None and not isinstance(image, str) else None
-            if words and holders.get((f.module, f.size, tuple(words)), set()) - {(f.module, address)}:
+            words = parity_words(image, address, f.size_in(version)) if address is not None and not isinstance(image, str) else None
+            if words and holders.get((f.module, f.size_in(version), tuple(words)), set()) - {(f.module, address)}:
                 exposed.add(f.name)
     return len(exposed) if read else None
 
@@ -481,7 +525,7 @@ def unit_digest(f: df.Function, version: str, files: list[Path], roots: list[Pat
     """Digest of the row of `f` in `version` and of its source unit. Files are named relative to their root, so that a
     worktree and the main checkout give the same digest."""
     resolved = [r.resolve() for r in roots]
-    h = hashlib.sha256(f"{f.name}\t{f.module}\t{f.addresses.get(version) or 0:08X}\t{f.size:X}\n".encode())
+    h = hashlib.sha256(f"{f.name}\t{f.module}\t{f.addresses.get(version) or 0:08X}\t{f.size_in(version):X}\n".encode())
     for path in files:
         root = next((r for r in resolved if path.is_relative_to(r)), path.parent)
         h.update(path.relative_to(root).as_posix().encode() + b"\0" + normalized(path) + b"\0")

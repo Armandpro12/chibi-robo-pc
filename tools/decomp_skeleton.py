@@ -84,10 +84,13 @@ import re
 import subprocess
 import sys
 import tomllib
+from itertools import zip_longest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+import decomp_common as dc  # noqa: E402
+import decomp_functions as df  # noqa: E402
 import decomp_globals as dg  # noqa: E402
 import mwcc_match as mm  # noqa: E402
 import toolchain as tc  # noqa: E402
@@ -209,6 +212,13 @@ def table_conflicts(rows: list[str], table_text: str, naddr: int) -> list[str]:
     return out
 
 
+def sizes_text(game: "Game", f: dict) -> str:
+    """Size of a function for a report: one number, or one per version when they differ."""
+    if len(set(f["size"].values())) == 1:
+        return f"0x{f['size'][game.ref]:X}"
+    return ", ".join(f"{v} 0x{s:X}" for v, s in f["size"].items())
+
+
 def strip_addresses(text: str) -> str:
     """Draft text with every 8-digit hexadecimal address masked (parity of two versions' drafts)."""
     return re.sub(r"[ \t]+", " ", re.sub(r"(?i)(0x)?[0-9a-f]{8}", "<addr>", text))
@@ -295,25 +305,32 @@ class Game:
     def functions(self, start: int, end: int, todos: list[str]) -> list[dict]:
         """The reference version's functions in [start, end), with their address in every version."""
         other = next(iter(self.trans.values()), {})
+        known = {v: df.known_entries(self.gcfg, v) for v in self.trans}
         out = []
         for a in sorted(x for x in other if start <= x < end):
             t = other[a]
-            f = dict(name=self.names[self.ref].get(a, f"fn_{a:08X}"), size=t.ref_size, addr={self.ref: a})
-            for v, rows in self.trans.items():
-                r = rows.get(a)
-                if r is None or not r.target or not r.identical:
-                    todos.append(f"{f['name']}: no {v} address of the same size in the transposition report")
+            f = dict(name=self.names[self.ref].get(a, f"fn_{a:08X}"), size=dict.fromkeys(self.vids, t.ref_size), addr={self.ref: a})
+            for v in self.trans:
+                target, how = dc.paired_address(a, known[v].trans, known[v].gaps_by_ref)
+                gap = known[v].gaps_by_ref.get(a) if how.startswith("gap-") else None
+                sizes = {gap.size} if gap else {s for s in known[v].sizes.get(("dol", target), {}).values() if s}
+                f["addr"][v] = target
+                if target is None or len(sizes) != 1 or None in sizes or 0 in sizes:
+                    todos.append(f"{f['name']}: no established {v} address and size ({how})")
                     f["addr"][v] = None
                     continue
-                f["addr"][v] = r.target
-                if self.names[v].get(r.target, f["name"]) != f["name"]:
-                    todos.append(f"{f['name']}: {v} map names {r.target:08X} {self.names[v][r.target]}")
+                f["size"][v] = sizes.pop()
+                if self.names[v].get(target, f["name"]) != f["name"]:
+                    todos.append(f"{f['name']}: {v} map names {target:08X} {self.names[v][target]}")
+                if f["size"][v] != t.ref_size:
+                    todos.append(f"{f['name']}: 0x{f['size'][v]:X} bytes in {v}, 0x{t.ref_size:X} in {self.ref}: write "
+                                 "the difference with a version condition")
             if f["name"].startswith("fn_"):
                 todos.append(f"{f['name']}: automatic name (no name in the {self.ref} map): name it")
             out.append(f)
-        if out and out[-1]["addr"][self.ref] + out[-1]["size"] != end:
+        if out and out[-1]["addr"][self.ref] + out[-1]["size"][self.ref] != end:
             todos.append(f"text end {end:08X} is not the end of the last function "
-                         f"({out[-1]['addr'][self.ref] + out[-1]['size']:08X})")
+                         f"({out[-1]['addr'][self.ref] + out[-1]['size'][self.ref]:08X})")
         return out
 
     def nearest_unit(self, unit: str, start: int, like: str | None) -> dict | None:
@@ -341,13 +358,13 @@ def references(game: Game, funcs: list[dict], todos: list[str]) -> dict[str, lis
             a = f["addr"].get(v)
             if a is None:
                 continue
-            for r in dg.branch_references(lay, a, f["size"]):
-                if r.address in starts or a <= r.address < a + f["size"]:
+            for r in dg.branch_references(lay, a, f["size"][v]):
+                if r.address in starts or a <= r.address < a + f["size"][v]:
                     continue
                 name = game.names[v].get(r.address, f"fn_{r.address:08X}")
                 if not mm.RUNTIME_HELPER.match(name):
                     refs.append(dict(kind="call", name=name, address=r.address, function=f["name"]))
-            for r in dg.references(lay, a, f["size"]):
+            for r in dg.references(lay, a, f["size"][v]):
                 row = game.global_at(v, r.address)
                 name = row.name if row else game.names[v].get(r.address, f"{lay.section_of(r.address)}:{r.address:08X}")
                 refs.append(dict(kind="data", name=name, address=r.address, function=f["name"], row=row,
@@ -501,7 +518,10 @@ def build(args) -> int:
     order = sorted(game.vids, key=lambda v: list(columns.values()).index(columns[v]) if v in columns else 0)
     for f in funcs:
         addrs = ["-" if f["addr"].get(v) is None else f"{f['addr'][v]:08X}" for v in order]
-        rows.append("\t".join([f["id"], "dol", *addrs, f"0x{f['size']:X}", "disabled", "-"]))
+        own = [f"0x{f['size'][v]:X}" if f["size"][v] != f["size"][game.ref] else "-"
+               for v in df.size_columns(game.gcfg)]
+        rows.append("\t".join([f["id"], "dol", *addrs, f"0x{f['size'][game.ref]:X}", "disabled", "-",
+                               *(own if any(c != "-" for c in own) else [])]))
 
     if args.in_place:
         work = ROOT / "build" / "skeleton" / stem
@@ -558,7 +578,7 @@ def build(args) -> int:
         m2c = m2c_drafts(game, dict(name=args.unit, source=str(rel_src), includes=near.get("includes", []),
                                     compiler=near["compiler"], flags=near["flags"],
                                     functions={f["name"]: [f["addr"].get(v) or 0 for v in game.vids] for f in funcs},
-                                    text={v: [min(f["addr"][v] for f in funcs), max(f["addr"][v] + f["size"] for f in funcs)]
+                                    text={v: [min(f["addr"][v] for f in funcs), max(f["addr"][v] + f["size"][v] for f in funcs)]
                                           for v in game.vids if all(f["addr"].get(v) for f in funcs)}),
                          funcs, work, context_header, log) \
             if all(all(f["addr"].get(v) for f in funcs) for v in game.vids) else {}
@@ -610,7 +630,7 @@ def build(args) -> int:
     for f in funcs:
         note, body = drafts.get(f["name"], ("", ""))
         where = ", ".join(f"{v} {f['addr'][v]:08X}" if f["addr"].get(v) else f"{v} -" for v in game.vids)
-        L += [f"/* {STUB_MARKER} {TODO_MARKER} {f['name']} ({where}, 0x{f['size']:X} bytes): stub, to rewrite from the draft "
+        L += [f"/* {STUB_MARKER} {TODO_MARKER} {f['name']} ({where}, {sizes_text(game, f)} bytes): stub, to rewrite from the draft "
               "below. */",
               f"void {f['name']}(void)", "{", "}", ""]
         if body:
@@ -647,7 +667,7 @@ def build(args) -> int:
     # matching.toml entry, functions rows, table copies.
     entry = dict(name=args.unit, source=str(rel_src).replace("\\", "/"), includes=near.get("includes", []),
                  compiler=args.compiler or near["compiler"], flags=args.flags or near["flags"],
-                 text={v: [funcs[0]["addr"][v], funcs[-1]["addr"][v] + funcs[-1]["size"]]
+                 text={v: [funcs[0]["addr"][v], funcs[-1]["addr"][v] + funcs[-1]["size"][v]]
                        for v in game.vids if funcs[0]["addr"].get(v) and funcs[-1]["addr"].get(v)},
                  functions={f["name"]: [f["addr"].get(v) or 0 for v in game.vids] for f in funcs})
     # externals and sections stay TODO: only candidates, never values (their names are the source's; a section's
@@ -702,7 +722,7 @@ def build(args) -> int:
                   " in " + "/".join(game.vids) + f" ({len(ref_refs)} in {game.ref})")
     rep = [f"unit {args.unit}: {game.ref} [{start:08X}, {end:08X}), {len(funcs)} functions; nearest unit {near['name']}",
            f"source {src_path}", ""] + [f"  {f['id']}: {f['name']} " + " ".join(
-               f"{v}={f['addr'][v]:08X}" if f["addr"].get(v) else f"{v}=-" for v in game.vids) + f" size 0x{f['size']:X}"
+               f"{v}={f['addr'][v]:08X}" if f["addr"].get(v) else f"{v}=-" for v in game.vids) + f" size {sizes_text(game, f)}"
                for f in funcs] + ["", "drafts:"] + [f"  {n}: {d[0]}" for n, d in drafts.items()] + \
         ["", "parity:"] + [f"  {p}" for p in parity] + ["", "log:"] + [f"  {x}" for x in log] + \
         ["", f"TODO ({len(todos) + len(unit_todos)}):"] + [f"  {t}" for t in todos + unit_todos]
@@ -787,8 +807,8 @@ def compare(game: Game, unit: str, work: Path, src: Path) -> bool:
         if r is None:
             lines.append(f"functions.tsv {p[0]}: no row in the repository")
             continue
-        cols = ["name", "module", "us_addr", "pal_addr", "size", "status", "pal_oracle"]
-        d = [f"{c} {a!r}/{b!r}" for c, a, b in zip(cols, p, r) if a != b]
+        cols = ["name", "module", "us_addr", "pal_addr", "size", "status", "pal_oracle", "pal_size"]
+        d = [f"{c} {a!r}/{b!r}" for c, a, b in zip_longest(cols, p, r, fillvalue="-") if a != b]
         lines.append(f"functions.tsv {p[0]}: " + ("identical" if not d else "differs: " + ", ".join(d)))
     comp_real = real.with_name(stem + "_exports.cpp")
     if comp_real.is_file():

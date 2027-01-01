@@ -29,10 +29,17 @@ GAME_VTABLE(CInterpolationEaseInOut_vtable, global_id::game_vt_23_c_interpolatio
 // Guest layout: the fields the unit reaches.
 static_assert(sizeof(CamInfoRecord) == 0x20 && offsetof(CamInfoRecord, position_x) == 0x10 &&
                   sizeof(CamPoint) == 0x38 && offsetof(CamPoint, distance) == 0x30 && sizeof(CamGroup) == 0x1C &&
-                  offsetof(CamGroup, centre) == 0xC && offsetof(CamInfoSet, records) == 0x2C &&
+                  offsetof(CamGroup, centre) == 0xC && offsetof(CamInfoSet, current_area) == 4 &&
+                  offsetof(CamInfoSet, distance) == 0x10 && offsetof(CamInfoSet, areas) == 0x1C &&
+                  offsetof(CamInfoSet, followed_area_count) == 0x28 && offsetof(CamInfoSet, records) == 0x2C &&
                   offsetof(CamInfoSet, group_count) == 0x2030 &&
                   offsetof(CamInfoSet, groups) == 0x2034,
               "guest layout of the cameras' places");
+static_assert(sizeof(CamAreaRecord) == 0x34 && offsetof(CamAreaRecord, corners) == 4 &&
+                  offsetof(CamAreaRecord, top) == 0x24 && offsetof(CamAreaRecord, kind) == 0x2C &&
+                  offsetof(CamAreaRecord, flags) == 0x2E && offsetof(CGame, object_bc) == 0x96BC &&
+                  offsetof(CXObj, group1_object_vec) == 0xC8,
+              "guest layout of the areas");
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -45,13 +52,34 @@ static_assert(sizeof(CamInfoRecord) == 0x20 && offsetof(CamInfoRecord, position_
         return gcsrc::call_guest<result>(name##_function.address(), args...);                                          \
     }
 CAMINFO_GUEST(f64, atan2, global_id::msl_atan2)
+CAMINFO_GUEST(PTR(CamAreaRecord), Stage_GetWord1A0, global_id::stage_get_word1_a0)
 #undef CAMINFO_GUEST
 
 // Zero-initialised data of the unit (the game's, in its memory).
 constexpr gc::global<Vec, global_id::caminfo_vec_zero_cam_target> vec_zero_cam_target_global{};
-constexpr gc::global<Vec, global_id::caminfo_vec_zero_cam_position> vec_zero_cam_position_global{};
+struct ZeroVectors {
+    Vec position;
+    Vec corners[4];
+};
+constexpr gc::global<ZeroVectors, global_id::caminfo_vec_zero_cam_position> zero_vectors_global{};
 #define vec_zero_cam_target (*vec_zero_cam_target_global)
-#define vec_zero_cam_position (*vec_zero_cam_position_global)
+#define vec_zero_cam_position (zero_vectors_global->position)
+#define vec_zero_corner_a (zero_vectors_global->corners[0])
+#define vec_zero_corner_b (zero_vectors_global->corners[1])
+#define vec_zero_corner_c (zero_vectors_global->corners[2])
+#define vec_zero_corner_d (zero_vectors_global->corners[3])
+constexpr gc::global<CGame, global_id::main_game> MainGame_global{};
+#define MainGame (*MainGame_global)
+
+// The four corners are passed by value.
+constexpr gc::guest_function<global_id::quad_contains_xz> Quad_ContainsXZ_function{};
+static s32 Quad_ContainsXZ(PTR(const Vec) point, const Vec& a, const Vec& b, const Vec& c, const Vec& d) {
+    return gcsrc::call_guest<s32>(Quad_ContainsXZ_function.address(), point, a, b, c, d);
+}
+
+// The original's branch of the destructor of the object it copied.
+#define COPIED_OBJECT_DESTROYED() ((void)GC_FALLS_THROUGH(true))
+#define READ_DISTANCE(info_record) FromHundredths((info_record)->distance)
 
 // The three functions of CVec that return one, through a hidden pointer; the second vector is passed by value.
 template <auto Id, class B> static CVec call_vec_function(const CVec& vec, const B& other) {
@@ -84,8 +112,27 @@ static s32 point_count_path(s32 count) {
     return count;
 }
 
+// The same for the switch of CamAreaInfo::GetKind.
+static s32 area_kind_path(s32 kind) {
+    if (GC_TAKEN(kind == 1))
+        return kind;
+    if (GC_TAKEN(kind >= 1)) {
+        GC_TAKEN(kind == 7);
+        return kind;
+    }
+    GC_TAKEN(kind == -1);
+    return kind;
+}
+
 #include "caminfo.cpp"
 
+#undef COPIED_OBJECT_DESTROYED
+#undef MainGame
+#undef READ_DISTANCE
+#undef vec_zero_corner_a
+#undef vec_zero_corner_b
+#undef vec_zero_corner_c
+#undef vec_zero_corner_d
 #undef vec_zero_cam_target
 #undef vec_zero_cam_position
 
@@ -98,3 +145,7 @@ GC_DECOMP_EXPORT(ct_8_cam_point_fv,
                  constructor_entry<&game_caminfo::CamPoint::gc_construct_CamPoint>::call, gc::abi::flag_none);
 GC_DECOMP_EXPORT(ct_8_cam_group_fv,
                  constructor_entry<&game_caminfo::CamGroup::gc_construct_CamGroup>::call, gc::abi::flag_none);
+GC_DECOMP_EXPORT(cam_info_set_update_area, game_caminfo::CamInfoSet_UpdateArea, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cam_info_set_find_areas, game_caminfo::CamInfoSet_FindAreas, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cam_info_set_find_flagged_area, game_caminfo::CamInfoSet_FindFlaggedArea, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(cam_info_set_update_distance, game_caminfo::CamInfoSet_UpdateDistance, gc::abi::flag_path_marked);

@@ -244,8 +244,7 @@ def sources_hash(game_cfg: dict, old: dict[Path, bytes]) -> str:
     df.hash_shared_inputs(h, game_cfg, df.dolrecomp_state())
     _, columns = df.config(game_cfg)
     for f in df.read_table(game_cfg):
-        h.update("\t".join([f.name, f.module, *(f"{f.addresses.get(v) or 0:08X}" for v in sorted(columns)),
-                             f"{f.size:X}"]).encode() + b"\n")
+        h.update(f.hash_line(sorted(columns)).encode() + b"\n")
     return h.hexdigest()
 
 

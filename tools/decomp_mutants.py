@@ -5,7 +5,7 @@ wrong one. This tool makes small deliberate errors in the decompiled sources (mu
 the cases the oracle captured. A case that fails kills the mutant; a mutant no case kills is a question about the cases.
 The score blocks nothing; what matters is that every survivor is sorted (below).
 
-Mutants never leave the build folder: each is a temporary copy of one source file (and its sibling headers) under
+Mutants never leave the build folder: each is a temporary copy of one source file (and the headers it includes) under
 build/, compiled alone and linked with the unchanged objects of the replay. Nothing here writes to the decompiled
 sources, the production build or the oracle build; --out outside build/, or build/ itself, is refused.
 
@@ -20,7 +20,10 @@ source's functions counts as not defined), or a .c source without a companion th
 error, never a unit with no mutant. The one exception is declared by hand: a row whose whole body is in the companion
 (a destructor the original's compiler writes itself), listed with its reason in
 games/<game>/decomp/oracle_mutants/companion_only.tsv; it has no mutant, each run says so, and a line that no longer
-applies is an error. A .c source with neither companion nor export is written for the original compiler
+applies is an error. A companion with no export line is read only when its unit is not built yet: every function
+its source defines is listed for that unit in games/<game>/matching.toml, and each listed address pair is one disabled
+row of the functions table (disabled_unit_rows); it has no mutant, each run says so, and enabling one of these rows
+makes it an error again. A .c source with neither companion nor export is written for the original compiler
 alone (matching): clang never compiles it (decomp_common.compiled_sources), so it is listed and skipped.
 
 Operators (OPERATORS, on the functions of the table, their helpers in the same file, the constants and field types
@@ -66,6 +69,7 @@ Generic: no game here, everything comes from the functions table, the sources an
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -75,11 +79,12 @@ import struct
 import subprocess
 import sys
 import time
+import tomllib
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import toolchain as tc  # noqa: E402
@@ -398,6 +403,7 @@ class Unit:
     functions: list[Function]
     exports: dict[str, str]   # table name -> C++ function name
     headers: dict[Path, tuple[str, str]] = field(default_factory=dict)  # sibling header -> (text, blanked)
+    elsewhere: list[Path] = field(default_factory=list)  # headers of other folders it includes, copied but never mutated
     companion: Path | None = None  # a pair's <name>_exports.cpp: compiled in place of `path`, never mutated
     wrappers: dict[str, set[str]] = field(default_factory=dict)  # companion function -> functions of `path` it calls
     constructors: set[str] = field(default_factory=set)  # rows exported by constructor_entry: no mutant
@@ -436,7 +442,27 @@ def read_unit(path: Path, companion: Path | None = None) -> Unit:
     for h in sorted(path.parent.glob("*.h")):
         t = read_source(h)
         unit.headers[h] = (t, blank(t))
+    unit.elsewhere = headers_elsewhere([path, *([companion] if companion else []), *unit.headers])
     return unit
+
+
+def headers_elsewhere(sources: list[Path]) -> list[Path]:
+    """The headers of other folders that `sources` (files of one folder) reach by relative includes, followed from file to
+    file: "system/cfile.h", "../game.h". An include found only through the compiler's include paths is not one."""
+    folder = os.path.normpath(sources[0].parent)
+    seen = {os.path.normpath(p) for p in sources}
+    todo, out = list(sources), []
+    while todo:
+        p = todo.pop()
+        for name in INCLUDE.findall(read_source(p)):
+            h = Path(os.path.normpath(p.parent / name))
+            if str(h) in seen or not h.is_file():
+                continue
+            seen.add(str(h))
+            todo.append(h)
+            if str(h.parent) != folder:
+                out.append(h)
+    return sorted(out)
 
 
 def read_source(path: Path) -> str:
@@ -455,7 +481,32 @@ def read_companion_only(path: Path) -> dict[str, str]:
     return out
 
 
-def read_units(folder: Path, companion_only: Iterable[str] = ()) -> list[Unit]:
+def disabled_unit_rows(matching: Path, table: list, source: Path, defined: set[str]) -> list[str]:
+    """The rows of the unit of `source` when every one of them is disabled, [] in any other case: `defined` (the
+    functions of the source) all listed for the unit in `matching` (matching.toml, <root>/games/<game>/), and each
+    listed address pair, in the order of the [versions] of `matching` (as tools/mwcc_match.py reads it), exactly one
+    row of `table` (dol), disabled, at both addresses."""
+    root = matching.parents[2]
+    listed: dict[str, list[int]] = {}
+    config = tomllib.loads(matching.read_text(encoding="utf-8"))
+    versions = list(config.get("versions", {}))
+    for unit in config.get("unit", []):
+        if (root / unit["source"]).resolve() == source.resolve():
+            listed.update(unit.get("functions", {}))
+    if not defined or not defined <= set(listed):
+        return []
+    rows = []
+    for pair in listed.values():
+        hits = [f for f in table if f.module == "dol"
+                and any(f.addresses.get(v) == a for v, a in zip(versions, pair))]
+        if len(hits) != 1 or hits[0].status != "disabled" or [hits[0].addresses.get(v) for v in versions] != pair:
+            return []
+        rows.append(hits[0].name)
+    return sorted(rows)
+
+
+def read_units(folder: Path, companion_only: Iterable[str] = (),
+               unbuilt: Callable[[Path, set[str]], list[str]] | None = None) -> list[Unit]:
     """The units of the decompiled sources under `folder`: each pair <name>.c or <name>.cpp + <name>_exports.cpp, and
     each other *.cpp; in the order of the compiled files. Malformed pairs stop the run (module header)."""
     units: list[Unit] = []
@@ -478,7 +529,11 @@ def read_units(folder: Path, companion_only: Iterable[str] = ()) -> list[Unit]:
         unused -= alone
         absent = sorted(f"{row} ({cpp})" for row, cpp in unit.exports.items()
                         if cpp not in defined and not unit.wrappers.get(cpp) and row not in alone)
-        if not (unit.exports or unit.constructors) or absent:
+        waiting = [] if unit.exports or unit.constructors or unbuilt is None else unbuilt(source, defined)
+        if waiting:
+            print(f"{companion}: not built yet, no export and every row of its unit disabled ({', '.join(waiting)}): "
+                  "no mutant")
+        elif not (unit.exports or unit.constructors) or absent:
             raise SystemExit(f"{companion}: " + (f"exports functions that {source.name} does not define: "
                                                  f"{', '.join(absent)}" if absent else "no GC_DECOMP_EXPORT line"))
         units.append(unit)
@@ -753,13 +808,18 @@ class Build:
     baseline_code: dict[Path, str] = field(default_factory=dict)
 
 
-def compile_copy(build: Build, source: Path, headers: list[Path], folder: Path, replaced: dict[Path, str]) -> Path | None:
-    """Compiles `source` from a copy in `folder`, with its sibling headers (and, for a pair, the source the companion
-    includes) copied beside it (a relative include finds the copies): from that folder with a relative file name, so
-    the path never reaches the object."""
+def compile_copy(build: Build, source: Path, headers: list[Path], folder: Path, replaced: dict[Path, str],
+                 errors: list[str] | None = None) -> Path | None:
+    """Compiles `source` from a copy in `folder`, with the headers it includes (and, for a pair, the source the companion
+    includes) copied at the same places relative to it, so that every relative include finds a copy, never the original
+    of a mutated header: from the copy's folder with a relative file name, so the path never reaches the object. None if
+    it does not compile (the output appended to `errors`)."""
+    top = Path(os.path.commonpath([p.parent for p in [source, *headers]]))
+    root, folder = folder, folder / source.parent.relative_to(top)
     folder.mkdir(parents=True, exist_ok=True)
     for p in [source, *headers]:
-        target = folder / p.name
+        target = root / p.relative_to(top)
+        target.parent.mkdir(parents=True, exist_ok=True)
         if p in replaced:
             target.write_bytes(replaced[p].encode("utf-8"))
         else:
@@ -767,7 +827,11 @@ def compile_copy(build: Build, source: Path, headers: list[Path], folder: Path, 
     obj = folder / f"{source.stem}.obj"
     r = subprocess.run([build.clang, "/nologo", "/c", *build.flags, source.name, f"/Fo{obj.name}"], cwd=folder,
                        capture_output=True, text=True, env=build.env)
-    return obj if r.returncode == 0 and obj.exists() else None
+    if r.returncode == 0 and obj.exists():
+        return obj
+    if errors is not None:
+        errors.append((r.stdout + r.stderr).strip())
+    return None
 
 
 def link(build: Build, replaced: dict[Path, Path], folder: Path, errors: list[str] | None = None) -> Path | None:
@@ -946,7 +1010,8 @@ def run(args, oracle) -> int:
     else:
         selected = {f.name for f in table if f.status == args.status}
     alone = read_companion_only(tc.ROOT / "games" / game / "decomp" / "oracle_mutants" / "companion_only.tsv")
-    units = read_units(tc.ROOT / "games" / game / "decomp" / "src", alone)
+    units = read_units(tc.ROOT / "games" / game / "decomp" / "src", alone,
+                       functools.partial(disabled_unit_rows, tc.ROOT / "games" / game / "matching.toml", table))
     mutants: list[Mutant] = []
     for unit in units:
         mutants += mutants_of_unit(unit, selected, operators)
@@ -1033,14 +1098,17 @@ def run(args, oracle) -> int:
     unit_of = {u.path: u for u in units}
 
     def beside(unit: Unit) -> list[Path]:
-        """The files copied beside the compiled source: a pair's source, the sibling headers."""
-        return [*([unit.path] if unit.companion else []), *unit.headers]
+        """The files copied with the compiled source: a pair's source, the headers."""
+        return [*([unit.path] if unit.companion else []), *unit.headers, *unit.elsewhere]
 
     def baseline_code(unit: Unit) -> str:
         if unit.compiled not in build.baseline_code:
             folder = out / "base-copies" / unit.compiled.stem
-            obj = compile_copy(build, unit.compiled, beside(unit), folder, {})
-            build.baseline_code[unit.compiled] = code_sections(obj) if obj else ""
+            errors: list[str] = []
+            obj = compile_copy(build, unit.compiled, beside(unit), folder, {}, errors)
+            if not obj:  # every mutant of the file would be called invalid, and none of its functions judged
+                raise SystemExit(f"the unchanged copy of {unit.compiled.name} does not compile:\n" + "\n".join(errors))
+            build.baseline_code[unit.compiled] = code_sections(obj)
         return build.baseline_code[unit.compiled]
 
     for unit in units:

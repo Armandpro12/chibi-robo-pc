@@ -6,8 +6,11 @@
 #ifndef GAME_SYSTEM_CCIRCLE_H
 #define GAME_SYSTEM_CCIRCLE_H
 
+// Before game.h: this folder's units include cfile.h first (see game.h); a unit of game/ has it already.
+#ifndef GAME_GAME_H
 #include "cfile.h"
 #include "../game.h"
+#endif
 
 // How the primitive faces the camera [hypothesis].
 enum { BILLBOARD_FULL = 1, BILLBOARD_TURNED = 2 };
@@ -37,6 +40,14 @@ struct PrimitiveTransform {
     Mtx34 model_view;
     BE(s32) rotation_order; // ROTATION_ORDER_*
     PTR(Mtx34) replacement; // used as it is instead of the product, unless null
+};
+
+// A circle: where it is, and the centre of its drawing. It is the class CCircle of the game's type descriptors.
+struct CircleObject {
+    PrimitiveTransform transform;
+    PTR(const BE(u32)) vtable;
+    BE(u8) fields_not_used_here[8];
+    Vec centre;
 };
 
 #endif

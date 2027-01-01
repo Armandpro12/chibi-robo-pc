@@ -12,7 +12,8 @@ Columns (tab-separated; header line first, `#` lines are comments):
   id        C++ identifier of the global in decompiled code (enum value of `global_id`), or "-" for a row that is
             only documented and checked (a constant written as a literal in the code has no identifier)
   name      descriptive or CodeWarrior-style name (free text without tabs)
-  <version columns of [decomp.columns]>   guest address in that version, or "-" when not established there. A global
+  <version columns of [decomp.columns]>   guest address in that version, or "-" when not established there (an empty
+            cell is refused). A global
             of a REL module is "<module>:<8 hex digits>", its offset in the module's section that the `section` column
             names (the same module in every version): the module is only placed when it is loaded, at the address
             tools/build.py rel_layout gives it (guest_rows turns the cell into that address)
@@ -32,6 +33,8 @@ Columns (tab-separated; header line first, `#` lines are comments):
                       checked as a callback; its used_by functions reference it by a branch (bl or b) to its start
                       (size: 4, its first instruction). Lot 2 (D2-7a): the first decompiled functions that call
                       recompiled or native code need its address in each version, never written in the code.
+                      A deduced address (level `sized` of <ID>-gaps.tsv) is refused, unless tools/decomp_callees.py
+                      has a proof for that pair, examined again here; `check` counts these rows apart.
   used_by   functions whose ORIGINAL code references the global: names of the functions table, or reference-version
             addresses (hexadecimal) of functions known to the symbol sources; "," separated; "-" for none (only
             rule 5 then ties the row to the original).
@@ -47,12 +50,19 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
      by [decomp.dol_sections]; the BSS range minus the data sections inside it, in address order, named by
      [decomp] dol_bss_sections). The section names are checked against the small-data bases of the boot code
      (tools/dol2elf.py find_sda_bases): r13 - 0x8000 must be the start of .sdata and r2 - 0x8000 that of .sdata2;
-  3. the contents, compared with the reference version, by kind (above);
+  3. the contents, compared with the reference version, by kind (above). A row whose reference address is "-" says
+     that only the other version has the data: nothing to compare it with, so its neighbours are checked instead
+     (_check_only_here). Between the nearest rows of the section that have both addresses (else the ends of the
+     section), the version must be longer by exactly the sizes of such rows, and, outside the BSS, the bytes around them
+     must be those of the reference, as in a row of kind data;
   4. for every function of used_by: its original code in that version references an address inside the row
      (r13/r2 + displacement, an absolute address built by lis then a D-form instruction, as the code scanner below
      finds them), and the references fall at the same instruction offsets in every version (so the two addresses
-     are the same global of the same function, the displacements compared per version); for a row of kind
-     function, the references are the branches (bl, b, bc with or without link) whose target is the row's address;
+     are the same global of the same function, the displacements compared per version). A function whose size in the
+     version is declared different (`pal_size` and the like, [decomp.size_columns]) cannot have the same offsets: its
+     references must be as many, in the same order, at the same offset in the global, and each one must be aligned with
+     its counterpart, in a run of equal instructions of the two codes, addresses masked (aligned_references). For a
+     row of kind function, the references are the branches (bl, b, bc with or without link) whose target is the row's address;
   5. every row, with or without used_by, must be referenced by the original at its start: some instruction of that
      version's code forms or branches to the row's START address, or a data word holds it (referenced_addresses; issue
      #86). An address
@@ -69,7 +79,8 @@ Checks, for each version (`check_version`; tools/build.py refuses to build when 
   A row with an address that fails a check refuses the version; a row without an address in a version ("-") is
   absent there (address 0 in the array: gc::global faults if it is used). tools/build.py also refuses a version where
   an enabled function of the functions table lists, in used_by, a row absent there, or where a built source names an
-  identifier absent there.
+  identifier absent there, unless the name is only in lines that `#if VERSION == N` (exactly this form, with its #else
+  and #endif) leaves out of that version (source_identifiers).
 
 Usage: py -3 tools/decomp_globals.py <game> check [--version ID ...]
        py -3 tools/decomp_globals.py <game> propose <function> [...]   (name of the functions table or reference
@@ -270,6 +281,8 @@ def read_table(game_cfg: dict) -> list[Row]:
         addresses: dict[str, int | RelPlace | None] = {}
         for version, column in columns.items():
             value = r[column].strip()
+            if not value:
+                errors.append(f"{path.name}:{n}: {column} is empty: write - for a version without an address")
             try:
                 addresses[version] = None if value in ABSENT else parse_address(value)
             except ValueError:
@@ -531,6 +544,22 @@ def branch_references(lay: Layout, address: int, size: int) -> list[Ref]:
     return out
 
 
+def aligned_references(ours: list[int], theirs: list[int], start: int, there: int, mine: list[tuple[int, int]],
+                       reference: list[tuple[int, int]]) -> bool:
+    """Rule 4 between two codes of different lengths (`ours` at `start`, `theirs` at `there`): are their references,
+    lists of (instruction offset, offset in the global), the same ones? As many, in the same order, at the same offset in the
+    global, each one facing its counterpart in an equal run of the two masked codes (difflib). A run of one
+    instruction proves nothing: a masked call is equal to any other call."""
+    import difflib
+    import symbols as sy  # noqa: E402
+    if [at for _, at in mine] != [at for _, at in reference]:
+        return False
+    a, b = sy.masked(theirs, there, 4 * len(theirs)), sy.masked(ours, start, 4 * len(ours))
+    facing = {4 * (x + i): 4 * (y + i) for x, y, n in difflib.SequenceMatcher(None, a, b, autojunk=False)
+              .get_matching_blocks() if n > 1 for i in range(n)}
+    return all(facing.get(old) == new for (new, _), (old, _) in zip(mine, reference))
+
+
 CALL_CLOBBERED = (0, *range(3, 13))  # the volatile registers of the PowerPC EABI (r2 and r13 are the bases)
 BLR = 0x4E800020
 
@@ -622,7 +651,7 @@ class Functions:
     def _rel_range(self, name: str, module: str, version: str, lay: Layout | None) -> tuple[int, int] | str:
         f = self.table.get(name)
         if f is not None:
-            offset, size = f.addresses.get(version), f.size
+            offset, size = f.addresses.get(version), f.size_in(version)
             if offset is None:
                 return f"{name} has no {version} address in the functions table"
         else:
@@ -654,7 +683,7 @@ class Functions:
         f = self.table.get(name)
         if f is not None:
             a = f.addresses.get(version)
-            return (a, f.size) if a is not None else f"{name} has no {version} address in the functions table"
+            return (a, f.size_in(version)) if a is not None else f"{name} has no {version} address in the functions table"
         try:
             ref_addr = int(name, 16)
         except ValueError:
@@ -684,6 +713,7 @@ class Result:
     absent: set[str]                          # ids without an address in this version
     errors: list[str]
     notes: list[str]
+    by_proof: list[str] = field(default_factory=list)  # callees of a deduced address, open by tools/decomp_callees.py
 
 
 def _pairs(fns: Functions, version: str, code: int | RelPlace) -> tuple[int | RelPlace, str] | None:
@@ -712,27 +742,66 @@ def _check_contents(row: Row, version: str, lays: dict[str, Layout], rows: list[
                     addr: dict[str, int]) -> str | None:
     """Rule 3 for `version` against the reference version (None: identical or explained word by word)."""
     ref = fns.ref
-    if version == ref or row.kind in CODE_KINDS or lays[version].sections[row.section][2] is None:
+    if version == ref or row.kind in CODE_KINDS:
         return None  # a callback or a function is checked by the transposition (code may differ by relocations)
     a, b = row.addresses[ref], row.addresses[version]
     if a is None:
-        return f"no {ref} address to compare the contents with"
-    x, y = lays[ref].read(a, row.size), lays[version].read(b, row.size)
+        return _check_only_here(row, version, lays, rows, fns)
+    if lays[version].sections[row.section][2] is None:
+        return None
+    return _compare(row.kind, row.section, a, b, row.size, version, lays, rows, fns)
+
+
+def _check_only_here(row: Row, version: str, lays: dict[str, Layout], rows: list[Row], fns: Functions) -> str | None:
+    """Rule 3 for a row that says that the reference version does not have the data ("-"): what is around it must be
+    what the reference has, with nothing in its place."""
+    ref = fns.ref
+    if row.section not in lays[ref].sections:
+        return f"no section {row.section} in {ref} to compare the neighbours with"
+    here = [r for r in rows if r.section == row.section and r.addresses.get(version) is not None]
+    both = [(r.addresses[ref], r.addresses[version], r.id or r.name) for r in here if r.addresses.get(ref) is not None]
+    (ref_lo, ref_hi, blob), (lo, hi, _) = lays[ref].sections[row.section], lays[version].sections[row.section]
+    b = row.addresses[version]
+    a0, b0, before = max((x for x in both if x[1] <= b), key=lambda x: x[1], default=(ref_lo, lo, "the section's start"))
+    a1, b1, after = min((x for x in both if x[1] > b), key=lambda x: x[1], default=(ref_hi, hi, "the section's end"))
+    only = sorted((r.addresses[version], r.size) for r in here
+                  if r.addresses.get(ref) is None and b0 <= r.addresses[version] < b1)
+    if (b1 - b0) - (a1 - a0) != sum(size for _, size in only):
+        return (f"no {ref} address, but its neighbours do not show data that only {version} has: from {before} to {after}, "
+                f"0x{b1 - b0:X} bytes in {version}, 0x{a1 - a0:X} in {ref}, and 0x{sum(z for _, z in only):X} in the rows "
+                f"without a {ref} address")
+    if blob is None:
+        return None
+    for start, size in [*only, (b1, 0)]:  # the bytes before each of these rows, then those after the last one
+        if start < b0:
+            return f"overlaps another row without a {ref} address"
+        why = _compare("data", row.section, a0, b0, start - b0, version, lays, rows, fns)
+        if why:
+            return f"no {ref} address, and its neighbours differ: from {b0:08X} ({ref} {a0:08X}), {why}"
+        a0, b0 = a0 + start - b0, start + size
+    return None
+
+
+def _compare(kind: str, section: str, a: int, b: int, size: int, version: str, lays: dict[str, Layout],
+             rows: list[Row], fns: Functions) -> str | None:
+    """Rule 3: `size` bytes at `a` in the reference version and at `b` in `version`, by kind."""
+    ref = fns.ref
+    x, y = lays[ref].read(a, size), lays[version].read(b, size)
     if x is None or y is None:
         return "contents not readable"
-    if row.kind == "const":
+    if kind == "const":
         if x != y:
-            diff = next(i for i in range(row.size) if x[i] != y[i])
+            diff = next(i for i in range(size) if x[i] != y[i])
             return f"contents differ from {ref} at +0x{diff:X} (kind const: same bytes required)"
         return None
-    if row.size % 4 or a % 4 or b % 4:
+    if size % 4 or a % 4 or b % 4:
         if x != y:
             return f"contents differ from {ref} (unaligned row: compared byte by byte)"
         return None
-    for off in range(0, row.size, 4):
+    for off in range(0, size, 4):
         wa, wb = struct.unpack_from(">I", x, off)[0], struct.unpack_from(">I", y, off)[0]
         sa, sb = lays[ref].section_of(wa), lays[version].section_of(wb)
-        if ":" not in row.section:  # the DOL's data holds no pointer into a module
+        if ":" not in section:  # the DOL's data holds no pointer into a module
             sa, sb = (None if s and ":" in s else s for s in (sa, sb))
         if wa == wb and not (sb and ":" in sb):  # the same number in a module may be two different places
             continue
@@ -750,7 +819,7 @@ def _check_contents(row: Row, version: str, lays: dict[str, Layout], rows: list[
                 return (f"word +0x{off:X}: code pointer {wb:08X} does not pair with {ref} {wa:08X} through the "
                         f"transposition")
             continue
-        if row.kind == "vtable" and off > 0:
+        if kind == "vtable" and off > 0:
             pass  # a data pointer in a vtable slot other than the type descriptor: masked like any data pointer
     return None
 
@@ -780,6 +849,23 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
     absent: set[str] = set()
     placed: list[tuple[int, int, Row]] = []
     referenced: dict[str | None, set[int]] = {}  # rule 5, by module, computed for the first row that needs it
+    by_proof: list[str] = []
+    examiner = None
+
+    def proven(there: int | RelPlace | None, here: int | RelPlace) -> bool:
+        """Is the call to this deduced address open (tools/decomp_callees.py)?"""
+        nonlocal examiner
+        import decomp_callees as callees  # noqa: E402  (not at the top: it imports this module)
+        if version == ref or not isinstance(there, int) or not isinstance(here, int):
+            return False
+        proofs = callees.read_proofs(game_cfg)
+        if (version, there) not in proofs:
+            return False
+        if not compare:
+            return callees.opened_without_reference(game_cfg, proofs, version, lay, fns.known(version), there, here)
+        examiner = examiner or callees.Examiner(game_cfg, version, lays, fns, table)
+        return examiner.opened(proofs, there, here)
+
     for source, row in zip(table, rows):
         where = f"{row.id or row.name} (line {row.line})"
         cell, a = source.addresses.get(version), row.addresses.get(version)
@@ -808,7 +894,9 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                 reasons.append(f"kind {row.kind} in the BSS section {row.section}")
         if not reasons and row.kind in CODE_KINDS:
             paired = _pairs(fns, version, cell)
-            if paired is None:
+            if paired is None and row.kind == "function" and proven(source.addresses.get(ref), cell):
+                by_proof.append(row.id or row.name)
+            elif paired is None:
                 reasons.append(f"{shown(cell)} is not an established function start of {version}")
             elif version != ref and paired[0] != source.addresses.get(ref):
                 reasons.append(f"{shown(cell)} is the {version} address of {ref} {shown(paired[0])}, not of "
@@ -838,12 +926,16 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
                     ref_refs = [r for r in scan(lays[ref], *there) if ra <= r.address < ra + row.size]
                     mine = [(r.offset, r.address - a) for r in refs]
                     theirs = [(r.offset, r.address - ra) for r in ref_refs]
-                    if mine != theirs:
+                    f = fns.table.get(user)
+                    resized = f is not None and f.size_in(version) != f.size_in(ref)
+                    if mine != theirs and not (resized and aligned_references(
+                            _words(lay.text, *here), _words(lays[ref].text, *there), here[0], there[0], mine, theirs)):
                         reasons.append(f"used_by {user}: the references differ from {ref} (instruction offset, "
                                        f"offset in the global: {version} {mine}, {ref} {theirs})")
                         continue
                     notes.append(f"{where}: {user} {version} {', '.join(r.text for r in refs)} = {ref} "
-                                 f"{', '.join(r.text for r in ref_refs)} (same instruction offsets)")
+                                 f"{', '.join(r.text for r in ref_refs)} "
+                                 f"({'same instruction offsets' if mine == theirs else 'aligned instructions'})")
         if not reasons:
             module = source.module
             if module not in referenced:
@@ -865,7 +957,7 @@ def check_version(game_cfg: dict, version: str, dol_path: Path, ref_dol_path: Pa
         if b0 < a1:
             errors.append(f"{r0.id or r0.name} and {r1.id or r1.name} overlap in {version} ({a0:08X}-{a1:08X}, "
                           f"{b0:08X})")
-    return Result(version, addresses, absent, errors, notes)
+    return Result(version, addresses, absent, errors, notes, by_proof)
 
 
 def check_build(game_cfg: dict, version: str, disc_root: Path, enabled: list, sources: list[Path]) -> Result:
@@ -888,35 +980,88 @@ def check_build(game_cfg: dict, version: str, disc_root: Path, enabled: list, so
                   f"comparison with {fns.ref} (contents and instruction positions); a build with both discs makes "
                   f"it (tools/extract.py {game_cfg['_dir'].name} --version {fns.ref})")
     res = check_version(game_cfg, version, dol, ref_dol, rows, fns, compare_reference=compare)
-    names = {f.name for f in enabled}
-    for row in rows:
-        if row.addresses.get(version) is None:
-            users = sorted(set(row.used_by) & names)
-            if users:
-                res.errors.append(f"{row.id or row.name} has no {version} address, but {', '.join(users)} (enabled) "
-                                  f"uses it")
-    used = source_identifiers(sources)
-    for ident, files in sorted(used.items()):
-        if ident in res.absent:
-            res.errors.append(f"global_id::{ident} (in {', '.join(files)}) has no {version} address")
-        elif ident not in res.addresses and ident not in {r.id for r in rows}:
-            res.errors.append(f"global_id::{ident} (in {', '.join(files)}) is not a row of the globals table")
+    res.errors += use_errors(game_cfg, version, rows, {f.name for f in enabled}, sources, res.absent)
     if res.errors:
         raise SystemExit(f"Globals table refused for {version}:\n  " + "\n  ".join(res.errors))
     return res
 
 
+def use_errors(game_cfg: dict, version: str, rows: list, names: set[str], sources: list[Path],
+               absent: set[str]) -> list[str]:
+    """What `version` misses among the rows used by the enabled functions `names` and the identifiers that `sources`
+    name, for a build and for `check`. A name under an #if of another macro than VERSION counts: the preprocessor is not
+    run."""
+    errors = []
+    for row in rows:
+        if row.addresses.get(version) is None:
+            users = sorted(set(row.used_by) & names)
+            if users:
+                errors.append(f"{row.id or row.name} has no {version} address, but {', '.join(users)} (enabled) "
+                              f"uses it")
+    import build  # noqa: E402  (not at the top: build.py imports this module)
+    needed = source_identifiers(sources, build.decomp_version_number(game_cfg["_dir"].name, version))
+    for ident, files in sorted(needed.items()):
+        if ident in absent:
+            errors.append(f"global_id::{ident} (in {', '.join(files)}) has no {version} address")
+    for ident, files in sorted(source_identifiers(sources).items()):  # in every version: a name must be a row
+        if ident not in {r.id for r in rows}:
+            errors.append(f"global_id::{ident} (in {', '.join(files)}) is not a row of the globals table")
+    return errors
+
+
 SOURCE_ID = re.compile(r"\bglobal_id::([A-Za-z_][A-Za-z0-9_]*)")
 
 
-def source_identifiers(sources: list[Path]) -> dict[str, list[str]]:
-    """{identifier: [file names]} of the `global_id::<id>` written in `sources`."""
+VERSION_IF = re.compile(r"\s*#\s*if\s+VERSION\s*==\s*(\d+)\s*")
+DIRECTIVE = re.compile(r"\s*#\s*(\w+)")
+VERSION_CHANGED = re.compile(r"^\s*#\s*(?:define|undef)\s+VERSION\b", re.M)
+
+
+def lines_left_out(text: str, version_number: str) -> set[int]:
+    """Numbers (from 0) of the lines of `text` that `#if VERSION == N`, its #else and its #endif leave out of the version
+    whose VERSION macro is `version_number`. Only this exact form counts: the lines under any other condition (#elif
+    included) are kept, and so is the whole file when its directives are not understood (not balanced, continued on the
+    next line, VERSION changed): the safe side, a name then needs its address."""
+    from decomp_progress import strip_comments  # noqa: E402  (a directive in a comment is not one)
+    code = strip_comments(text)
+    if not version_number or VERSION_CHANGED.search(code):
+        return set()
+    out: set[int] = set()
+    open_ifs: list[bool | None] = []  # for each #if: does it leave out the lines read now? None: not understood
+    lines = code.split("\n")
+    for n, line in enumerate(lines):
+        m = DIRECTIVE.match(line)
+        if m and n and text.split("\n")[n - 1].rstrip().endswith("\\"):
+            return set()
+        word = m.group(1) if m else ""
+        if word in ("if", "ifdef", "ifndef"):
+            v = VERSION_IF.fullmatch(line)
+            open_ifs.append(int(v.group(1)) != int(version_number) if v else None)
+        elif word in ("else", "elif", "elifdef", "elifndef", "endif"):
+            if not open_ifs:
+                return set()
+            state = open_ifs.pop()
+            if word == "else":
+                open_ifs.append(None if state is None else not state)
+            elif word != "endif":
+                open_ifs.append(None)
+        elif any(open_ifs):
+            out.add(n)
+    return set() if open_ifs else out
+
+
+def source_identifiers(sources: list[Path], version_number: str = "") -> dict[str, list[str]]:
+    """{identifier: [file names]} of the `global_id::<id>` written in `sources`; with `version_number` (the VERSION macro
+    of a version), without the lines `#if VERSION == N` leaves out of that version (lines_left_out)."""
     out: dict[str, list[str]] = {}
     for src in sources:
-        for m in SOURCE_ID.finditer(src.read_text(encoding="utf-8")):
-            names = out.setdefault(m.group(1), [])
-            if src.name not in names:
-                names.append(src.name)
+        text = src.read_text(encoding="utf-8")
+        skipped = lines_left_out(text, version_number)
+        for n, line in enumerate(text.split("\n")):
+            for ident in SOURCE_ID.findall(line) if n not in skipped else ():
+                names = out.setdefault(ident, [])
+                if src.name not in names:
+                    names.append(src.name)
     return out
 
 
@@ -1051,13 +1196,20 @@ def main() -> int:
     rows = read_table(game_cfg)
     fns = Functions(game_cfg)
     versions = args.version or [v["game_id"] for v in game_cfg["versions"]]
+    import build  # noqa: E402  (not at the top: build.py imports this module)
+    sources = build.decomp_built_sources(args.game, game_cfg)
+    enabled = {name for name, f in fns.table.items() if f.enabled}
     failed = False
     ref_dol = _disc_root(game_cfg, fns.ref) / game_cfg["code"]["dol"]
     print(f"{len(rows)} rows, {len(identifiers(rows))} with an identifier")
     for v in versions:
         res = check_version(game_cfg, v, _disc_root(game_cfg, v) / game_cfg["code"]["dol"],
                             None if v == fns.ref else ref_dol, rows, fns)
+        res.errors += use_errors(game_cfg, v, rows, enabled, sources, res.absent)
         print(f"{v}: {len(res.addresses)} identifiers placed, {len(res.absent)} absent, {len(res.errors)} refused")
+        if v != fns.ref:
+            print(f"  {len(res.by_proof)} calls to a deduced address open by a proof"
+                  + (f" (still `sized`): {', '.join(res.by_proof)}" if res.by_proof else ""))
         for e in res.errors:
             print(f"  REFUSED {e}")
         if args.verbose:

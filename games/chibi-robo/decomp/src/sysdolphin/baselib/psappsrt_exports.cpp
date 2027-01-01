@@ -10,9 +10,9 @@ namespace hsd_psappsrt {
 
 static_assert(offsetof(HSD_psAppSRT, cleared_word) == 0x4 && offsetof(HSD_psAppSRT, translation) == 0x8 &&
                   offsetof(HSD_psAppSRT, rotation) == 0x14 && offsetof(HSD_psAppSRT, scale) == 0x24 &&
-                  offsetof(HSD_psAppSRT, flag) == 0x30 && offsetof(HSD_psAppSRT, cleared_byte) == 0x31 &&
+                  offsetof(HSD_psAppSRT, flag) == 0x30 && offsetof(HSD_psAppSRT, matrix_pass) == 0x31 &&
                   offsetof(HSD_psAppSRT, used_count) == 0x32 && offsetof(HSD_psAppSRT, second_cleared_word) == 0x6C &&
-                  offsetof(HSD_psAppSRT, generator_id) == 0x70 && offsetof(HSD_psAppSRT, second_cleared_byte) == 0x72,
+                  offsetof(HSD_psAppSRT, generator_id) == 0x70 && offsetof(HSD_psAppSRT, uses_followed_mtx) == 0x72,
               "field offsets of a transform read in the original code");
 static_assert(offsetof(HSD_Generator, id) == 0x1C && offsetof(HSD_Generator, appsrt) == 0x54 &&
                   offsetof(HSD_Particle, appsrt) == 0x90,

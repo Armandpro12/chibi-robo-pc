@@ -30,3 +30,4 @@ XOBJ_GUEST(void, XObj_Reset, global_id::x_obj_reset)
 
 GC_DECOMP_EXPORT(x_obj_attachment_reset, game_xobjattachment::XObjAttachment_Reset, gc::abi::flag_none);
 GC_DECOMP_EXPORT(x_obj_attachment_set_value, game_xobjattachment::XObjAttachment_SetValue, gc::abi::flag_none);
+GC_DECOMP_EXPORT(x_obj_attachment_reset_state, game_xobjattachment::XObjAttachment_ResetState, gc::abi::flag_none);

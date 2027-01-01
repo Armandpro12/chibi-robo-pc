@@ -1,5 +1,5 @@
 // What the robot can take (game/xobjitem.cpp): items, coins, dust. The numbers of their flags, the flags each kind
-// shares.
+// shares, then the first state of a box and its shadow.
 //
 // One source for two compilers: the console's original compiler checks it gives the original code (tools/mwcc_match.py,
 // local only), and clang compiles it into the mixed executable through xobjitem_exports.cpp.
@@ -16,6 +16,13 @@ s32 XObjDust_GetFlagNumber(XObjDust* object);
 s32 XObjCoin_GetFlagNumber(XObjCoin* object);
 s32 XObjItem_GetFlagNumber(XObjItem* object);
 void XObjFlags_ClearSharedFlags(XObjFlags* object);
+void XObjHBox_DrawShadow(XObjHBox* object, const Vec* position, f32 strength);
+void XObjHBox_Reset(XObjHBox* object);
+void XObjHBox_ResetState(XObjHBox* object);
+
+// The methods of the base class (game/xobj.cpp).
+void XObj_Reset(XObj* object);
+void XObj_DrawShadow(XObj* object, const Vec* position, f32 strength);
 
 // A function of another unit (game/globals.cpp), which returns a s16; the original uses its result as a whole word.
 s32 Globals_GetSlotShort(s32 index);
@@ -28,6 +35,8 @@ s32 Globals_GetSlotShort(s32 index);
 #define ITEM_FLAGS_SLOT 0
 #define COIN_FLAGS_SLOT 1
 #define DUST_FLAGS_SLOT 2
+
+#define BOX_CONTENT_HAS_SHADOW 0x10000 // status of the object inside a box [hypothesis on the name]
 
 static inline s32 GetFlagNumber(s32 number, s32 slot)
 {
@@ -63,6 +72,31 @@ void XObjFlags_ClearSharedFlags(PTR(XObjFlags) object)
     for (s32 i = 0; i < EVT_FLAG_WORD_COUNT; i++)
         flags->words[i] = 0;
     UNROLLED_LOOP_PATH(4);
+}
+
+// Slot 45 of the vtable: draws the shadow of the box, at `position`, if the object inside asks for one. `strength` is
+// from 0 to 1.
+void XObjHBox_DrawShadow(PTR(XObjHBox) object, PTR(const Vec) position, f32 strength)
+{
+    if (GC_FALLS_THROUGH((object->member.object.status.flags & BOX_CONTENT_HAS_SHADOW) != 0))
+        XObj_DrawShadow(object, position, strength);
+}
+
+// Slot 36 of the vtable: the first state of the whole box and of the object inside.
+void XObjHBox_Reset(PTR(XObjHBox) object)
+{
+    XObj_Reset(object);
+    object->word_980 = 0;
+    object->float_984 = 0.0f;
+    GC_VIRTUAL_CALL(GC_ADDRESS_OF(object->member.object), Reset)();
+    object->float_1308 = 0.0f;
+    object->float_1310 = 5.0f;
+}
+
+// Slot 35 of the vtable: the first state of the box is the one of the object inside.
+void XObjHBox_ResetState(PTR(XObjHBox) object)
+{
+    GC_VIRTUAL_CALL(GC_ADDRESS_OF(object->member.object), ResetState)();
 }
 
 inline GC_CONSTRUCTOR_OF(CEvtFlags)

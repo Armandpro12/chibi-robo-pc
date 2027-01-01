@@ -13,7 +13,9 @@
 // the libraries'. Written from the disassembly of both versions (identical code in US and PAL).
 #include "decomp/gcsrc.h"
 #include "game.h"
+#include "game_types.h"
 #include "main_game.h"
+#include "xobjchr.h"
 #include "xobj_constructors.h"
 #include "xobjlight.h"
 #include "xobjmap.h"
@@ -69,6 +71,24 @@ void CCamera_SetVecB4(CCamera* camera, f32 x, f32 y, f32 z);
 void init_dvd(void);
 void init_aram(void);
 void vi_draw_done_xfb(s32 idx);
+void Microphone_MeasureLevel(void* buffer);
+void CGame_DrawMovie(CGame* game);
+void CCamera_SetVecA4From(CCamera* camera, const Vec* vec);
+void CCameraActionArea_PrepareGameWork(CInterfaceCameraAction* action);
+void CGame_ParseStageData(CGame* game, s32 argc, char** argv);
+void FbSubwin_Update(FbSubwin* window, u32 frames);
+void CCamera_SetVec94From(CCamera* camera, const Vec* vec);
+void CCameraAction_SetVecAFrom(CInterfaceCameraAction* action, const Vec* vec);
+void CCameraAction_SetVecBFrom(CInterfaceCameraAction* action, const Vec* vec);
+void CCameraAction_SetVecCFrom(CInterfaceCameraAction* action, const Vec* vec);
+s32 CVectorEaseInOutInterpolation_Start(CVectorEaseInOutInterpolation* interpolation, const Vec* from, const Vec* to,
+                                        f32 duration);
+u8 CVectorEaseInOutInterpolation_UpdateSteps(CVectorEaseInOutInterpolation* interpolation, u32 steps, f32 elapsed);
+Vec CVectorEaseInOutInterpolation_GetValue(CVectorEaseInOutInterpolation* interpolation);
+u8 CInterpolationEaseOutDivide_UpdateSteps(CInterpolationEaseOutDivide* interpolation, u32 steps, f32 elapsed);
+CLight* SceneLights_InitSecondSet(CLight* lights);
+CLight* SceneLights_InitMainSet(CLight* lights);
+void DrawContext_SetUpForGame(DrawContext* self);
 
 // Functions of the SDK and of the HSD library this unit calls.
 void PSMTXScale(Mtx34* matrix, f32 x, f32 y, f32 z);
@@ -89,12 +109,92 @@ void HSD_JObjSetMtxDirtySub(HSD_JObj* jobj);
 void HSD_VIDrawDoneXFB(s32 idx);
 s32 EulerToQuat(Vec* angles, Quaternion* result);
 void __assert(const char* file, s32 line, const char* expression);
+
+// The microphone, the movies, the settings the game draws with, the lights and the game's state (other units).
+s32 Microphone_GetChannel(void);
+s32 Microphone_GetSampleCount(void);
+void Microphone_ReadSamples(s16** samples, s32 count);
+void Microphone_SkipSamples(s32 count);
+s32 CMovie_PrepareFrame(CMovie* movie);
+void CMovie_DrawPreparedFrame(CMovie* movie, f32 x, f32 y, f32 width, f32 height);
+void CMovie_FinishFrame(CMovie* movie);
+void CMovie_DrawFrame(CMovie* movie, f32 x, f32 y, f32 width, f32 height);
+void CGXPixel_SetColorUpdate(CGXPixel* self, u8 enable);
+void CGXPixel_SetAlphaUpdate(CGXPixel* self, u8 enable);
+void CGXPixel_SetZMode(CGXPixel* self, u8 compare, u8 comparison, u8 update);
+void CGXPixel_SetBlendMode(CGXPixel* self, u8 type, u8 source_factor, u8 destination_factor, u8 logic_operation);
+void CGXPixel_SetAlphaCompare(CGXPixel* self, u8 comparison0, u8 reference0, u8 operation, u8 comparison1,
+                              u8 reference1);
+void CGXPixel_Apply(CGXPixel* self, s32 everything);
+void CGXTev_Apply(CGXTev* self, s32 everything);
+void CGXChannels_Apply(CGXChannels* self, s32 everything);
+void GameWork_Prepare(GameWork* work);
+s32 find_stage_index(const char* name);
+void CLight_Init(CLight* self, u32 flags, s32 makes_shadow);
+void DrawContext_SetRenderMode(DrawContext* self, u32 mode, s32 horizontal_overscan, s32 vertical_overscan, s32 last);
+void DrawContext_SetScale(DrawContext* self, f32 scale);
+void DrawContext_InitPixel(DrawContext* self, CGXPixel* pixel, u8 color_update, u8 alpha_update, PixelBlend blend,
+                           PixelAlphaCompare alpha_compare, PixelDstAlpha dst_alpha, PixelZMode z_mode,
+                           u8 z_before_texture, u8 dither, s32 cull_mode, PixelSize line, PixelSize point);
+void DrawContext_InitTev(DrawContext* self, CGXTev* tev, s32 stage, TevOrder order, TevOperation color_operation,
+                         TevInputs color_inputs, TevOperation alpha_operation, TevInputs alpha_inputs);
+void DrawContext_InitChannel(DrawContext* self, CGXChannels* channels, s32 channel, ChannelControl control,
+                             GXColor ambient, GXColor material);
+void HSD_StateInvalidate(s32 state);
+void HSD_LObjSetColor(HSD_LObj* lobj, GXColor color);
+void HSD_SetRenderPixelFormat(s32 pixel_format, s32 z_format);
+void HSD_ZListSetSortModes(s32 translucent, s32 textured_edge);
+VIDrawDoneCallback HSD_VISetUserGXDrawDoneCallback(VIDrawDoneCallback callback);
+void GXSetPixelFmt(s32 pixel_format, s32 z_format);
+void GXSetCopyFilter(u8 antialiased, const u8* sample_pattern, u8 vertical_filter, const u8* filter);
+void GXSetClipMode(s32 mode);
+void* memset(void* destination, s32 value, u32 size);
+char* strtok(char* text, const char* separators);
+s32 strcmp(const char* text, const char* other);
 }
 
 // Zero-initialised data of the unit.
 extern Vec vec_zero_template;
 extern GameWork game_work;
 extern u32 aram_block_table[8];
+
+// Other data, of the unit and of the game.
+extern CGame MainGame;
+extern StageData stageData;
+extern VideoState hsd_vi;
+#if VERSION == 1
+extern s32 frames_per_second;
+#endif
+extern const s32 microphone_sample_steps[3];
+extern const s32 microphone_sample_thresholds[3];
+extern s32 microphone_peak;
+extern s32 microphone_peak_above_1000;
+extern u32 microphone_positions[2];
+
+// The settings DrawContext_SetUpForGame gives; the structures are below.
+extern const u8 display_color_update;
+extern const u8 display_alpha_update;
+extern const PixelDstAlpha display_dst_alpha;
+extern const u8 display_z_before_texture;
+extern const u8 display_dither;
+extern const s32 display_cull_mode;
+extern const PixelSize display_line;
+extern const PixelSize display_point;
+extern const s32 display_tev_stage;
+extern const s32 display_color0_channel;
+extern const s32 display_alpha0_channel;
+extern const GXColor display_color0_ambient;
+extern const GXColor display_color0_material;
+extern const GXColor display_alpha0_ambient;
+extern const GXColor display_alpha0_material;
+extern const GXColor display_background_color;
+
+// The word that holds a float in memory.
+#define FLOAT_WORD(x) (*(s32*)&(x))
+// These three are compiled (see game_exports.cpp).
+#define GAME_PREPARES_GAME_WORK 1
+#define GAME_PARSES_STAGE_DATA 1
+#define GAME_SETS_UP_DISPLAY 1
 #endif
 
 // Operations gcsrc.h has no name for: a * c + b with one rounding (fmadds), the single quotient (fdivs).
@@ -104,6 +204,47 @@ extern u32 aram_block_table[8];
 #else
 #define GAME_FMADDS(a, c, b) ::gc::fp::fmadds(GC_FP_MODE, (a), (c), (b))
 #define GAME_FDIVS(a, b) ::gc::fp::fdivs(GC_FP_MODE, (a), (b))
+#endif
+
+// b - a * c with one rounding (fnmsubs); a / 2, which the original compiler computes with 0.5; the condition of a loop
+// the original tests before its first turn (falls through), then at the end of each turn (taken).
+#if GC_ORIGINAL_COMPILER
+#define GAME_FNMSUBS(a, c, b) ((b) - (a) * (c))
+#define HALF_OF(a) ((a) / 2.0f)
+#define COUNTED_LOOP(first_turn, condition) (condition)
+#else
+#define GAME_FNMSUBS(a, c, b) single_fnmsubs((a), (c), (b))
+#define HALF_OF(a) GC_FMULS((a), 0.5f)
+#define COUNTED_LOOP(first_turn, condition) ((first_turn) ? GC_FALLS_THROUGH(condition) : GC_TAKEN(condition))
+#endif
+
+// Arguments of the graphics library's GXSetBlendMode, GXSetAlphaCompare and GXSetZMode.
+enum {
+    GX_BM_NONE = 0,
+    GX_BM_BLEND = 1,
+    GX_BL_SRCALPHA = 4,
+    GX_BL_INVSRCALPHA = 5,
+    GX_LO_SET = 15,
+    GX_LEQUAL = 3,
+    GX_GREATER = 4,
+    GX_ALWAYS = 7,
+    GX_AOP_AND = 0
+};
+
+#if GC_ORIGINAL_COMPILER
+// The structures of DrawContext_SetUpForGame, among the constants of the unit: DisplayDefaults (game_types.h) is where
+// they are. Blending by the alpha of the source, nothing drawn below an alpha of 1, a depth test that always passes;
+// the combiner gives the colour of the channel.
+static const PixelBlend display_blend = {GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET};
+static const PixelAlphaCompare display_alpha_compare = {GX_GREATER, 0, GX_AOP_AND, GX_LEQUAL, 0xFF};
+static const PixelZMode display_z_mode = {1, GX_ALWAYS, 1};
+static const TevOrder display_tev_order = {0xFF, 0xFF, 4};
+static const TevOperation display_color_operation = {0, 0, 0, 1, 0};
+static const TevInputs display_color_inputs = {10, 15, 15, 15};
+static const TevOperation display_alpha_operation = {0, 0, 0, 1, 0};
+static const TevInputs display_alpha_inputs = {5, 7, 7, 7};
+static const ChannelControl display_color0_control = {0, 0, 0, 0, 2, 2};
+static const ChannelControl display_alpha0_control = {0, 0, 0, 0, 0, 2};
 #endif
 
 // Flags of an HSD joint: the first two are jobj.h's; the names of the others come from their effect here [hypothesis].
@@ -173,6 +314,184 @@ PTR(BE(u32)) CGame_GetMember14(PTR(CGame) game)
     return GC_ADDRESS_OF(game->member_14);
 }
 
+// --- the microphone -------------------------------------------------------------------------------------------------
+
+#define MICROPHONE_BUFFER_SIZE 0x280 // 160 samples for each of two channels
+#define MICROPHONE_BUFFER_SAMPLES 160
+#define LOUD_LEVEL 1000
+
+// Called with a buffer of sound to fill [hypothesis]: leaves it silent, and keeps the highest level of the samples of
+// the microphone that the same time takes. A position in the samples is in 16.16; what is left of it after the last
+// whole sample is kept for the next call. The more samples wait, the larger the step.
+void Microphone_MeasureLevel(PTR(void) buffer)
+{
+    s32 channel;
+    s32 count;
+    s32 whole;
+    s32 step;
+    u32 position;
+    PTR(BE(u32)) fraction;
+    PTR(BE(s16)) sample;
+    s32 i;
+    // Left as it is when Microphone_ReadSamples gives nothing: the original reads it all the same.
+    GC_GUEST_LOCAL_AT(PTR(BE(s16)), samples, 0x28);
+
+    memset(buffer, 0, MICROPHONE_BUFFER_SIZE);
+    channel = Microphone_GetChannel();
+    fraction = GC_ADDRESS_OF(microphone_positions[channel]);
+    count = Microphone_GetSampleCount();
+    if (GC_FALLS_THROUGH(count < 0)) {
+        *fraction = 0;
+        return;
+    }
+    if (GC_TAKEN(count < microphone_sample_thresholds[0]))
+        return;
+
+    if (GC_FALLS_THROUGH(count < microphone_sample_thresholds[1]))
+        step = microphone_sample_steps[0];
+    else if (GC_FALLS_THROUGH(count < microphone_sample_thresholds[2]))
+        step = microphone_sample_steps[1];
+    else
+        step = microphone_sample_steps[2];
+
+    position = *fraction;
+    position += step * (MICROPHONE_BUFFER_SAMPLES - 1);
+    whole = position >> 16;
+    Microphone_ReadSamples(GC_ADDRESS_OF(samples), whole + 4);
+    sample = samples;
+    for (i = 0; COUNTED_LOOP(i == 0, i < whole + 4); i++) {
+        s32 level = *sample;
+
+        if (GC_FALLS_THROUGH(level > microphone_peak))
+            microphone_peak = level;
+        if (GC_FALLS_THROUGH(level > LOUD_LEVEL) && GC_FALLS_THROUGH(level > microphone_peak_above_1000))
+            microphone_peak_above_1000 = level;
+        sample++;
+    }
+
+    position += step;
+    *fraction = position & 0xFFFF;
+    Microphone_SkipSamples(position >> 16);
+}
+
+// --- the movie ------------------------------------------------------------------------------------------------------
+
+#define SCREEN_WIDTH 640.0f
+#define SCREEN_HEIGHT 448.0f
+#define FP_CLASS_NAN 1
+
+// The class of a float, as the C library's fpclassify numbers it: 1 for a NaN, 2 infinite, 3 zero, 4 normal, 5
+// subnormal.
+static inline s32 class_of_float(f32 x)
+{
+    switch (GC_PATH_SWITCH(FLOAT_WORD(x) & 0x7F800000, exponent_path)) {
+    case 0x7F800000:
+        if (GC_FALLS_THROUGH((FLOAT_WORD(x) & 0x007FFFFF) != 0))
+            return 1;
+        else
+            return 2;
+    case 0:
+        if (GC_FALLS_THROUGH((FLOAT_WORD(x) & 0x007FFFFF) != 0))
+            return 5;
+        else
+            return 3;
+    }
+    return 4;
+}
+
+static inline void MarkChanged(BE(s32)& changed)
+{
+    if (GC_FALLS_THROUGH(changed == 0))
+        changed = 1;
+}
+
+// Every setting will be given again: the movie's own drawing left others in the graphics processor.
+static inline void MarkSettingsChanged(PTR(CGame) game)
+{
+    if (GC_FALLS_THROUGH(game->pixel_settings != NULL)) {
+        PTR(CGXPixel) pixel = game->pixel_settings;
+
+        MarkChanged(pixel->description_changed);
+        MarkChanged(pixel->cull_mode_changed);
+        MarkChanged(pixel->line_width_changed);
+        MarkChanged(pixel->point_size_changed);
+    }
+    if (GC_FALLS_THROUGH(game->tev_settings != NULL)) {
+        PTR(CGXTev) tev = game->tev_settings;
+
+        MarkChanged(tev->stage_changed);
+        MarkChanged(tev->coord_count_changed);
+        MarkChanged(tev->coord_changed);
+    }
+    if (GC_FALLS_THROUGH(game->channel_settings != NULL))
+        MarkChanged(game->channel_settings->changed);
+}
+
+// Draws the movie, if there is one. A size that is not a number is the frame's own one; a place that is not a number
+// is the one that puts the movie in the middle of the screen.
+void CGame_DrawMovie(PTR(CGame) game)
+{
+    f32 width;
+    f32 height;
+    f32 x;
+    f32 y;
+    s32 pass;
+
+    if (GC_FALLS_THROUGH(game->movie.state != 0)) {
+        if (GC_FALLS_THROUGH(class_of_float(game->movie_width) == FP_CLASS_NAN))
+            width = (f32)game->movie.frame_width;
+        else
+            width = game->movie_width;
+        if (GC_FALLS_THROUGH(class_of_float(game->movie_height) == FP_CLASS_NAN))
+            height = (f32)game->movie.frame_height;
+        else
+            height = game->movie_height;
+        if (GC_FALLS_THROUGH(class_of_float(game->movie_x) == FP_CLASS_NAN))
+            x = HALF_OF(GC_FSUBS(SCREEN_WIDTH, width));
+        else
+            x = game->movie_x;
+        if (GC_FALLS_THROUGH(class_of_float(game->movie_y) == FP_CLASS_NAN))
+            y = HALF_OF(GC_FSUBS(SCREEN_HEIGHT, height));
+        else
+            y = game->movie_y;
+
+        CGXPixel_SetColorUpdate(MainGame.pixel_settings, 1);
+        CGXPixel_SetAlphaUpdate(MainGame.pixel_settings, 0);
+        CGXPixel_SetZMode(MainGame.pixel_settings, 1, GX_ALWAYS, 0);
+        if (GC_FALLS_THROUGH(game->movie.drawn_in_passes != 0)) {
+            CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+            CGXPixel_SetAlphaCompare(MainGame.pixel_settings, GX_GREATER, 0x20, GX_AOP_AND, GX_LEQUAL, 0xFF);
+            if (GC_FALLS_THROUGH(MainGame.pixel_settings != NULL))
+                CGXPixel_Apply(MainGame.pixel_settings, 0);
+            if (GC_FALLS_THROUGH(MainGame.tev_settings != NULL))
+                CGXTev_Apply(MainGame.tev_settings, 0);
+            if (GC_FALLS_THROUGH(MainGame.channel_settings != NULL))
+                CGXChannels_Apply(MainGame.channel_settings, 0);
+            if (GC_FALLS_THROUGH(CMovie_PrepareFrame(GC_ADDRESS_OF(game->movie)) >= 0)) {
+                pass = 0;
+                do {
+                    CMovie_DrawPreparedFrame(GC_ADDRESS_OF(game->movie), x, y, width, height);
+                    pass++;
+                } while (GC_TAKEN(pass < 3));
+                CMovie_FinishFrame(GC_ADDRESS_OF(game->movie));
+            }
+        } else {
+            CGXPixel_SetBlendMode(MainGame.pixel_settings, GX_BM_NONE, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+            CGXPixel_SetAlphaCompare(MainGame.pixel_settings, GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0xFF);
+            if (GC_FALLS_THROUGH(MainGame.pixel_settings != NULL))
+                CGXPixel_Apply(MainGame.pixel_settings, 0);
+            if (GC_FALLS_THROUGH(MainGame.tev_settings != NULL))
+                CGXTev_Apply(MainGame.tev_settings, 0);
+            if (GC_FALLS_THROUGH(MainGame.channel_settings != NULL))
+                CGXChannels_Apply(MainGame.channel_settings, 0);
+            CMovie_DrawFrame(GC_ADDRESS_OF(game->movie), x, y, width, height);
+        }
+        CGXPixel_SetAlphaCompare(MainGame.pixel_settings, GX_GREATER, 0, GX_AOP_AND, GX_LEQUAL, 0xFF);
+        HSD_StateInvalidate(-1);
+        MarkSettingsChanged(GC_ADDRESS_OF(MainGame));
+    }
+}
+
 // A virtual function with nothing to do in the base class.
 void XObj_NoOp46(PTR(XObj) object)
 {
@@ -185,6 +504,11 @@ void CLight_SetPosition(PTR(CLight) light, f32 x, f32 y, f32 z)
 {
     light->vec_a.Set(x, y, z);
     HSD_LObjSetPosition(GC_PTR_CAST(HSD_LObj, light), GC_ADDRESS_OF(light->vec_a));
+}
+
+void CCamera_SetVecA4From(PTR(CCamera) camera, PTR(const Vec) vec)
+{
+    GC_VIRTUAL_CALL(camera, SetVecA4)(vec->x, vec->y, vec->z);
 }
 
 void CCamera_SetVecA4(PTR(CCamera) camera, f32 x, f32 y, f32 z)
@@ -288,6 +612,13 @@ void CGame_SelectLights(PTR(CGame) game)
     }
 }
 
+#if GAME_PREPARES_GAME_WORK
+void CCameraActionArea_PrepareGameWork(PTR(CInterfaceCameraAction) action)
+{
+    GameWork_Prepare(GC_ADDRESS_OF(game_work));
+}
+#endif // GAME_PREPARES_GAME_WORK
+
 // --- camera, effects on the screen ----------------------------------------------------------------------------------
 
 // The part of the screen the camera draws in. A CCamera starts with its HSD camera object.
@@ -305,6 +636,31 @@ void CScrnFade_NoOp1(PTR(CScrnFade) fade)
 {
 }
 
+#if GAME_PARSES_STAGE_DATA
+// Reads the options of the command line: "/stage:<name>" gives the stage, "/slot:<letter>" the slot, from A.
+void CGame_ParseStageData(PTR(CGame) game, s32 argc, PTR(PTR(char)) argv)
+{
+    PTR(PTR(char)) argument = argv + 1;
+    s32 i;
+
+    for (i = 1; GC_TAKEN(i < argc); argument++, i++) {
+        PTR(char) text = *argument;
+
+        switch (GC_PATH_SWITCH((u8)*text, option_path)) {
+        case '/': {
+            PTR(char) name = strtok(text + 1, GC_TEXT(stage_data_name_end_text, ":"));
+
+            if (GC_FALLS_THROUGH(strcmp(name, GC_TEXT(stage_data_stage_text, "stage")) == 0))
+                stageData.stage = find_stage_index(strtok(NULL, GC_TEXT(stage_data_value_end_text, " ")));
+            else if (GC_FALLS_THROUGH(strcmp(name, GC_TEXT(stage_data_slot_text, "slot")) == 0))
+                stageData.slot = *strtok(NULL, GC_TEXT(stage_data_value_end_text, " ")) - 'A';
+            break;
+        }
+        }
+    }
+}
+#endif // GAME_PARSES_STAGE_DATA
+
 void CCamera_SetFov(PTR(CCamera) camera, f32 fov)
 {
     camera->fov = fov;
@@ -316,10 +672,44 @@ void CCamera_SetFloatE4(PTR(CCamera) camera, f32 value)
     camera->float_e4 = value;
 }
 
+// What the number of the window gains or loses at each frame, to go from 0 to 1 in three tenths of a second. The
+// European version computes it from its number of frames in a second.
+// version-differs: fb_subwin_update (the step is computed from the number of frames in a second in GGTP01)
+#if VERSION == 1
+#define SUBWINDOW_STEP GAME_FDIVS(1.0f, GC_FMULS(0.3f, (f32)frames_per_second))
+#else
+#define SUBWINDOW_STEP (1.0f / 18.0f)
+#endif
+
+// Moves the number of the window by `frames` frames: up to 1 while word_124 is set, else down to 0.
+void FbSubwin_Update(PTR(FbSubwin) window, u32 frames)
+{
+    f32 value;
+
+    if (GC_FALLS_THROUGH(window->word_124 != 0)) {
+        if (GC_FALLS_THROUGH(window->float_130 < 1.0f)) {
+            value = GAME_FMADDS(SUBWINDOW_STEP, (f32)frames, window->float_130);
+            window->float_130 = value;
+            if (GC_FALLS_THROUGH(value >= 1.0f))
+                window->float_130 = 1.0f;
+        }
+    } else if (GC_FALLS_THROUGH(window->float_130 > 0.0f)) {
+        value = GAME_FNMSUBS(SUBWINDOW_STEP, (f32)frames, window->float_130);
+        window->float_130 = value;
+        if (GC_FALLS_THROUGH(value <= 0.0f))
+            window->float_130 = 0.0f;
+    }
+}
+
 void FbSubwin_Clear(PTR(FbSubwin) window)
 {
     window->word_124 = 0;
     window->float_130 = 0.0f;
+}
+
+void CCamera_SetVec94From(PTR(CCamera) camera, PTR(const Vec) vec)
+{
+    GC_VIRTUAL_CALL(camera, SetVec94)(vec->x, vec->y, vec->z);
 }
 
 void CCamera_SetVec94(PTR(CCamera) camera, f32 x, f32 y, f32 z)
@@ -352,15 +742,31 @@ void CCameraActionAnim_NoOp6(PTR(CCameraAction) action)
 {
 }
 
+// These three give the components of a vector to the function of the same vector.
+void CCameraAction_SetVecAFrom(PTR(CInterfaceCameraAction) action, PTR(const Vec) vec)
+{
+    GC_VIRTUAL_CALL(action, SetVecA)(vec->x, vec->y, vec->z);
+}
+
 // Set the action's three vectors.
 void CCameraAction_SetVecA(PTR(CCameraAction) action, f32 x, f32 y, f32 z)
 {
     action->vec_a.Set(x, y, z);
 }
 
+void CCameraAction_SetVecBFrom(PTR(CInterfaceCameraAction) action, PTR(const Vec) vec)
+{
+    GC_VIRTUAL_CALL(action, SetVecB)(vec->x, vec->y, vec->z);
+}
+
 void CCameraAction_SetVecB(PTR(CCameraAction) action, f32 x, f32 y, f32 z)
 {
     action->vec_b.Set(x, y, z);
+}
+
+void CCameraAction_SetVecCFrom(PTR(CInterfaceCameraAction) action, PTR(const Vec) vec)
+{
+    GC_VIRTUAL_CALL(action, SetVecC)(vec->x, vec->y, vec->z);
 }
 
 void CCameraAction_SetVecC(PTR(CCameraAction) action, f32 x, f32 y, f32 z)
@@ -400,6 +806,57 @@ s32 CCameraAction_ReturnZero21(PTR(CCameraAction) action)
     return 0;
 }
 
+// --- interpolation of a vector --------------------------------------------------------------------------------------
+
+// Starts from `from` toward `to`. Returns 0, with nothing changed, if `duration` is not positive, else 1.
+s32 CVectorEaseInOutInterpolation_Start(PTR(CVectorEaseInOutInterpolation) interpolation, PTR(const Vec) from,
+                                        PTR(const Vec) to, f32 duration)
+{
+    if (GC_FALLS_THROUGH(duration <= 0.0f))
+        return 0;
+    GC_VIRTUAL_CALL(GC_ADDRESS_OF(interpolation->x), Start)(from->x, to->x, duration);
+    GC_VIRTUAL_CALL(GC_ADDRESS_OF(interpolation->y), Start)(from->y, to->y, duration);
+    GC_VIRTUAL_CALL(GC_ADDRESS_OF(interpolation->z), Start)(from->z, to->z, duration);
+    interpolation->finished = 0;
+    return 1;
+}
+
+// Makes up to `steps` steps with each component. Returns 1 when the three are at their target. The original does not
+// test y before it writes that the interpolation is finished.
+u8 CVectorEaseInOutInterpolation_UpdateSteps(PTR(CVectorEaseInOutInterpolation) interpolation, u32 steps, f32 elapsed)
+{
+    u8 x_done = GC_VIRTUAL_CALL(GC_ADDRESS_OF(interpolation->x), UpdateSteps)(steps, elapsed);
+    u8 y_done = GC_VIRTUAL_CALL(GC_ADDRESS_OF(interpolation->y), UpdateSteps)(steps, elapsed);
+    u8 z_done = GC_VIRTUAL_CALL(GC_ADDRESS_OF(interpolation->z), UpdateSteps)(steps, elapsed);
+    u8 done;
+
+    if (GC_FALLS_THROUGH(x_done != 0) && GC_FALLS_THROUGH(z_done != 0))
+        interpolation->finished = 1;
+    done = 0;
+    if (GC_FALLS_THROUGH(x_done != 0) && GC_FALLS_THROUGH(y_done != 0) && GC_FALLS_THROUGH(z_done != 0))
+        done = 1;
+    return done;
+}
+
+// The original makes a CVec, then gives back its three numbers.
+#if GC_ORIGINAL_COMPILER
+#define RETURN_VEC(x, y, z) return CVec(x, y, z)
+#else
+#define RETURN_VEC(x, y, z)                                                                                            \
+    Vec result;                                                                                                        \
+    result.Set(x, y, z);                                                                                               \
+    return result
+#endif
+
+Vec CVectorEaseInOutInterpolation_GetValue(PTR(CVectorEaseInOutInterpolation) interpolation)
+{
+    f32 z = GC_VIRTUAL_CALL(GC_ADDRESS_OF(interpolation->z), GetValue)();
+    f32 y = GC_VIRTUAL_CALL(GC_ADDRESS_OF(interpolation->y), GetValue)();
+    f32 x = GC_VIRTUAL_CALL(GC_ADDRESS_OF(interpolation->x), GetValue)();
+
+    RETURN_VEC(x, y, z);
+}
+
 // --- interpolation by division --------------------------------------------------------------------------------------
 
 // Starts from `value` toward `target`. Returns 0, with nothing changed, if `divisor` is not positive, else 1.
@@ -412,6 +869,21 @@ s32 CInterpolationEaseOutDivide_Start(PTR(CInterpolationEaseOutDivide) interpola
     interpolation->target = target;
     interpolation->divisor = divisor;
     return 1;
+}
+
+// Makes up to `steps` steps, and stops at the first one that says the target is reached. Returns what the last one did,
+// 0 when there is none.
+u8 CInterpolationEaseOutDivide_UpdateSteps(PTR(CInterpolationEaseOutDivide) interpolation, u32 steps, f32 elapsed)
+{
+    u8 done = 0;
+    u32 i;
+
+    for (i = 0; GC_TAKEN(i < steps); i++) {
+        done = GC_VIRTUAL_CALL(interpolation, Update)(elapsed);
+        if (GC_TAKEN(done == 1))
+            break;
+    }
+    return done;
 }
 
 // One step toward the target. Returns 1 once the value moves by less than a thousandth, else 0.
@@ -736,6 +1208,72 @@ static void construct_game_record()
 }
 #endif
 
+// --- the lights of the scene ----------------------------------------------------------------------------------------
+
+// The kinds of lights, as CLight_Init receives them.
+enum {
+    LIGHT_AMBIENT = 4,
+    LIGHT_INFINITE = 5,
+    LIGHT_POINT = 6,
+    LIGHT_SPOT = 7
+};
+
+static inline void SetLightColor(PTR(CLight) light, u8 red, u8 green, u8 blue)
+{
+    light->color_a.color.Set(red, green, blue, 0xFF);
+    HSD_LObjSetColor(GC_PTR_CAST(HSD_LObj, light), light->color_a.color);
+}
+
+// The second set: a grey ambient light, then a white infinite one. Returns the set.
+PTR(CLight) SceneLights_InitSecondSet(PTR(CLight) lights)
+{
+    PTR(CLight) light;
+
+    CLight_Init(lights, LIGHT_AMBIENT, 0);
+    SetLightColor(lights, 0x80, 0x80, 0x80);
+    lights->next = lights + 1;
+    light = lights + 1;
+
+    CLight_Init(light, LIGHT_INFINITE, 0);
+    GC_VIRTUAL_CALL(light, SetPosition)(1.0f, -1.0f, 1.0f);
+    SetLightColor(light, 0xFF, 0xFF, 0xFF);
+    light->next = NULL;
+    return lights;
+}
+
+// The main set: an ambient light and an infinite one with a shadow, in one list, then a point light and a spot, each
+// one alone. Returns the set.
+PTR(CLight) SceneLights_InitMainSet(PTR(CLight) lights)
+{
+    PTR(CLight) infinite;
+    PTR(CLight) point;
+    PTR(CLight) spot;
+
+    CLight_Init(lights, LIGHT_AMBIENT, 0);
+    SetLightColor(lights, 200, 200, 200);
+    lights->next = lights + 1;
+    infinite = lights + 1;
+
+    CLight_Init(infinite, LIGHT_INFINITE, 1);
+    GC_VIRTUAL_CALL(infinite, SetPosition)(-2.0f, 20.0f, 2.0f);
+    SetLightColor(infinite, 200, 200, 200);
+    infinite->next = NULL;
+
+    point = lights + 2;
+    CLight_Init(point, LIGHT_POINT, 0);
+    GC_VIRTUAL_CALL(point, SetPosition)(0.0f, 20.0f, -20.0f);
+    SetLightColor(point, 0, 0xFF, 0xFF);
+    point->next = NULL;
+
+    spot = lights + 3;
+    CLight_Init(spot, LIGHT_SPOT, 0);
+    GC_VIRTUAL_CALL(spot, SetPosition)(0.0f, 20.0f, 0.0f);
+    GC_VIRTUAL_CALL(spot, SetInterest)(0.0f, 0.0f, 20.0f);
+    SetLightColor(spot, 0xFF, 0, 0);
+    spot->next = NULL;
+    return lights;
+}
+
 // --- light and camera -----------------------------------------------------------------------------------------------
 
 // Aims the light at a point. The object starts with its HSD light object.
@@ -772,6 +1310,61 @@ void init_aram(void)
     ARInit(aram_block_table, 8);
     ARQInit();
 }
+
+#if GAME_SETS_UP_DISPLAY
+// The render mode and the vertical overscan, by version.
+#if VERSION == 1
+#define DISPLAY_RENDER_MODE 0x15
+#define DISPLAY_VERTICAL_OVERSCAN 0
+#else
+#define DISPLAY_RENDER_MODE 4
+#define DISPLAY_VERTICAL_OVERSCAN 16
+#endif
+
+// The first settings the game draws with. In the European version the picture is stretched from 448 lines to those of
+// its render mode, and shown on 480 lines.
+void DrawContext_SetUpForGame(PTR(DrawContext) self)
+{
+    DrawContext_SetRenderMode(self, DISPLAY_RENDER_MODE, 0, DISPLAY_VERTICAL_OVERSCAN, 0);
+#if VERSION == 1
+    self->vertical_scale = GAME_FDIVS((f32)MainGame.xfb_height, 448.0f);
+    self->vi_height = 480;
+#endif
+    DrawContext_SetScale(self, 1.2f);
+    HSD_SetRenderPixelFormat(1, 0);
+    GXSetPixelFmt(1, 0);
+    GXSetCopyFilter(0, NULL, 0, NULL);
+    {
+        GXColor background = display_background_color;
+
+        hsd_vi.clear_z = 0xFFFFFF;
+        hsd_vi.clear_color.Set(background.r, background.g, background.b, background.a);
+        hsd_vi.gamma = 0;
+    }
+    GXSetClipMode(0);
+    HSD_ZListSetSortModes(1, 1);
+
+    DrawContext_InitPixel(self, NULL, display_color_update, display_alpha_update, display_blend,
+                          display_alpha_compare, display_dst_alpha, display_z_mode,
+                          display_z_before_texture, display_dither, display_cull_mode, display_line,
+                          display_point);
+    DrawContext_InitTev(self, NULL, display_tev_stage, display_tev_order, display_color_operation,
+                        display_color_inputs, display_alpha_operation,
+                        display_alpha_inputs);
+    DrawContext_InitChannel(self, NULL, display_color0_channel, display_color0_control, display_color0_ambient,
+                            display_color0_material);
+    DrawContext_InitChannel(self, NULL, display_alpha0_channel, display_alpha0_control, display_alpha0_ambient,
+                            display_alpha0_material);
+
+    if (GC_FALLS_THROUGH(self->pixel != NULL))
+        CGXPixel_Apply(self->pixel, 1);
+    if (GC_FALLS_THROUGH(self->tev != NULL))
+        CGXTev_Apply(self->tev, 1);
+    if (GC_FALLS_THROUGH(self->channels_in_use != NULL))
+        CGXChannels_Apply(self->channels_in_use, 1);
+    HSD_VISetUserGXDrawDoneCallback(GC_GUEST_FUNCTION(vi_draw_done_xfb_function, vi_draw_done_xfb));
+}
+#endif // GAME_SETS_UP_DISPLAY
 
 // The image of the external frame buffer `idx` is drawn.
 void vi_draw_done_xfb(s32 idx)

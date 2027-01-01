@@ -26,10 +26,12 @@ GAME_VTABLE(CInterpolationEaseInOut_vtable, global_id::game_vt_23_c_interpolatio
 static_assert(offsetof(XObjDemo, word_980) == 0x980 && offsetof(XObjDemo, word_b1c) == 0xB1C &&
                   offsetof(XObjDemo, words_25e4) == 0x25E4,
               "guest layout of XObjDemo");
-static_assert(offsetof(CardScreen, message_offset) == 0x37CC && offsetof(CardScreen, card_result) == 0x37D8 &&
+static_assert(offsetof(CardScreen, selects_latest) == 0x37A8 &&
+                  offsetof(CardScreen, message_offset) == 0x37CC && offsetof(CardScreen, card_result) == 0x37D8 &&
                   offsetof(CardScreen, byte_37e1) == 0x37E1 && offsetof(CardScreen, float_37e8) == 0x37E8 &&
                   offsetof(CardScreen, selected_slot) == 0x37F8 && sizeof(CardScreen) == 0x3800,
               "guest layout of the card's screen");
+static_assert(sizeof(OSCalendarTime) == 0x28 && offsetof(SaveSlot, time) == 0x2C, "guest layout of a date");
 static_assert(sizeof(SaveSlot) == 0xCC && offsetof(SaveSlot, word_90) == 0x90 && offsetof(SaveSlot, word_a8) == 0xA8 &&
                   sizeof(SaveSlotSummary) == 0x48 && offsetof(SaveSlotSummary, hours) == 0x20 &&
                   offsetof(SaveSlotSummary, word_40) == 0x40,
@@ -57,7 +59,32 @@ constexpr gc::global<DemoStateMethods, global_id::xobjdemo_demo_state_methods> d
         return gcsrc::call_guest<result>(name##_function.address(), args...);                                          \
     }
 XOBJDEMO_GUEST(void, XObj_Reset, global_id::x_obj_reset)
+XOBJDEMO_GUEST(s32, SaveSlot_IsValid, global_id::save_slot_is_valid)
+XOBJDEMO_GUEST(s64, OSCalendarTimeToTicks, global_id::os_calendar_time_to_ticks)
 #undef XOBJDEMO_GUEST
+
+// A number of 64 bits is passed in two registers.
+constexpr gc::guest_function<global_id::os_ticks_to_calendar_time> OSTicksToCalendarTime_function{};
+static void OSTicksToCalendarTime(s64 ticks, PTR(OSCalendarTime) calendar) {
+    gcsrc::call_guest<void>(OSTicksToCalendarTime_function.address(),
+                            gcsrc::register_pair{static_cast<gc::u64>(ticks)}, calendar);
+}
+constexpr gc::guest_function<global_id::menu_index_of_latest> Menu_IndexOfLatest_function{};
+static s32 Menu_IndexOfLatest(s64 first, s64 second, s64 third) {
+    return gcsrc::call_guest<s32>(Menu_IndexOfLatest_function.address(),
+                                  gcsrc::register_pair{static_cast<gc::u64>(first)},
+                                  gcsrc::register_pair{static_cast<gc::u64>(second)},
+                                  gcsrc::register_pair{static_cast<gc::u64>(third)});
+}
+
+// A quarter of the console's bus frequency (162 MHz): the runtime writes the same one when the game starts.
+#define TICKS_PER_SECOND (162000000u / 4)
+
+// The original gives Menu_IndexOfLatest what the stack holds for a slot not in use: the array lies where its own does,
+// 8 bytes above r1 in a frame of 0x60 bytes.
+#define UNSET_TIMES(name)                                                                                              \
+    using SlotTimes = gc::array<BE(s64), SCREEN_SLOT_COUNT>;                                                           \
+    GC_GUEST_LOCAL_AT(SlotTimes, name, 0x58)
 
 // The original's branches of CardScreen_CheckRead's two switches (GC_PATH_SWITCH), in its order (signed compares).
 static s32 card_state_path(s32 state) {
@@ -87,9 +114,12 @@ static s32 card_result_path(s32 result) {
 #undef MainGame
 #undef save_slot_summaries
 #undef demo_state_methods
+#undef TICKS_PER_SECOND
+#undef UNSET_TIMES
 
 } // namespace game_xobjdemo
 
 GC_DECOMP_EXPORT(x_obj_demo_reset, game_xobjdemo::XObjDemo_Reset, gc::abi::flag_none);
+GC_DECOMP_EXPORT(card_screen_check_read_all, game_xobjdemo::CardScreen_CheckReadAll, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(card_screen_check_read, game_xobjdemo::CardScreen_CheckRead, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(sinit_xobjdemo_cpp, game_xobjdemo::__sinit_xobjdemo_cpp, gc::abi::flag_none);

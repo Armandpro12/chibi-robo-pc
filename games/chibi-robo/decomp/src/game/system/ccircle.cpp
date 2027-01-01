@@ -1,18 +1,24 @@
-// Where a primitive is drawn (game/system/ccircle.cpp): its matrix, computed when needed and given to the GPU.
+// Where a primitive is drawn (game/system/ccircle.cpp): its matrix, computed when needed and given to the GPU, and what
+// it is made of.
 //
 // One source for two compilers: the console's original compiler checks it gives the original code (tools/mwcc_match.py,
 // local only), and clang compiles it into the mixed executable through ccircle_exports.cpp, which binds the functions
 // the unit calls to guest code.
 //
-// Function order: the original's; the unit holds other functions around this one, not decompiled yet. The names of the
-// function, of its class and of the two billboard functions say what they were seen to do [hypothesis]; the others are
-// the SDK's. Written from the disassembly of both versions (identical code in US and PAL).
+// Function order: the original's; the unit holds other functions around these, not decompiled yet. The names of the
+// functions, of their class and of the two billboard functions say what they were seen to do [hypothesis]; the others
+// are the SDK's. Written from the disassembly of both versions (identical code in US and PAL).
 #include "decomp/gcsrc.h"
 #include "ccircle.h"
+#include "primitive_place.h"
 
 #if GC_ORIGINAL_COMPILER
 extern "C" {
+void CCircle_Init(CircleObject* self, f32 x, f32 y, f32 z, f32 scale_x, f32 scale_y, f32 scale_z, f32 angle_x,
+                  f32 angle_y, f32 angle_z);
 Mtx34* PrimitiveTransform_Load(PrimitiveTransform* transform, Mtx34* view);
+void PrimitiveTransform_Init(PrimitiveTransform* transform, f32 x, f32 y, f32 z, f32 scale_x, f32 scale_y, f32 scale_z,
+                             f32 angle_x, f32 angle_y, f32 angle_z);
 
 // Functions of another unit and of the SDK this unit calls.
 void Mtx_MakeBillboard(Mtx34* source, Mtx34* result);
@@ -20,10 +26,21 @@ void Mtx_MakeTurnedBillboard(Mtx34* source, Mtx34* result, f32 angle);
 void PSMTXConcat(const Mtx34* left, const Mtx34* right, Mtx34* result);
 void GXLoadPosMtxImm(const Mtx34* matrix, u32 id);
 void GXSetCurrentMtx(u32 id);
+
+extern Vec circle_default_centre; // zero
 }
 #endif
 
 #define GX_PNMTX0 0 // the GPU's first position matrix
+
+// Gives the circle its place (the angles are in radians) and puts the centre of its drawing at the origin.
+void CCircle_Init(PTR(CircleObject) self, f32 x, f32 y, f32 z, f32 scale_x, f32 scale_y, f32 scale_z, f32 angle_x,
+                  f32 angle_y, f32 angle_z)
+{
+    InitTransform(GC_ADDRESS_OF(self->transform), x, y, z, scale_x, scale_y, scale_z, angle_x, angle_y, angle_z);
+    Vec centre = circle_default_centre;
+    self->centre.CopyFrom(centre);
+}
 
 // Gives the GPU the matrix that places the primitive in front of the camera, and returns it. The product of the
 // primitive's matrices is computed again only when one of them has changed; `view` is not looked at otherwise.
@@ -89,4 +106,11 @@ PTR(Mtx34) PrimitiveTransform_Load(PTR(PrimitiveTransform) transform, PTR(Mtx34)
     GXLoadPosMtxImm(loaded, GX_PNMTX0);
     GXSetCurrentMtx(GX_PNMTX0);
     return loaded;
+}
+
+// Gives a primitive its place; the angles are in radians.
+void PrimitiveTransform_Init(PTR(PrimitiveTransform) transform, f32 x, f32 y, f32 z, f32 scale_x, f32 scale_y,
+                             f32 scale_z, f32 angle_x, f32 angle_y, f32 angle_z)
+{
+    InitTransform(transform, x, y, z, scale_x, scale_y, scale_z, angle_x, angle_y, angle_z);
 }

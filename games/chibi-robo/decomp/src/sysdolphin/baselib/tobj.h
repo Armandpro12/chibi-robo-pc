@@ -74,8 +74,12 @@ typedef struct HSD_TObjTev {
     HSD_TObjTevColor konst;
     HSD_TObjTevColor reg0;
     HSD_TObjTevColor reg1;
-    BE(u32) field_not_used_here;
+    BE(u32) active; /* TOBJ_TEV_ACTIVE_* and other bits */
 } HSD_TObjTev;
+
+/* HSD_TObjTev.active: the settings are used if one of these two bits is set, one for the colour and one for the alpha
+ * [hypothesis on the roles]. */
+enum { TOBJ_TEV_ACTIVE_MASK = 0xC0000000 };
 
 /* A texture of a material (HSD_TObj, 0xAC bytes), one link of the material's list. */
 typedef struct HSD_TObj {
@@ -118,6 +122,33 @@ enum {
     TEX_COORD_TOON = 4,
     TEX_LIGHTMAP_SHADOW = 0x100, /* first texture of the material's shadows [hypothesis on the name] */
     TEX_BUMP = 0x1000000
+};
+/* HSD_TObj.flags: the kinds of light the texture applies to, the TEX_LIGHTMAP_* flags of mobj.h and the shadows'. */
+enum { TEX_LIGHTMAP_MASK = 0x1F0 };
+/* HSD_TObj.flags: how the colour of the texture is mixed with the colour so far, then the same for the alpha (named
+ * after what TObjMakeTExp does for each one [hypothesis on the names]). */
+enum {
+    TEX_COLOR_OP_MASK = 0xF0000,
+    TEX_COLOR_NONE = 0,
+    TEX_COLOR_MIX_BY_ALPHA = 0x10000, /* from the colour so far to the texture's, by the texture's alpha */
+    TEX_COLOR_MIX_BY_COLOR = 0x20000, /* the same, by the texture's colour */
+    TEX_COLOR_BLEND = 0x30000,        /* the same, by HSD_TObj.blending */
+    TEX_COLOR_MODULATE = 0x40000,
+    TEX_COLOR_REPLACE = 0x50000,
+    TEX_COLOR_PASS = 0x60000,         /* the texture's colour is not used */
+    TEX_COLOR_ADD = 0x70000,
+    TEX_COLOR_SUB = 0x80000
+};
+enum {
+    TEX_ALPHA_OP_MASK = 0xF00000,
+    TEX_ALPHA_NONE = 0,
+    TEX_ALPHA_MIX_BY_ALPHA = 0x100000,
+    TEX_ALPHA_BLEND = 0x200000,
+    TEX_ALPHA_MODULATE = 0x300000,
+    TEX_ALPHA_REPLACE = 0x400000,
+    TEX_ALPHA_PASS = 0x500000,
+    TEX_ALPHA_ADD = 0x600000,
+    TEX_ALPHA_SUB = 0x700000
 };
 #define TEX_MTX_DIRTY 0x80000000 /* the texture matrix has to be computed again [hypothesis on the name] */
 enum { TOBJ_TEXMAP_NULL = 0xFF, TOBJ_NO_ANIM_ID = 0xFFFF };
@@ -202,6 +233,19 @@ typedef struct HSD_TevDesc {
     BE(u32) color;
     HSD_TevConf tevconf;
 } HSD_TevDesc;
+
+/* Inputs and value types of a TEV expression (HSD_TEInput, HSD_TEType of texp.h, which cannot be included here). */
+enum { HSD_TE_RGB = 1, HSD_TE_A = 5, HSD_TE_X = 6, HSD_TE_0 = 7 };
+enum { HSD_TE_F32 = 3 };
+
+/* The texture as an input of a TEV expression: a marker pointer value, never dereferenced; and no expression. */
+#if GC_ORIGINAL_COMPILER
+#define HSD_TEXP_ZERO ((HSD_TExp*)0)
+#define HSD_TEXP_TEX ((HSD_TExp*)-1)
+#else
+#define HSD_TEXP_ZERO (::gc::ptr<HSD_TExp>(nullptr))
+#define HSD_TEXP_TEX (::gc::marker_ptr<HSD_TExp>(-1))
+#endif
 
 /* GX value (Dolphin SDK GXEnum.h names): coordinates that mirror the image at each repetition (wrap_s, wrap_t). */
 enum { GX_MIRROR = 2 };

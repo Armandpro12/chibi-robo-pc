@@ -7,8 +7,8 @@
 #   us_addr   GGTE01: guest address (dol), or offset in the module's first code section (REL, as in the dtk
 #             symbols); "-" if not known yet
 #   pal_addr  GGTP01: same; "-" if not known yet. A function without an address in BOTH versions cannot be enabled
-#   size      size in bytes of the original function: must be its size in BOTH versions (one column only, so a
-#             function whose size differs between versions cannot be enabled yet)
+#   size      size in bytes of the original function in GGTE01, and in GGTP01 unless pal_size says otherwise; checked
+#             against the symbols and the code of each version
 #   status    disabled   = listed, not built (no hook, no registration; a source file whose functions are all
 #                          disabled is not compiled either, tools/build.py)
 #             unverified = replaces its recompiled version, has NOT passed the oracle's promotion rule
@@ -22,6 +22,8 @@
 #                          compared
 #             (compared whole and case-insensitive, as tools/decomp_progress.py does; any other status refuses the table)
 #   pal_oracle  optional column: "yes" once the oracle has passed on GGTP01; "no", "-" or empty otherwise
+#   pal_size  size in GGTP01 of a function whose code is longer or shorter there than in GGTE01; the other lines stop
+#             before this column
 # The oracle does not compare FPSCR (runtime/core/decomp/gc_oracle_compare.h). This holds for this game because its
 # own code never reads or writes FPSCR: no mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1 or mcrfs in the 16 RELs of either
 # version, and those of the two DOLs (9 each) are all in the Nintendo and Metrowerks libraries, which are not
@@ -30,7 +32,7 @@
 # line, in each version:
 #   (a) a GGTP01 address that symbols/GGTP01-gaps.tsv places at the level position or sized is refused unless
 #       pal_oracle is "yes"; only the levels strong and graph are enabled without it; any other level is refused;
-#   (b) the size must equal the function's size in that version (GGTP01-gaps.tsv target size, otherwise the symbol
+#   (b) the size (pal_size) must equal the function's size in that version (GGTP01-gaps.tsv target size, otherwise the symbol
 #       maps and symbols/GGTE01-to-GGTP01.tsv, the transposition report of tools/symbols.py, whose GGTE01 columns
 #       list every GGTE01 function with its size), and the range must not hold another known function start of that
 #       version strictly inside it;
@@ -41,7 +43,7 @@
 #   before it ends a function or is padding, the last one is blr/bctr/b).
 # Source file of each function: decomp/src/ (one file per original unit; subfolders as in the original split, e.g.
 # src/sysdolphin/baselib/archive.cpp).
-name	module	us_addr	pal_addr	size	status	pal_oracle
+name	module	us_addr	pal_addr	size	status	pal_oracle	pal_size
 mode_owner_is_mode_in_effect	dol	800B2F4C	800B54A8	0x28	verified	yes
 state_cell_is_state_active	dol	800313A4	80031CE0	0x24	verified	yes
 hsd_archive_get_public	dol	801D44CC	801D6DC8	0x38	verified	yes
@@ -495,7 +497,7 @@ hsd_synth_sfx_set_driver_inactivated_callback	dol	801F07C0	801F31B4	0x8	unverifi
 hsd_synth_sfx_set_driver_master_clock_callback	dol	801F07C8	801F31BC	0x8	unverified	-
 hsd_synth_sfx_set_driver_pause_callback	dol	801F07D0	801F31C4	0x8	unverified	-
 hsd_synth_stream_set_params	dol	801F2910	801F5304	0x98	unverified	-
-c_camera_action_area_get_global_distance	dol	80015C54	80015F14	0x10	verified	yes
+c_camera_action_area_get_global_distance	dol	80015C54	80015F14	0x10	unverified	yes
 c_camera_action_anim_no_op1	dol	80015DD8	80016098	0x4	verified	yes
 c_camera_action_default_no_op5	dol	80015DE0	800160A0	0x4	unverified	-
 c_camera_action_anim_no_op6	dol	80015DE4	800160A4	0x4	verified	yes
@@ -509,7 +511,7 @@ c_camera_action_get_result	dol	80015EE8	800161A8	0x8	verified	yes
 c_camera_action_get_constant20	dol	80015EF0	800161B0	0x8	verified	yes
 c_camera_action_return_zero21	dol	80015EF8	800161B8	0x8	verified	yes
 c_interpolation_ease_out_divide_start	dol	80016ABC	80016D7C	0x2C	unverified	-
-c_interpolation_ease_out_divide_update	dol	80016C4C	80016F0C	0x58	verified	yes
+c_interpolation_ease_out_divide_update	dol	80016C4C	80016F0C	0x58	unverified	yes
 c_interpolation_ease_out_divide_get_value	dol	80016E14	800170D4	0x8	verified	yes
 dt_5_c_jobj_fv	dol	800171BC	8001747C	0x88	unverified	-
 c_jobj_set_translate	dol	80017D1C	80017FDC	0x14C	unverified	-
@@ -672,8 +674,8 @@ x_obj_wire_eff_reset	dol	800D8068	800DA738	0x60	unverified	-
 wire_get_point	dol	800D9068	800DB738	0x34	verified	yes
 x_obj_plug_reset_state	dol	800D9A54	800DC124	0x28	unverified	-
 wire_set_dst_alpha	dol	800DB7A8	800DDE78	0x30	unverified	-
-wire_set_end	dol	800DB7D8	800DDEA8	0x38	verified	yes
-wire_place_in_circle	dol	800DB810	800DDEE0	0x26C	verified	yes
+wire_set_end	dol	800DB7D8	800DDEA8	0x38	unverified	yes
+wire_place_in_circle	dol	800DB810	800DDEE0	0x26C	unverified	yes
 ct_9_wire_point_fv	dol	800DBC80	800DE350	0x18	verified	yes
 item_list_remove_empty	dol	800DC62C	800DECFC	0x128	unverified	-
 item_list_find	dol	800DCD30	800DF400	0x140	unverified	-
@@ -789,10 +791,7 @@ x_obj_no_op46	dol	8000CD9C	8000CDD8	0x4	verified	yes
 c_light_set_position	dol	8000DF78	8000DFB4	0x30	verified	yes
 c_camera_set_vec_a4	dol	8000F92C	8000F988	0x10	verified	yes
 c_vec_add	dol	8000F93C	8000F998	0x84	verified	yes
-# c_vec_scale: disabled for now: no known fault, but one call in 3.5 million, in each version, shows a difference made by
-# the oracle: called with the floating-point unit off, the original reloads f1 only in PSVECScale, after the oracle has
-# read it. To enable with the oracle's correction (notes/blocages.md, local).
-c_vec_scale	dol	8000F9C0	8000FA1C	0x80	disabled	-
+c_vec_scale	dol	8000F9C0	8000FA1C	0x80	verified	yes
 c_game_list_active_objects	dol	80011270	80011398	0x1FC	verified	yes
 c_game_select_lights	dol	8001146C	80011594	0x1A0	unverified	-
 c_camera_set_scissor	dol	8001353C	80013718	0x20	unverified	-
@@ -995,9 +994,7 @@ c_mem_card_probe	dol	801A9A34	801AC330	0x6C	unverified	-
 c_mem_card_init	dol	801A9AA0	801AC39C	0x34	unverified	-
 start_record_init	dol	801A9F30	801AC82C	0x4C	unverified	-
 hsd_fog_apply	dol	801D37E0	801D60DC	0x2BC	unverified	-
-# hsd_pad_renew_raw_status: disabled for now: at every call, in both versions, byte 0x0B of each pad status (padding,
-# never set) comes from another place of the stack than in the original. No other difference.
-hsd_pad_renew_raw_status	dol	801CC0F8	801CE9F4	0x2AC	disabled	-
+hsd_pad_renew_raw_status	dol	801CC0F8	801CE9F4	0x2AC	unverified	-
 hsd_pad_rumble_interpret	dol	801CDF3C	801D0838	0x128	unverified	-
 hsd_robj_resolve_refs_all	dol	801D1DF4	801D46F0	0x114	unverified	-
 hsd_robj_load_desc	dol	801D1F08	801D4804	0x474	unverified	-
@@ -1033,9 +1030,161 @@ message_window_init	dol	800821DC	80084114	0x32C	unverified	-
 card_thread_return_one	dol	8008A2A0	8008C23C	0x8	unverified	-
 sinit_msg2_cpp	dol	8008A314	8008C2B0	0x4C	unverified	-
 hsd_synth_sfx_compute_mix	dol	801EF7FC	801F21F0	0xFC4	unverified	-
-# draw_shape_anim: disabled for now: the oracle compares all the memory written so far before each of its 10,080 calls
-# (about 65 s for one drawing). 16 drawings compared in each version, no difference. To enable with the oracle's
-# correction (notes/blocages.md, local).
-draw_shape_anim	dol	801ACB7C	801AF478	0x720	disabled	-
+draw_shape_anim	dol	801ACB7C	801AF478	0x720	unverified	-
 ps_setup_tev	dol	801E4F3C	801E7838	0x6D8	unverified	-
 ps_create_generator_from_bank	dol	801E442C	801E6D28	0x82C	unverified	-
+cgx_pixel_init	dol	8019B6C0	8019DF30	0x190	unverified	-
+c_sprite_draw_texture	dol	8019BA88	8019E300	0x7C	verified	yes
+draw_context_set_scale	dol	80196C0C	80199474	0x1C	unverified	-
+draw_context_draw_vertex_arrays	dol	80198AF4	8019B35C	0x214	unverified	-
+draw_context_init_channel	dol	80199B98	8019C400	0x730	unverified	-
+draw_context_init_tev	dol	8019A2C8	8019CB30	0x104	unverified	-
+draw_context_init_pixel	dol	8019A3CC	8019CC34	0x114	unverified	-
+draw_context_init	dol	8019A4E0	8019CD48	0x8FC	unverified	-
+save_slot_is_valid	dol	80086F24	80088E80	0x26C	unverified	-
+save_manager_read_save_to	dol	80087190	800890EC	0x378	unverified	-
+save_manager_read_save	dol	80087508	80089464	0x34C	unverified	-
+save_manager_open_save	dol	80087854	800897B0	0x1C8	unverified	-
+save_manager_probe_card	dol	80087A1C	80089978	0x24	verified	yes
+save_manager_get_saved_stage	dol	80087A40	8008999C	0xC	unverified	-
+save_manager_poll_thread	dol	80088848	8008A7E4	0x58	verified	yes
+save_manager_init	dol	8008A2A8	8008C244	0x6C	unverified	-
+c_circle_init	dol	8019C74C	8019EFC4	0x158	unverified	-
+primitive_transform_init	dol	8019E188	801A0A00	0x120	verified	yes
+c_tex_obj_init_from_entry	dol	801A0554	801A2DCC	0x164	unverified	-
+particle_set_init	dol	80024FAC	8002544C	0x84	verified	yes
+x_obj_remove_animation	dol	80090254	800922A8	0x50	unverified	-
+x_obj_draw_shadow	dol	8009056C	80092618	0x2F8	disabled	-
+cam_info_set_update_area	dol	80135E34	80138640	0x390	unverified	-
+cam_info_set_find_areas	dol	801371D0	8013993C	0x324	unverified	-
+cam_info_set_find_flagged_area	dol	80137810	80139F7C	0x348	unverified	-
+cam_info_set_update_distance	dol	80137D00	8013A46C	0x1B8	unverified	-
+stage_set_background_color	dol	8006F4E4	8007132C	0x60	unverified	-
+c_menu_load_texture	dol	80061AE8	8006386C	0x18C	unverified	-
+menu_cursor_reset	dol	800623D8	8006415C	0x20	unverified	-
+menu_status_init	dol	8005C728	8005E308	0x70	unverified	-
+menu_item_init	dol	80060768	80062454	0x70	unverified	-
+menu_stage_select_init	dol	800341EC	80034B28	0x5C	unverified	-
+menu_draw_frame	dol	80037978	80039254	0x83C	disabled	-
+menu_draw_time	dol	800381B4	80039A90	0x804	unverified	-
+menu_draw_number	dol	800389B8	8003A294	0x84C	unverified	-
+menu_save_init	dol	8003D730	8003F130	0x70	unverified	-
+menu_get_text	dol	8003D7A0	8003F1A0	0x24	verified	yes
+menu_record_state_is_not_one	dol	8003D7C4	8003F1C4	0x18	unverified	-
+menu_record_reset	dol	8003D7DC	8003F1DC	0x44	unverified	-
+menu_pc_init	dol	8004ED74	80050828	0x74	unverified	-
+menu_is_file_flag_set	dol	80051C60	80053714	0x5C	unverified	-
+c_scrn_wipe_custom_draw	dol	80021570	8002193C	0x528	disabled	-
+c_scrn_wipe_tex_draw	dol	80021A98	80021E64	0x644	unverified	-
+c_scrn_wipe_tile_draw	dol	800220DC	800224A8	0x7C0	disabled	-
+c_scrn_wipe_draw	dol	8002289C	80022C68	0x794	disabled	-
+c_scrn_wipe_start	dol	80023438	80023804	0x2B4	verified	yes	0x304
+c_scrn_wipe_start_one_color	dol	800236EC	80023B08	0x1B8	unverified	-	0x1F0
+c_scrn_color_draw	dol	8002390C	80023D60	0x22C	verified	yes
+c_pad_one_init	dol	8019E8BC	801A1134	0x38	unverified	-
+c_camera_set_vec_c4_from	dol	801922F0	80194B58	0x38	verified	yes
+c_interpolation_ease_in_out_update_times	dol	80135314	80137B20	0x84	verified	yes
+c_sprite_init	dol	8019BB04	8019E37C	0x15C	verified	yes
+c_tile_init	dol	8019C100	8019E978	0x158	unverified	-
+primitive_init	dol	8019E2A8	801A0B20	0x120	unverified	-
+pad_set_update	dol	8019E410	801A0C88	0x80	verified	yes
+pad_set_init	dol	8019E490	801A0D08	0xE0	unverified	-
+cx_obj_intp_update_scale	dol	801A12C4	801A3B3C	0x64	verified	yes
+cx_obj_intp_update_translate	dol	801A1328	801A3BA0	0x64	verified	yes
+cx_obj_intp_update_rotation	dol	801A138C	801A3C04	0x64	verified	yes
+cx_obj_set_jobj	dol	801A2F38	801A57B0	0x134	unverified	-
+cx_obj_intp_reset	dol	801A30F4	801A596C	0xE4	verified	yes
+screen_noise_update	dol	801A7C40	801AA4B8	0x21C	verified	yes
+screen_outline_init	dol	801A7E5C	801AA750	0x168	unverified	-
+screen_blur_update	dol	801A87A0	801AB020	0xCC	unverified	-
+screen_blur_init	dol	801A886C	801AB168	0xB8	unverified	-
+triangle_filter_accepts	dol	801A57C0	801A8038	0x324	unverified	-
+tobj_make_texp	dol	801AF8B4	801B21B0	0x660	unverified	-
+display_particle_with_app_srt	dol	801B3EF4	801B67F0	0xA40	unverified	-
+message_text_init	dol	80085B34	80087A30	0x950	unverified	-
+x_obj_attachment_reset_state	dol	800D7CC8	800DA398	0x34	verified	yes
+x_obj_plug_draw_wire	dol	800D8138	800DA808	0x4C	disabled	-
+x_obj_plug_reset	dol	800D9518	800DBBE8	0x53C	unverified	-
+chr_action_reset	dol	800BFD38	800C2324	0xE0	unverified	-
+chr_halos_draw	dol	800BFE18	800C2404	0x22C	disabled	-
+chr_glow_draw	dol	800C36E4	800C5D00	0x2F0	disabled	-
+chr_action_leave_state2_or5_or16	dol	800C4468	800C6A84	0x4A4	unverified	-
+chr_action_leave_state4_or12_or15	dol	800D4368	800D6A38	0x48C	unverified	-
+chr_action_release_target	dol	800D50D4	800D77A4	0xBC	unverified	-
+spiral_streaks_draw	dol	80093C14	80095CC0	0x490	disabled	-
+keyed_values_read_items	dol	8009C398	8009E754	0x548	unverified	-
+keyed_values_read_stage	dol	8009C8E0	8009EC9C	0x5C0	unverified	-
+keyed_values_update	dol	8009CEA0	8009F25C	0x34	unverified	-
+keyed_values_init	dol	8009CED4	8009F290	0x60	unverified	-
+spin_effect_update	dol	8009D600	8009F9BC	0x178	verified	yes	0x1E8
+x_obj_chr_get_floor_kind	dol	8009DAA8	8009FED8	0x1DC	unverified	-
+x_obj_chr_set_part_hidden	dol	800A2E88	800A52B8	0x264	unverified	-
+x_obj_chr_set_three_parts_hidden	dol	800A30EC	800A551C	0x5FC	unverified	-
+x_obj_chr_get_speed_factor	dol	800A4574	800A69D0	0x44	unverified	-	0x70
+x_obj_attachment_hide	dol	800BB728	800BDCBC	0x54	verified	yes
+x_action_set_robot	dol	800BBD7C	800BE32C	0x30	verified	yes
+c_camera_action_map_get_word44	dol	8001D9A8	8001DDD8	0x8	verified	yes
+c_camera_action_chase_reset_numbers	dol	80142AE4	80145354	0x14	unverified	-
+c_camera_action_evt_move_vec_b	dol	8014332C	80145B9C	0xC0	disabled	-
+c_camera_action_evt_move_vec_a	dol	80143528	80145D84	0xC0	disabled	-
+c_camera_action_evt_start	dol	8014384C	8014615C	0xD4	verified	yes
+c_camera_action_evt_list_interpolations	dol	80143920	80146230	0x94	unverified	-
+c_camera_action_scroll2_set_record	dol	801439C0	801462D0	0x40	unverified	-
+c_camera_action_scroll2_clear_tables	dol	801468FC	80149140	0xAC	unverified	-
+c_camera_action_eye_no_op5	dol	80147460	80149CA4	0x4	unverified	-
+c_camera_action_anim_set_object	dol	801475E0	80149E24	0x44	unverified	-
+c_camera_action_anim_forget_object	dol	80147624	80149E68	0xC	unverified	-
+x_obj_spider_reset_state	dol	800F4818	800F7064	0x50	disabled	-
+x_obj_spider_small_reset_fields	dol	800FFB00	80102368	0x2E0	verified	yes
+x_obj_spider_small_reset_state	dol	800FFDE0	80102648	0xDC	verified	yes
+evt_command_end	dol	8007BB88	8007DA9C	0x138	unverified	-
+evt_command_call_entry	dol	8007BCC0	8007DBD4	0x74	verified	yes
+evt_command_call_place	dol	8007BD34	8007DC48	0x58	verified	yes
+evt_reset	dol	8007F040	80080F54	0x154	verified	yes
+c_evt_data_find_object	dol	8007F570	80081484	0xF4	unverified	-
+x_obj_actor_toy_reset_action	dol	80121B08	80124314	0x5A0	unverified	-
+x_obj_actor_toy_reset	dol	80122BC4	801253D0	0x174	unverified	-
+x_obj_actor_toy_reset_state	dol	80122D38	80125544	0x60	verified	yes
+info_point_draw	dol	8006389C	80065620	0xB08	disabled	-
+info_point_reset	dol	800650AC	80066E30	0x214	unverified	-
+window_draw	dol	800652C0	80067044	0xB84	disabled	-
+hud_clock_show	dol	80066250	80067FD4	0x274	unverified	-
+hud_state_draw_scan_lines	dol	80066714	80068498	0x268	unverified	-
+hud_timer_draw	dol	80066C08	800689E4	0x810	disabled	-	0x81C
+hud_state_get_icon_position	dol	80068C24	8006AA40	0x68	verified	yes
+hud_state_reset	dol	8006D850	8006F69C	0x2A4	unverified	-
+c_camera_action_area_start	dol	80139C98	8013C434	0x78	disabled	-
+c_motion_control_camera_get_fov_ratio	dol	80148768	8014B018	0x64	unverified	-
+c_motion_control_camera_is_action	dol	80149674	8014BF24	0x2C	verified	yes
+c_motion_control_camera_call_action_slot6	dol	80149754	8014C004	0x38	verified	yes
+x_obj_actor3_reset_state	dol	8010AD00	8010D4F0	0x20	verified	yes
+x_obj_actor3_reset	dol	8010AD20	8010D510	0x34	verified	yes
+x_obj_actor3_reset_fields	dol	8010AD88	8010D578	0x1EC	unverified	-
+x_obj_actor3_update_display_request	dol	80114540	80116D4C	0xFC	unverified	-
+x_obj_actor3_update_item_count	dol	8011463C	80116E48	0xB8	unverified	-
+x_obj_actor3_update_rank_request	dol	801151E0	801179EC	0xBC	unverified	-
+x_obj_h_box_draw_shadow	dol	800DFF14	800E25E4	0x48	unverified	-
+x_obj_h_box_reset	dol	800E10D8	800E37A8	0x60	verified	yes
+x_obj_h_box_reset_state	dol	800E1138	800E3808	0x30	verified	yes
+card_screen_check_read_all	dol	8002E574	8002ED5C	0x358	unverified	-
+c_camera_action_map_set_angles_from_target	dol	8013A8D4	8013D094	0x288	unverified	-
+c_camera_action_map_find_area	dol	8013BB00	8013E2E4	0x1E4	unverified	-
+find_box_hits	dol	8013D804	8013FFE8	0x468	unverified	-
+notice_screen_draw	dol	80026CB0	80027150	0x878	unverified	-
+microphone_measure_level	dol	8000A560	8000A580	0x118	unverified	-
+c_game_draw_movie	dol	8000BE38	8000BE74	0x560	unverified	-
+c_camera_set_vec_a4_from	dol	8000F8F4	8000F950	0x38	verified	yes
+c_camera_action_area_prepare_game_work	dol	8001160C	80011734	0x28	disabled	-
+c_game_parse_stage_data	dol	80013580	8001375C	0xCC	disabled	-
+fb_subwin_update	dol	800148C0	80014A9C	0xA4	unverified	-	0xF0
+c_camera_set_vec94_from	dol	800150D8	80015328	0x38	verified	yes
+c_camera_action_set_vec_a_from	dol	80015DF0	800160B0	0x38	verified	yes
+c_camera_action_set_vec_b_from	dol	80015E38	800160F8	0x38	verified	yes
+c_camera_action_set_vec_c_from	dol	80015E80	80016140	0x38	verified	yes
+c_vector_ease_in_out_interpolation_start	dol	80016264	80016524	0xD8	disabled	-
+c_vector_ease_in_out_interpolation_update_steps	dol	8001633C	800165FC	0xE0	verified	yes
+c_vector_ease_in_out_interpolation_get_value	dol	800164D0	80016790	0xBC	verified	yes
+c_interpolation_ease_out_divide_update_steps	dol	80016BC8	80016E88	0x84	verified	yes
+scene_lights_init_second_set	dol	8001CEFC	8001D284	0xD4	unverified	-
+scene_lights_init_main_set	dol	8001CFD0	8001D358	0x1D0	unverified	-
+draw_context_set_up_for_game	dol	8001D51C	8001D8C8	0x384	disabled	-	0x3BC

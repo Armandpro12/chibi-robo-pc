@@ -18,7 +18,8 @@ namespace game_cptcldust {
 #endif
 // Guest layout: the fields the unit reaches.
 static_assert(offsetof(CPtclOne, word_48) == 0x48 && offsetof(CPtclOne, vec_a) == 4 &&
-                  offsetof(CPtclOne, gc_vtable) == 0x4C && sizeof(ParticleSet) == 0xC,
+                  offsetof(CPtclOne, gc_vtable) == 0x4C && offsetof(ParticleSet, word_0c) == 0xC &&
+                  offsetof(ParticleWithReset, gc_vtable) == 0x4C,
               "guest layout of the particles");
 #if defined(__clang__)
 #pragma clang diagnostic pop
@@ -30,3 +31,4 @@ static_assert(offsetof(CPtclOne, word_48) == 0x48 && offsetof(CPtclOne, vec_a) =
 
 GC_DECOMP_EXPORT(c_ptcl_one_clear, game_cptcldust::CPtclOne_Clear, gc::abi::flag_none);
 GC_DECOMP_EXPORT(particle_set_clear_all, game_cptcldust::ParticleSet_ClearAll, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(particle_set_init, game_cptcldust::ParticleSet_Init, gc::abi::flag_path_marked);

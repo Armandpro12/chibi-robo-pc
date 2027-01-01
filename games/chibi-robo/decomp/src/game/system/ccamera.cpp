@@ -13,6 +13,7 @@ extern s32 gFileHeap;
 extern int __float_nan[];
 
 void CStack_Allocate(CStack* self, s32 word_count);
+void CCamera_SetVecC4From(CCamera* self, const Vec* vec);
 void CCamera_SetVecC4(CCamera* self, f32 x, f32 y, f32 z);
 void CCamera_UpdateDistance(CCamera* self);
 void CCamera_UpdateAngles(CCamera* self);
@@ -122,6 +123,12 @@ void CStack_Allocate(PTR(CStack) self, s32 word_count)
     self->storage = OSAllocFromHeap(gFileHeap, word_count * 4);
     self->top = 0;
     self->size = word_count;
+}
+
+// The same as CCamera_SetVecC4, from a vector.
+void CCamera_SetVecC4From(PTR(CCamera) self, PTR(const Vec) vec)
+{
+    GC_VIRTUAL_CALL(self, SetVecC4)(vec->x, vec->y, vec->z);
 }
 
 // Sets a vector of the camera, whose role is not known yet.

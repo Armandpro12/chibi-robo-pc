@@ -32,8 +32,9 @@ static_assert(offsetof(HSD_TObj, blending) == 0x50 && offsetof(HSD_TObj, imagede
                   offsetof(HSD_TObj, lod) == 0x60 && offsetof(HSD_TObj, imagetbl) == 0x68 &&
                   offsetof(HSD_TObj, tlut_index) == 0x70 && offsetof(HSD_TObjLod, bias) == 4 &&
                   offsetof(HSD_TObjTev, konst) == 0x10 && offsetof(HSD_TObjTev, reg0) == 0x14 &&
-                  offsetof(HSD_TObjTev, reg1) == 0x18 && offsetof(HSD_TObjTevColor, a) == 3,
-              "field offsets of a texture and of its settings read by TObjUpdateFunc");
+                  offsetof(HSD_TObjTev, reg1) == 0x18 && offsetof(HSD_TObjTev, active) == 0x1C &&
+                  offsetof(HSD_TObjTevColor, a) == 3,
+              "field offsets of a texture and of its settings read by TObjUpdateFunc and TObjMakeTExp");
 static_assert(offsetof(HSD_TObjInfo, make_mtx) == 0x3C && offsetof(HSD_TObjInfo, load) == 0x40 &&
                   offsetof(HSD_TObjInfo, make_texp) == 0x44 && offsetof(HSD_TObjInfo, update) == 0x48,
               "offsets of the texture class's functions (TObjInfoInit)");
@@ -91,6 +92,14 @@ constexpr gc::guest_function<global_id::tobj_update_func_function> tobj_update_f
     template <class... A> static result name(A... args) {                                                             \
         return gcsrc::call_guest<result>(name##_function.address(), args...);                                         \
     }
+TOBJ_GUEST(void, TObjMakeTevInputs, global_id::tobj_make_tev_inputs)
+TOBJ_GUEST(PTR(HSD_TExp), HSD_TExpTev, global_id::hsd_texp_tev)
+TOBJ_GUEST(PTR(HSD_TExp), HSD_TExpCnst, global_id::hsd_texp_cnst)
+TOBJ_GUEST(void, HSD_TExpOrder, global_id::hsd_texp_order)
+TOBJ_GUEST(void, HSD_TExpColorOp, global_id::hsd_texp_color_op)
+TOBJ_GUEST(void, HSD_TExpAlphaOp, global_id::hsd_texp_alpha_op)
+TOBJ_GUEST(void, HSD_TExpColorIn, global_id::hsd_texp_color_in)
+TOBJ_GUEST(void, HSD_TExpAlphaIn, global_id::hsd_texp_alpha_in)
 TOBJ_GUEST(u32, HSD_StateAssignTev, global_id::hsd_state_assign_tev_call)
 TOBJ_GUEST(void, HSD_SetupTevStage, global_id::hsd_setup_tev_stage_call)
 TOBJ_GUEST(void, HSD_AObjReqAnim, global_id::hsd_aobj_req_anim)
@@ -164,6 +173,64 @@ static u32 own_coord_path(u32 source) {
     return source;
 }
 
+// The original's branches of TObjMakeTExp's two switches, in its order: the values are compared in halves.
+static s32 color_op_path(s32 op) {
+    if (GC_TAKEN(op == TEX_COLOR_MODULATE))
+        return op;
+    if (GC_TAKEN(op >= TEX_COLOR_MODULATE)) {
+        if (GC_TAKEN(op == TEX_COLOR_ADD))
+            return op;
+        if (GC_TAKEN(op >= TEX_COLOR_ADD)) {
+            GC_TAKEN(op == TEX_COLOR_SUB);
+            return op;
+        }
+        if (GC_TAKEN(op == TEX_COLOR_PASS))
+            return op;
+        if (GC_TAKEN(op >= TEX_COLOR_PASS))
+            return op;
+        GC_TAKEN(op == TEX_COLOR_REPLACE);
+        return op;
+    }
+    if (GC_TAKEN(op == TEX_COLOR_MIX_BY_COLOR))
+        return op;
+    if (GC_TAKEN(op >= TEX_COLOR_MIX_BY_COLOR)) {
+        GC_TAKEN(op == TEX_COLOR_BLEND);
+        return op;
+    }
+    if (GC_TAKEN(op == TEX_COLOR_MIX_BY_ALPHA))
+        return op;
+    if (GC_TAKEN(op >= TEX_COLOR_MIX_BY_ALPHA))
+        return op;
+    GC_TAKEN(op == TEX_COLOR_NONE);
+    return op;
+}
+static s32 alpha_op_path(s32 op) {
+    if (GC_TAKEN(op == TEX_ALPHA_REPLACE))
+        return op;
+    if (GC_TAKEN(op >= TEX_ALPHA_REPLACE)) {
+        if (GC_TAKEN(op == TEX_ALPHA_ADD))
+            return op;
+        if (GC_TAKEN(op >= TEX_ALPHA_ADD)) {
+            GC_TAKEN(op == TEX_ALPHA_SUB);
+            return op;
+        }
+        GC_TAKEN(op == TEX_ALPHA_PASS);
+        return op;
+    }
+    if (GC_TAKEN(op == TEX_ALPHA_BLEND))
+        return op;
+    if (GC_TAKEN(op >= TEX_ALPHA_BLEND)) {
+        GC_TAKEN(op == TEX_ALPHA_MODULATE);
+        return op;
+    }
+    if (GC_TAKEN(op == TEX_ALPHA_MIX_BY_ALPHA))
+        return op;
+    if (GC_TAKEN(op >= TEX_ALPHA_MIX_BY_ALPHA))
+        return op;
+    GC_TAKEN(op == TEX_ALPHA_NONE);
+    return op;
+}
+
 // The original's branches of setup_coord_gen's switch on the coordinate source (GC_PATH_SWITCH), in its order.
 static u32 coord_source_path(u32 source) {
     if (GC_TAKEN(source == TEX_COORD_SHADOW))
@@ -197,6 +264,7 @@ GC_DECOMP_EXPORT(hsd_image_desc_alloc, hsd_tobj::HSD_ImageDescAlloc, gc::abi::fl
 GC_DECOMP_EXPORT(hsd_tobj_alloc, hsd_tobj::HSD_TObjAlloc, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_remove_all, hsd_tobj::HSD_TObjRemoveAll, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_assign_resources, hsd_tobj::HSD_TObjAssignResources, gc::abi::flag_path_marked);
+GC_DECOMP_EXPORT(tobj_make_texp, hsd_tobj::TObjMakeTExp, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_setup_volatile_tev, hsd_tobj::HSD_TObjSetupVolatileTev, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(hsd_tobj_setup_texture_coord_gen, hsd_tobj::HSD_TObjSetupTextureCoordGen, gc::abi::flag_path_marked);
 GC_DECOMP_EXPORT(make_texture_mtx, hsd_tobj::MakeTextureMtx, gc::abi::flag_path_marked);
