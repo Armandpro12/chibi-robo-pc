@@ -20,7 +20,10 @@ source's functions counts as not defined), or a .c source without a companion th
 error, never a unit with no mutant. The one exception is declared by hand: a row whose whole body is in the companion
 (a destructor the original's compiler writes itself), listed with its reason in
 games/<game>/decomp/oracle_mutants/companion_only.tsv; it has no mutant, each run says so, and a line that no longer
-applies is an error. A .c source with neither companion nor export is written for the original compiler
+applies is an error. A companion with no export line is read only when its unit is not built yet: every function
+its source defines is listed for that unit in games/<game>/matching.toml, and each listed address pair is one disabled
+row of the functions table (disabled_unit_rows); it has no mutant, each run says so, and enabling one of these rows
+makes it an error again. A .c source with neither companion nor export is written for the original compiler
 alone (matching): clang never compiles it (decomp_common.compiled_sources), so it is listed and skipped.
 
 Operators (OPERATORS, on the functions of the table, their helpers in the same file, the constants and field types
@@ -66,6 +69,7 @@ Generic: no game here, everything comes from the functions table, the sources an
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -75,11 +79,12 @@ import struct
 import subprocess
 import sys
 import time
+import tomllib
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import toolchain as tc  # noqa: E402
@@ -455,7 +460,32 @@ def read_companion_only(path: Path) -> dict[str, str]:
     return out
 
 
-def read_units(folder: Path, companion_only: Iterable[str] = ()) -> list[Unit]:
+def disabled_unit_rows(matching: Path, table: list, source: Path, defined: set[str]) -> list[str]:
+    """The rows of the unit of `source` when every one of them is disabled, [] in any other case: `defined` (the
+    functions of the source) all listed for the unit in `matching` (matching.toml, <root>/games/<game>/), and each
+    listed address pair, in the order of the [versions] of `matching` (as tools/mwcc_match.py reads it), exactly one
+    row of `table` (dol), disabled, at both addresses."""
+    root = matching.parents[2]
+    listed: dict[str, list[int]] = {}
+    config = tomllib.loads(matching.read_text(encoding="utf-8"))
+    versions = list(config.get("versions", {}))
+    for unit in config.get("unit", []):
+        if (root / unit["source"]).resolve() == source.resolve():
+            listed.update(unit.get("functions", {}))
+    if not defined or not defined <= set(listed):
+        return []
+    rows = []
+    for pair in listed.values():
+        hits = [f for f in table if f.module == "dol"
+                and any(f.addresses.get(v) == a for v, a in zip(versions, pair))]
+        if len(hits) != 1 or hits[0].status != "disabled" or [hits[0].addresses.get(v) for v in versions] != pair:
+            return []
+        rows.append(hits[0].name)
+    return sorted(rows)
+
+
+def read_units(folder: Path, companion_only: Iterable[str] = (),
+               unbuilt: Callable[[Path, set[str]], list[str]] | None = None) -> list[Unit]:
     """The units of the decompiled sources under `folder`: each pair <name>.c or <name>.cpp + <name>_exports.cpp, and
     each other *.cpp; in the order of the compiled files. Malformed pairs stop the run (module header)."""
     units: list[Unit] = []
@@ -478,7 +508,11 @@ def read_units(folder: Path, companion_only: Iterable[str] = ()) -> list[Unit]:
         unused -= alone
         absent = sorted(f"{row} ({cpp})" for row, cpp in unit.exports.items()
                         if cpp not in defined and not unit.wrappers.get(cpp) and row not in alone)
-        if not (unit.exports or unit.constructors) or absent:
+        waiting = [] if unit.exports or unit.constructors or unbuilt is None else unbuilt(source, defined)
+        if waiting:
+            print(f"{companion}: not built yet, no export and every row of its unit disabled ({', '.join(waiting)}): "
+                  "no mutant")
+        elif not (unit.exports or unit.constructors) or absent:
             raise SystemExit(f"{companion}: " + (f"exports functions that {source.name} does not define: "
                                                  f"{', '.join(absent)}" if absent else "no GC_DECOMP_EXPORT line"))
         units.append(unit)
@@ -946,7 +980,8 @@ def run(args, oracle) -> int:
     else:
         selected = {f.name for f in table if f.status == args.status}
     alone = read_companion_only(tc.ROOT / "games" / game / "decomp" / "oracle_mutants" / "companion_only.tsv")
-    units = read_units(tc.ROOT / "games" / game / "decomp" / "src", alone)
+    units = read_units(tc.ROOT / "games" / game / "decomp" / "src", alone,
+                       functools.partial(disabled_unit_rows, tc.ROOT / "games" / game / "matching.toml", table))
     mutants: list[Mutant] = []
     for unit in units:
         mutants += mutants_of_unit(unit, selected, operators)
