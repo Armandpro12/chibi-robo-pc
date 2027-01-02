@@ -194,7 +194,8 @@ input[type=search] { width: 260px; max-width: 100%; }
 <body>
 <h1>@@TITLE@@: map of the game code</h1>
 <p>One rectangle per function (@@FUNCTIONS@@), larger when the function is longer. Functions that are neighbors in the
-program are neighbors here. Percentages: share of the code. @@LINK@@</p>
+program are neighbors here. Percentages: share of the code. The map also counts code that is written but not running in
+the game yet. @@LINK@@</p>
 <div class="tools">
 @@LEGEND@@
 </div>
@@ -319,7 +320,7 @@ for (const touch of ["touchstart", "touchmove"])
   map.addEventListener(touch, e => { if (e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
 map.addEventListener("click", e => { if (!moved) pick(at(e) === picked ? null : at(e)); });
 map.addEventListener("wheel", e => {
-  if (view[2] === FULL[2] && e.deltaY > 0) return;  // whole map shown: the wheel scrolls the page
+  if (!e.deltaY || view[2] === FULL[2] && e.deltaY > 0) return;  // whole map shown: the wheel scrolls the page
   e.preventDefault();
   const box = map.getBoundingClientRect();
   zoom(e.deltaY < 0 ? .8 : 1.25, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);

@@ -1868,9 +1868,11 @@ def progress_map(cfg: dict, fns: list[Fn] | None, rows: list[dict] | None, out: 
     for f in work:
         row = table.get((f.module, f.ref))
         source = file_of(row["name"], f.module, f.ref, id(f) in compiled) if row else None
-        if source is None:
-            row = None
         done = all(v in f.done for v in versions)
+        if source is None:
+            if done or (row and row["status"] != "disabled"):
+                raise ConfigError(f"progress map: no source file found for {row['name'] if row else f.ref}")
+            row = None
         verified += done
         title = MAP_GROUPS.get(f.category, f.category) if f.module == "dol" else MAP_MODULES
         known = versions if row else [cfg["ref"]]

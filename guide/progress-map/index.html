@@ -39,7 +39,8 @@ input[type=search] { width: 260px; max-width: 100%; }
 <body>
 <h1>Chibi-Robo!: map of the game code</h1>
 <p>One rectangle per function (3,772), larger when the function is longer. Functions that are neighbors in the
-program are neighbors here. Percentages: share of the code. <a href="https://github.com/Armandpro12/chibi-robo-pc">Source code</a></p>
+program are neighbors here. Percentages: share of the code. The map also counts code that is written but not running in
+the game yet. <a href="https://github.com/Armandpro12/chibi-robo-pc">Source code</a></p>
 <div class="tools">
 <label><input type="checkbox" data-state="0" checked><i class="s0"></i>Identical and verified: <b>394</b> (1.8&nbsp;%)</label>
 <label><input type="checkbox" data-state="1" checked><i class="s1"></i>Identical, verification to finish: <b>586</b> (8.7&nbsp;%)</label>
@@ -167,7 +168,7 @@ for (const touch of ["touchstart", "touchmove"])
   map.addEventListener(touch, e => { if (e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
 map.addEventListener("click", e => { if (!moved) pick(at(e) === picked ? null : at(e)); });
 map.addEventListener("wheel", e => {
-  if (view[2] === FULL[2] && e.deltaY > 0) return;  // whole map shown: the wheel scrolls the page
+  if (!e.deltaY || view[2] === FULL[2] && e.deltaY > 0) return;  // whole map shown: the wheel scrolls the page
   e.preventDefault();
   const box = map.getBoundingClientRect();
   zoom(e.deltaY < 0 ? .8 : 1.25, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
