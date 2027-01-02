@@ -6,6 +6,8 @@
 
 <p align="center">
   <img src="guide/images/decomp-progress.svg" width="760" alt="Decompilation progress: share of the functions rewritten, verified and identical to the original"><br>
+  <a href="https://armandpro12.github.io/chibi-robo-pc/guide/progress-map/"><img src="guide/images/decomp-map.svg" width="760" alt="Map of the game code: one rectangle per function, colored by the state of its decompilation"></a><br>
+  <a href="https://armandpro12.github.io/chibi-robo-pc/guide/progress-map/">Interactive map</a> ·
   <a href="guide/status-and-testing.md#decompilation-progress-explained">What these numbers mean</a>
 </p>
 

@@ -48,8 +48,18 @@ This work is in the development version (branch `dev`), not yet in release 0.1.1
   are not running in the game yet. That compiler (CodeWarrior for GameCube) is proprietary: this project neither
   includes it nor links to it, and you do not need it to build or play the game.
 
+<p align="center">
+  <a href="https://armandpro12.github.io/chibi-robo-pc/guide/progress-map/"><img src="images/decomp-map.svg" width="760" alt="Map of the game code: one rectangle per function, colored by the state of its decompilation"></a>
+</p>
+
+The map shows every function of the game code as a rectangle, larger when the function is longer. "Identical" means the same
+machine code in both versions. "Rewritten, not identical" also holds functions that are verified: they behave the same,
+with different machine code. The map also counts C++ that is written but not running in the game yet, so it shows more
+rewritten functions than the "Rewritten" bar above. The [interactive map](https://armandpro12.github.io/chibi-robo-pc/guide/progress-map/)
+shows the name, source file, size and addresses of each function. It contains no code and no file of the game.
+
 The bars count functions; the share of the code is written beside them. It is lower because the functions done first
-are smaller than the average. The image is updated with each batch of functions. Batch by batch:
+are smaller than the average. The images are updated with each batch of functions. Batch by batch:
 [ROADMAP.md](../ROADMAP.md).
 
 ## Known problems
