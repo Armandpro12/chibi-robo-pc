@@ -7,6 +7,7 @@ Usage:
                                         [--cov ID:NAME:PATH ...] [--cov-hooks ID:PATH ...]
                                         [--parity] [--proof [--require-fresh]] [--proof-file PATH]
                                         [--roadmap] [--check-roadmap [PATH]] [--progress-image [PATH]]
+                                        [--progress-map]
 
   --list              also print every function left to decompile, and every automatic name found in the
                       decompiled code (file:line)
@@ -50,6 +51,8 @@ Usage:
                       what matches in some only); any other number that differs is a problem (exit 1)
   --progress-image    write the image the README shows (default guide/images/decomp-progress.svg); --check-roadmap
                       on the ROADMAP.md of the checkout also fails if that image is not up to date
+  --progress-map      write the map of the code, one rectangle per function (tools/decomp_progress_map.py): the image
+                      guide/images/decomp-map.svg and the page guide/progress-map/index.html. Checked the same way
   --check-roadmap     exit 1 if a number of ROADMAP.md (or PATH) differs from --roadmap's; each phrase found is listed
 
 Exit codes: 0 report printed; 1 --require-complete, --require-readable or --require-fresh not met; 2 usage or configuration error, or an input of --routes
@@ -1798,6 +1801,59 @@ def progress_image(out: dict, versions: list[str]) -> str:
     return image.progress_svg(rows, functions, size, versions)
 
 
+MAP_GROUPS = {"game": "Game code", "hsd": "HSD graphics library"}  # categories of the DOL, in this order
+MAP_MODULES = "Level modules"
+
+
+def progress_map(cfg: dict, fns: list[Fn] | None, rows: list[dict] | None, out: dict,
+                 versions: list[str]) -> dict[str, str]:
+    """{path: text} of the map (tools/decomp_progress_map.py). Same rule as the image: a state counts when it is true in
+    every version. ConfigError if the map would not give the counts of the report."""
+    import decomp_progress_map as dmap
+    if fns is None:
+        raise ConfigError("progress map: no function inventory (see the warnings)")
+    work = [f for f in fns if f.category not in cfg["excluded"] and f.category != "rel-excluded"]
+    table = {}  # rows of the functions table, disabled ones included: rewritten, whatever their status
+    for row in rows or []:
+        where = parse_addr(row.get(f"v:{cfg['ref']}", "-"), row.get("module"))
+        if where:
+            table[where] = row
+    by_address = {(v, f.module, f.addr[v]): f for f in work for v in versions if f.addr.get(v) is not None}
+    matched: dict[tuple[str, str], dict[str, Fn]] = {}
+    path = cfg["table"].parent / "matching.tsv"
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines() if path.is_file() else [], 1):
+        cols = line.split("\t")
+        if line.startswith(("#", "symbol\t")) or len(cols) < 4 or cols[3] != "matched" or cols[1] not in versions:
+            continue
+        module, address = matching_address(cols[2], None, f"{rel_path(path)}:{n}")
+        f = by_address.get((cols[1], module, address))
+        if f is None:
+            raise ConfigError(f"progress map: {cols[0]} ({cols[1]} {cols[2]}) is not in the inventory")
+        matched.setdefault((module, cols[0]), {})[cols[1]] = f
+    identical = {id(per[cfg["ref"]]) for per in matched.values()
+                 if len(per) == len(versions) and len({id(f) for f in per.values()}) == 1}
+    groups: dict[str, list[dict]] = {title: [] for title in (*MAP_GROUPS.values(), MAP_MODULES)}
+    verified = 0
+    for f in work:
+        row = table.get((f.module, f.ref))
+        done = all(v in f.done for v in versions)
+        verified += done
+        title = MAP_GROUPS.get(f.category, f.category) if f.module == "dol" else MAP_MODULES
+        known = versions if row else [cfg["ref"]]
+        groups.setdefault(title, []).append({
+            "module": f.module, "ref": f.ref, "size": f.size, "name": row["name"] if row else "",
+            "state": dmap.state_of(done, row is not None, id(f) in identical),
+            "addresses": {v: f"{f.addr[v]:08X}" for v in known if f.addr.get(v) is not None}})
+    every = out.get("original_compiler", {}).get("every_version", {}).get("matched", 0)
+    modules = sum(1 for (m, _), per in matched.items() if m != "dol" and len(per) == len(versions))
+    done_count = same_in_all({v: out["versions"][v]["total"]["functions_done"] for v in versions})
+    if (len(identical), verified) != (every + modules, done_count):
+        raise ConfigError(f"progress map: {len(identical)} identical and {verified} verified functions, the report "
+                          f"says {every + modules} and {done_count}")
+    drawn = [(title, items) for title, items in groups.items()]
+    return {dmap.IMAGE_PATH: dmap.map_svg(drawn), dmap.PAGE_PATH: dmap.map_page(drawn, cfg["game"]["game"]["name"], dmap.SOURCE_URL)}
+
+
 # Phrases of ROADMAP.md read by --check-roadmap: (name, pattern, keys of the groups). Whitespace may span lines.
 ROADMAP_PATTERNS = [
     ("progress line", r"Progress:\s+([\d,]+)\s+functions\s+decompiled\s+and\s+verified[^)]*\)\s*,\s+([\d,]+)\s+bytes"
@@ -1872,7 +1928,11 @@ def main() -> int:
                          "the current one; lists each phrase found")
     ap.add_argument("--progress-image", nargs="?", const="", metavar="PATH",
                     help="write the progress image of the README (default guide/images/decomp-progress.svg)")
+    ap.add_argument("--progress-map", action="store_true",
+                    help="write the map of the code (guide/images/decomp-map.svg, guide/progress-map/index.html)")
     ns = ap.parse_args()
+    if ns.progress_map and (ns.version or ns.module or ns.table):
+        ap.error("--progress-map covers every version and module of the checkout's table")
     if ns.progress_image is not None and (ns.version or ns.module):
         ap.error("--progress-image covers every version and module")
     if (ns.roadmap or ns.check_roadmap) and (ns.version or ns.module):
@@ -1984,8 +2044,19 @@ def main() -> int:
             return 2
         path.write_text(text, encoding="utf-8", newline="\n")
         print(f"progress image written: {rel_path(path)}")
-        if not (ns.roadmap or ns.check_roadmap):
-            return 0
+    if ns.progress_map:
+        try:
+            pictures = progress_map(cfg, fns, rows, out, all_ids)
+        except ConfigError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        for name, text in pictures.items():
+            path = tc.ROOT / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+            print(f"progress map written: {name}")
+    if (ns.progress_image is not None or ns.progress_map) and not (ns.roadmap or ns.check_roadmap):
+        return 0
     if ns.roadmap or ns.check_roadmap:
         phrases, num, problems = roadmap_figures(out, cfg, all_ids)
         for p in problems:
@@ -2013,6 +2084,18 @@ def main() -> int:
                 same = picture.is_file() and picture.read_text(encoding="utf-8") == current  # missing: stale
                 (good if same else stale).append(f"{image.DEFAULT_PATH}: progress image"
                                                  + ("" if same else ": run --progress-image"))
+            import decomp_progress_map as dmap
+            maps = [dmap.IMAGE_PATH, dmap.PAGE_PATH]
+            shown = readme.is_file() and dmap.IMAGE_PATH in readme.read_text(encoding="utf-8")
+            if path == tc.ROOT / "ROADMAP.md" and (shown or any((tc.ROOT / m).is_file() for m in maps)):
+                try:
+                    wanted = progress_map(cfg, fns, rows, out, all_ids)
+                except ConfigError as e:
+                    print(f"error: {e}", file=sys.stderr)
+                    wanted = {}
+                for m in maps:
+                    same = (tc.ROOT / m).is_file() and (tc.ROOT / m).read_text(encoding="utf-8") == wanted.get(m)
+                    (good if same else stale).append(f"{m}: map of the code" + ("" if same else ": run --progress-map"))
             for line in good:
                 print(f"ok    {line}")
             for line in stale:
