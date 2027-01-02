@@ -213,6 +213,7 @@ import json
 import math
 import re
 import sys
+import tomllib
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1801,6 +1802,33 @@ def progress_image(out: dict, versions: list[str]) -> str:
     return image.progress_svg(rows, functions, size, versions)
 
 
+def source_file_of(cfg: dict):
+    """A function (name, module, address in the reference version, has a row in matching.tsv) -> the file of the decompiled
+    sources it is written in, relative to the repository, or None: the file of its export (`x_exports.cpp` only
+    registers what `x.cpp` or `x.c` holds), or else, for code that only the original compiler has built so far, the unit
+    of matching.toml around its address. A function written for the oracle's own tests is in no such file."""
+    import decomp_proof as dp
+    root, folder = tc.ROOT, cfg["decomp_dir"] / "src"
+    exports = {}
+    for path in sorted(folder.rglob("*.c*")):
+        own = next((p for p in (path.with_name(path.stem.removesuffix("_exports") + s) for s in (".cpp", ".c"))
+                    if p.is_file()), path)
+        for name in dp.EXPORT.findall(path.read_text(encoding="utf-8")):
+            exports[name] = own.relative_to(root).as_posix()
+    units = []
+    toml = cfg["decomp_dir"].parent / "matching.toml"
+    for unit in tomllib.loads(toml.read_text(encoding="utf-8")).get("unit", []) if toml.is_file() else []:
+        start, end = unit.get("text", {}).get(cfg["ref"], (0, 0))
+        units.append((end - start, start, end, unit["source"]))
+
+    def find(name: str, module: str, address: int, compiled: bool) -> str | None:
+        if name in exports:
+            return exports[name]
+        around = [u for u in units if u[1] <= address < u[2]] if compiled and module == "dol" else []
+        return min(around)[3] if around else None
+    return find
+
+
 MAP_GROUPS = {"game": "Game code", "hsd": "HSD graphics library"}  # categories of the DOL, in this order
 MAP_MODULES = "Level modules"
 
@@ -1813,35 +1841,41 @@ def progress_map(cfg: dict, fns: list[Fn] | None, rows: list[dict] | None, out: 
     if fns is None:
         raise ConfigError("progress map: no function inventory (see the warnings)")
     work = [f for f in fns if f.category not in cfg["excluded"] and f.category != "rel-excluded"]
-    table = {}  # rows of the functions table, disabled ones included: rewritten, whatever their status
+    table = {}  # rows of the functions table, disabled ones included: rewritten, if they have a source file
     for row in rows or []:
         where = parse_addr(row.get(f"v:{cfg['ref']}", "-"), row.get("module"))
         if where:
             table[where] = row
     by_address = {(v, f.module, f.addr[v]): f for f in work for v in versions if f.addr.get(v) is not None}
     matched: dict[tuple[str, str], dict[str, Fn]] = {}
+    compiled = set()  # functions of matching.tsv, whatever the result
     path = cfg["table"].parent / "matching.tsv"
     for n, line in enumerate(path.read_text(encoding="utf-8").splitlines() if path.is_file() else [], 1):
         cols = line.split("\t")
-        if line.startswith(("#", "symbol\t")) or len(cols) < 4 or cols[3] != "matched" or cols[1] not in versions:
+        if line.startswith(("#", "symbol\t")) or len(cols) < 4 or cols[1] not in versions:
             continue
         module, address = matching_address(cols[2], None, f"{rel_path(path)}:{n}")
         f = by_address.get((cols[1], module, address))
         if f is None:
             raise ConfigError(f"progress map: {cols[0]} ({cols[1]} {cols[2]}) is not in the inventory")
-        matched.setdefault((module, cols[0]), {})[cols[1]] = f
+        compiled.add(id(f))
+        if cols[3] == "matched":
+            matched.setdefault((module, cols[0]), {})[cols[1]] = f
     identical = {id(per[cfg["ref"]]) for per in matched.values()
                  if len(per) == len(versions) and len({id(f) for f in per.values()}) == 1}
     groups: dict[str, list[dict]] = {title: [] for title in (*MAP_GROUPS.values(), MAP_MODULES)}
-    verified = 0
+    verified, file_of = 0, source_file_of(cfg)
     for f in work:
         row = table.get((f.module, f.ref))
+        source = file_of(row["name"], f.module, f.ref, id(f) in compiled) if row else None
+        if source is None:
+            row = None
         done = all(v in f.done for v in versions)
         verified += done
         title = MAP_GROUPS.get(f.category, f.category) if f.module == "dol" else MAP_MODULES
         known = versions if row else [cfg["ref"]]
         groups.setdefault(title, []).append({
-            "module": f.module, "ref": f.ref, "size": f.size, "name": row["name"] if row else "",
+            "module": f.module, "ref": f.ref, "size": f.size, "name": row["name"] if row else "", "file": source or "",
             "state": dmap.state_of(done, row is not None, id(f) in identical),
             "addresses": {v: f"{f.addr[v]:08X}" for v in known if f.addr.get(v) is not None}})
     every = out.get("original_compiler", {}).get("every_version", {}).get("matched", 0)
@@ -1851,7 +1885,8 @@ def progress_map(cfg: dict, fns: list[Fn] | None, rows: list[dict] | None, out: 
         raise ConfigError(f"progress map: {len(identical)} identical and {verified} verified functions, the report "
                           f"says {every + modules} and {done_count}")
     drawn = [(title, items) for title, items in groups.items()]
-    return {dmap.IMAGE_PATH: dmap.map_svg(drawn), dmap.PAGE_PATH: dmap.map_page(drawn, cfg["game"]["game"]["name"], dmap.SOURCE_URL)}
+    return {dmap.IMAGE_PATH: dmap.map_svg(drawn), dmap.PAGE_PATH: dmap.map_page(drawn, cfg["game"]["game"]["name"], dmap.SOURCE_URL,
+                                                                                 dmap.FILES_URL)}
 
 
 # Phrases of ROADMAP.md read by --check-roadmap: (name, pattern, keys of the groups). Whitespace may span lines.

@@ -6,8 +6,8 @@ not the one the current tables give). Two outputs, drawn from the same rectangle
   - map_page  a self-contained web page (no library, no request): details of a function, filters, search,
               zoom with the wheel or two fingers. GitHub Pages serves it from the development branch.
 
-Names, addresses and sizes only: no game data. A name is shown only for a function of decomp/functions.tsv. No date: the
-same tables always give the same bytes.
+Names, source files, addresses and sizes only: no game data. A name is shown only for a function of decomp/functions.tsv.
+No date: the same tables always give the same bytes.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from html import escape
 IMAGE_PATH = "guide/images/decomp-map.svg"
 PAGE_PATH = "guide/progress-map/index.html"
 SOURCE_URL = "https://github.com/Armandpro12/chibi-robo-pc"
+FILES_URL = SOURCE_URL + "/blob/dev/"
 
 # Key, label, color. The order is the one of the legend and the index stored for each function in the page.
 STATES = [
@@ -120,15 +121,21 @@ def map_svg(groups: list[tuple[str, list[dict]]]) -> str:
     return "\n".join(out) + "\n"
 
 
-def map_page(groups: list[tuple[str, list[dict]]], title: str, source_url: str | None = None) -> str:
-    """Items also have "name" ("" when the function is not rewritten) and "addresses" ({version: text})."""
+def map_page(groups: list[tuple[str, list[dict]]], title: str, source_url: str | None = None,
+             files_url: str = "") -> str:
+    """Items also have "name" and "file" ("" when the function is not rewritten) and "addresses" ({version: text}).
+    `files_url` is put before the file to link it."""
     titles, cells = layout(groups)
     versions = sorted({v for i, *_ in cells for v in i["addresses"]})
+    files = sorted({i["file"] for i, *_ in cells if i["file"]})
     data = {
+        "files_url": files_url,
+        "files": files,
         "versions": versions,
         "titles": [[t, round(x - LEFT, 1), round(y - TOP, 1)] for t, x, y in titles],
         "cells": [[round(x - LEFT, 2), round(y - TOP, 2), round(w, 2), round(h, 2), i["state"], i["size"], i["module"],
-                   i["name"], *(i["addresses"].get(v, "") for v in versions)] for i, x, y, w, h in cells],
+                   i["name"], files.index(i["file"]) if i["file"] else -1,
+                   *(i["addresses"].get(v, "") for v in versions)] for i, x, y, w, h in cells],
     }
     tot = totals(groups)
     legend = "\n".join(
@@ -179,7 +186,7 @@ input[type=search] { width: 260px; max-width: 100%; }
 #map .found, #map rect:hover, #map .picked { stroke: var(--text); stroke-width: 2; }
 @@COLORS@@
 .s3 { fill: var(--todo); background: var(--todo); }
-#info { position: sticky; bottom: 0; min-height: 62px; margin-top: 10px; padding: 8px 12px; background: var(--page);
+#info { position: sticky; bottom: 0; min-height: 84px; margin-top: 10px; padding: 8px 12px; background: var(--page);
   border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 #info span { color: var(--soft); }
 </style>
@@ -192,7 +199,7 @@ program are neighbors here. Percentages: share of the code. @@LINK@@</p>
 @@LEGEND@@
 </div>
 <div class="tools">
-<input id="search" type="search" placeholder="Name, module or address" aria-label="Search a function">
+<input id="search" type="search" placeholder="Name, file or address" aria-label="Search a function">
 <button id="in" type="button">Zoom in</button>
 <button id="out" type="button">Zoom out</button>
 <button id="reset" type="button">Reset</button>
@@ -224,17 +231,23 @@ for (const [title, x, y] of DATA.titles) {
   t.setAttribute("x", x); t.setAttribute("y", y + 11); t.textContent = title;
   map.append(t);
 }
-const words = DATA.cells.map(c => [c[6], c[7], ...c.slice(8)].join(" ").toLowerCase());
+const words = DATA.cells.map(c => [c[6], c[7], DATA.files[c[8]] || "", ...c.slice(9)].join(" ").toLowerCase());
 
 function show(n) {
   info.textContent = "";
   if (n === null) { info.textContent = HINT; return; }
   const c = DATA.cells[n], name = document.createElement("b"), more = document.createElement("span");
   name.textContent = c[7] || "Function not rewritten yet";
-  const where = DATA.versions.map((v, i) => c[8 + i] ? v + " " + c[8 + i] : "").filter(Boolean).join(", ");
+  const where = DATA.versions.map((v, i) => c[9 + i] ? v + " " + c[9 + i] : "").filter(Boolean).join(", ");
   more.textContent = (c[6] === "dol" ? "Main program" : "Module " + c[6]) + " \\u00b7 " + where + " \\u00b7 "
     + c[5].toLocaleString("en") + " bytes \\u00b7 " + LABELS[c[4]];
   info.append(name, document.createElement("br"), more);
+  if (c[8] >= 0) {
+    const file = document.createElement("a");
+    file.href = DATA.files_url + DATA.files[c[8]];
+    file.textContent = DATA.files[c[8]];
+    info.append(document.createElement("br"), "File: ", file);
+  }
 }
 function filter() {
   const on = [...document.querySelectorAll("[data-state]")].map(b => b.checked);

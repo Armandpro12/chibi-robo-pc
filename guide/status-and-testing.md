@@ -55,7 +55,7 @@ This work is in the development version (branch `dev`), not yet in release 0.1.1
 The map shows every function of the game as a rectangle, larger when the function is longer. "Identical" means the same
 machine code in both versions. "Rewritten, not identical" also holds functions that are verified: they behave the same,
 with different machine code. The [interactive map](https://armandpro12.github.io/chibi-robo-pc/guide/progress-map/)
-shows the name, size and addresses of each function. It contains names, addresses and sizes only.
+shows the name, source file, size and addresses of each function. It contains no code and no file of the game.
 
 The bars count functions; the share of the code is written beside them. It is lower because the functions done first
 are smaller than the average. The images are updated with each batch of functions. Batch by batch:
